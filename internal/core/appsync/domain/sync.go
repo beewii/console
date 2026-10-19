@@ -80,6 +80,20 @@ func teamPath(tenantID, organizationID, teamID string) string {
 	return organizationPath(tenantID, organizationID) + "/teams/" + teamID
 }
 
+// DomainPath is the unit path of one of the tenant's hostnames.
+func DomainPath(tenantID, hostname string) string {
+	return tenantPath(tenantID) + "/domains/" + hostname
+}
+
+// Hosts is what an application already holds for the tenant's hostnames.
+// Previous lists every hostname sent before, so that a slug change suspends
+// the old ones. CurrentSuspended reports that the current hostname is
+// suspended there; it is read only when the tenant has no console hostname.
+type Hosts struct {
+	Previous         []string
+	CurrentSuspended bool
+}
+
 // Plan returns the writes that make app match snapshot, parents first. Active
 // owners are written before every other member and membership, so that a
 // promotion always lands before the demotion or suspension it allows; the
@@ -88,17 +102,27 @@ func teamPath(tenantID, organizationID, teamID string) string {
 //
 // The application gets one domain, TenantHostname. It is suspended when the
 // tenant has console hostnames and none of them is active, so suspending the
-// console domain suspends the tenant's host everywhere. Identities are never
-// sent: members are linked by verified email (decision D5).
-func Plan(snapshot TenantSnapshot, app App) []Write {
+// console domain suspends the tenant's host everywhere. Without any console
+// hostname, the application's own status is kept once it is suspended:
+// deleting a suspended console domain never reactivates the host. Every
+// previous hostname is suspended. Identities are never sent: members are
+// linked by verified email (decision D5).
+func Plan(snapshot TenantSnapshot, app App, hosts Hosts) []Write {
 	tenant := tenantPath(snapshot.ID)
 	writes := []Write{{Path: tenant, Body: map[string]string{"slug": snapshot.Slug, "name": snapshot.Name, "status": sent(snapshot.Status)}}}
 
+	host := TenantHostname(snapshot.Slug, app)
 	domainStatus := ResourceActive
-	if len(snapshot.DomainStatuses) > 0 && !slices.Contains(snapshot.DomainStatuses, ResourceActive) {
+	if len(snapshot.DomainStatuses) > 0 && !slices.Contains(snapshot.DomainStatuses, ResourceActive) ||
+		len(snapshot.DomainStatuses) == 0 && hosts.CurrentSuspended {
 		domainStatus = ResourceSuspended
 	}
-	writes = append(writes, Write{Path: tenant + "/domains/" + TenantHostname(snapshot.Slug, app), Body: map[string]string{"status": domainStatus}})
+	writes = append(writes, Write{Path: DomainPath(snapshot.ID, host), Body: map[string]string{"status": domainStatus}})
+	for _, previous := range hosts.Previous {
+		if previous != host {
+			writes = append(writes, Write{Path: DomainPath(snapshot.ID, previous), Body: map[string]string{"status": ResourceSuspended}})
+		}
+	}
 
 	for _, organization := range snapshot.Organizations {
 		writes = append(writes, Write{Path: organizationPath(snapshot.ID, organization.ID), Body: map[string]string{"slug": organization.Slug, "name": organization.Name, "status": sent(organization.Status)}})
@@ -180,7 +204,7 @@ type Resource struct {
 // The representation is sent back unchanged except for its status.
 func Stale(snapshot TenantSnapshot, app App, held []Resource) []Write {
 	declared := make(map[string]struct{})
-	for _, write := range Plan(snapshot, app) {
+	for _, write := range Plan(snapshot, app, Hosts{}) {
 		declared[write.Path] = struct{}{}
 	}
 	var writes []Write
@@ -204,6 +228,21 @@ var transportCodes = []string{"connection_failed", "timeout", "tls_failed"}
 // Transient reports whether a failed call may succeed unchanged later: no
 // response, a timeout, rate limiting, a server error, or a parent that the
 // application has not stored yet. Anything else is a rejection of the content.
+// AppWide reports whether a failure concerns the whole application rather
+// than one tenant: no response, rate limiting, an incompatible contract, or an
+// error of the console itself. A pass stops on it instead of trying every
+// tenant against an application that cannot answer.
+func AppWide(err error) bool {
+	if errors.Is(err, ErrIncompatible) {
+		return true
+	}
+	var requestErr *RequestError
+	if !errors.As(err, &requestErr) {
+		return true
+	}
+	return requestErr.Status == 0 && slices.Contains(transportCodes, requestErr.Code) || requestErr.Status == http.StatusTooManyRequests
+}
+
 // An error from the console itself, such as its database, is transient.
 func Transient(err error) bool {
 	if errors.Is(err, ErrIncompatible) {

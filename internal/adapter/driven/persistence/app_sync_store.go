@@ -164,6 +164,66 @@ func (s *AppSyncStore) TouchedTenants(ctx context.Context, after int64, limit in
 	return touched, nil
 }
 
+// appSyncLockSpace keys the per-application session locks, next to the
+// lifecycle lock space 1935761755.
+const appSyncLockSpace = 1935761756
+
+type appLease struct{ conn *pgx.Conn }
+
+// AcquireApp takes a session advisory lock on a dedicated connection outside
+// the pool, so that a waiting standby worker holds no pool connection. The
+// lock lasts as long as that connection.
+func (s *AppSyncStore) AcquireApp(ctx context.Context, appID string) (appsyncdriven.AppLease, error) {
+	conn, err := pgx.ConnectConfig(ctx, s.pool.Config().ConnConfig.Copy())
+	if err != nil {
+		return nil, fmt.Errorf("connect application sync lease: %w", err)
+	}
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1, hashtext($2))`, appSyncLockSpace, appID); err != nil {
+		_ = conn.Close(context.Background())
+		return nil, fmt.Errorf("acquire application sync lease: %w", err)
+	}
+	return appLease{conn: conn}, nil
+}
+
+func (l appLease) Check(ctx context.Context) error { return l.conn.Ping(ctx) }
+
+// Release closes the connection, which releases the lock with the session.
+func (l appLease) Release() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = l.conn.Close(ctx)
+}
+
+// BeginTenant runs under the shared lifecycle lock, so a concurrent purge
+// either sees the row and waits for a successful sync, or has already removed
+// the tenant and nothing is inserted.
+func (s *AppSyncStore) BeginTenant(ctx context.Context, appID, tenantID string, at time.Time, hostname string) ([]string, bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("begin tenant sync: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := LockLifecycleWrites(ctx, tx); err != nil {
+		return nil, false, fmt.Errorf("wait for lifecycle writes: %w", err)
+	}
+	var previous []string
+	err = tx.QueryRow(ctx, `SELECT hostnames FROM app_tenant_sync WHERE app_id = $1 AND tenant_id = $2 FOR UPDATE`, appID, tenantID).Scan(&previous)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, fmt.Errorf("read sent hostnames: %w", err)
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO app_tenant_sync (app_id, tenant_id, attempted_at, hostnames)
+		SELECT $1, id, $3, ARRAY[$4::text] FROM tenants WHERE id = $2
+		ON CONFLICT (app_id, tenant_id) DO UPDATE SET hostnames = CASE WHEN $4::text = ANY(app_tenant_sync.hostnames)
+			THEN app_tenant_sync.hostnames ELSE app_tenant_sync.hostnames || $4::text END`, appID, tenantID, at, hostname)
+	if err != nil {
+		return nil, false, fmt.Errorf("record tenant sync start: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, false, fmt.Errorf("commit tenant sync start: %w", err)
+	}
+	return previous, tag.RowsAffected() == 1, nil
+}
+
 func (s *AppSyncStore) Cursor(ctx context.Context, appID string) (int64, bool, error) {
 	var position int64
 	err := s.pool.QueryRow(ctx, `SELECT position FROM app_sync_cursors WHERE app_id = $1`, appID).Scan(&position)

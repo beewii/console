@@ -202,8 +202,11 @@ func TestPlatformPageShowsTenantSyncPerApplication(t *testing.T) {
 
 	failing := fakeDirectory{statusError: errors.New("database down")}
 	rec := request(t, newApplicationsTestHandler(failing, "admin:platform"), http.MethodGet, "http://app.localhost:8080/platform", nil, session)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `<span class="text-zinc-500">Unknown</span>`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `<span class="text-zinc-500">Unknown</span>`) || !strings.Contains(rec.Body.String(), "Application sync status is unavailable right now.") {
 		t.Fatalf("status read failure: code=%d", rec.Code)
+	}
+	if strings.Contains(full.Body.String(), "Application sync status is unavailable") {
+		t.Fatal("unavailable notice shown although statuses were read")
 	}
 
 	none := request(t, newApplicationsTestHandler(nil, "admin:platform"), http.MethodGet, "http://app.localhost:8080/platform", nil, session)

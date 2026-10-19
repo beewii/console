@@ -118,10 +118,21 @@ Suspending in the console suspends in every application.
 - Content errors without an HTTP status (`invalid_response`,
   `response_too_large`, `invalid_request`, `invalid_destination`) are
   rejections, not transient: they no longer block an application's pass.
+- The syncer records the tenant (`BeginTenant`) under the lifecycle lock
+  before its first remote write, so an interrupted sync still holds the purge
+  back. Only one worker syncs an application, through a PostgreSQL session
+  lock.
+- The contract has no domain list, so `app_tenant_sync.hostnames` keeps every
+  hostname sent: a slug change suspends the previous ones. Without a console
+  hostname, the application's current status is read and a suspension is
+  kept, so deleting a suspended console domain never reactivates the host.
+- A tenant-level transient failure no longer stops the pass; only a failure of
+  the whole application does.
 - Open: App Covenant keeps a suspended resource's slug or email reserved and
   has no release operation. Reusing a deleted team's slug, or a purged
   resource's slug or email, in the console leaves `Error conflict` in the
-  applications that still hold the old resource.
+  applications that still hold the old resource. Recovery: give the new
+  resource another slug or email.
 
 ## Slice 3: launcher and settings links (1.5 days)
 

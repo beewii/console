@@ -16,6 +16,9 @@ CREATE TABLE app_tenant_sync (
     attempted_at timestamptz NOT NULL,
     synced_at    timestamptz,
     error_code   text CHECK (error_code ~ '^[a-z0-9_]{1,64}$'),
+    -- Every application hostname ever sent for the tenant, so that a slug
+    -- change can suspend the previous ones: the contract has no domain list.
+    hostnames    text[] NOT NULL DEFAULT '{}',
     PRIMARY KEY (app_id, tenant_id)
 );
 CREATE INDEX app_tenant_sync_tenant_idx ON app_tenant_sync (tenant_id);
@@ -27,7 +30,9 @@ GRANT SELECT ON app_tenant_sync TO console_app;
 -- Revocation is a suspension sent to each application. Once a tenant,
 -- organization or member is purged, nothing remains to send, so the purge
 -- waits until every application that ever received the tenant has been
--- reconciled from a snapshot read after the deletion. An application removed
+-- reconciled from a snapshot read after the deletion. The syncer inserts its
+-- row under the shared lifecycle lock before its first remote write, so a row
+-- exists, with synced_at NULL, whenever an application may hold the tenant. An application removed
 -- from CONSOLE_APPS keeps blocking until an operator deletes its rows here.
 -- A later product migration replacing this hook must keep this guard.
 CREATE OR REPLACE FUNCTION purge_product_resources(kind text, scope uuid, target uuid) RETURNS void

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/beewii/console/internal/core/appsync/domain"
+	"github.com/beewii/console/internal/core/appsync/port/driven"
 )
 
 type fakeDesired struct {
@@ -64,6 +65,49 @@ type fakeStore struct {
 	found    bool
 	records  []record
 	outcomes []domain.TenantSync
+	begun    []string
+	hosts    map[string][]string
+	purged   map[string]bool
+	leases   int
+	lost     int
+}
+
+type fakeLease struct{ store *fakeStore }
+
+func (l fakeLease) Check(context.Context) error {
+	l.store.mu.Lock()
+	defer l.store.mu.Unlock()
+	if l.store.lost > 0 {
+		l.store.lost--
+		return errors.New("connection lost")
+	}
+	return nil
+}
+
+func (fakeLease) Release() {}
+
+func (f *fakeStore) AcquireApp(context.Context, string) (driven.AppLease, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.leases++
+	return fakeLease{f}, nil
+}
+
+func (f *fakeStore) BeginTenant(_ context.Context, _, tenantID string, _ time.Time, hostname string) ([]string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.purged[tenantID] {
+		return nil, false, nil
+	}
+	f.begun = append(f.begun, tenantID)
+	previous := f.hosts[tenantID]
+	if f.hosts == nil {
+		f.hosts = map[string][]string{}
+	}
+	if !slices.Contains(previous, hostname) {
+		f.hosts[tenantID] = append(slices.Clone(previous), hostname)
+	}
+	return previous, true, nil
 }
 
 func (f *fakeStore) Cursor(context.Context, string) (int64, bool, error) {
@@ -92,9 +136,15 @@ type fakeWriter struct {
 	contract string
 	fail     map[string]error
 	held     map[string][]domain.Resource
+	statuses map[string]string
 	listErr  error
 	puts     []string
 	bodies   map[string]map[string]string
+}
+
+func (f *fakeWriter) Status(_ context.Context, _ domain.App, path string) (string, bool, error) {
+	status, ok := f.statuses[path]
+	return status, ok, nil
 }
 
 func (f *fakeWriter) Manifest(context.Context, domain.App) (domain.Manifest, error) {
@@ -344,5 +394,85 @@ func TestRecordFailureKeepsTheOriginalCode(t *testing.T) {
 	err = syncer.reconcile(context.Background(), "a")
 	if err == nil || !strings.Contains(err.Error(), "after conflict") || !strings.Contains(err.Error(), "database down") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestTenantIsRecordedBeforeTheFirstRemoteWrite(t *testing.T) {
+	store, writer := &fakeStore{purged: map[string]bool{"gone": true}}, &fakeWriter{contract: "0.1.0-draft.2"}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a"), "gone": tenant("gone")}}, &fakeFeed{}, store, writer)
+	if err := syncer.fullPass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(store.begun, []string{"a"}) {
+		t.Fatalf("begun = %v", store.begun)
+	}
+	for _, path := range writer.puts {
+		if strings.HasPrefix(path, "/v1/tenants/gone") {
+			t.Fatalf("wrote to a tenant purged before its first write: %v", writer.puts)
+		}
+	}
+}
+
+func TestDeletedSuspendedDomainStaysSuspended(t *testing.T) {
+	host := "/v1/tenants/a/domains/a.chat.example.com"
+	store, writer := &fakeStore{}, &fakeWriter{contract: "0.1.0-draft.2", statuses: map[string]string{host: "suspended"}}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, store, writer)
+	if err := syncer.reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if writer.bodies[host]["status"] != "suspended" {
+		t.Fatalf("domain body = %v", writer.bodies[host])
+	}
+}
+
+func TestRenamedTenantSuspendsItsPreviousHostname(t *testing.T) {
+	store, writer := &fakeStore{hosts: map[string][]string{"a": {"old.chat.example.com"}}}, &fakeWriter{contract: "0.1.0-draft.2"}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, store, writer)
+	if err := syncer.reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if body := writer.bodies["/v1/tenants/a/domains/old.chat.example.com"]; body["status"] != "suspended" {
+		t.Fatalf("previous hostname body = %v, puts = %v", body, writer.puts)
+	}
+	if !slices.Equal(store.hosts["a"], []string{"old.chat.example.com", "a.chat.example.com"}) {
+		t.Fatalf("hosts = %v", store.hosts["a"])
+	}
+}
+
+func TestOneFailingTenantDoesNotHoldBackTheOthers(t *testing.T) {
+	store := &fakeStore{cursor: 1, found: true}
+	writer := &fakeWriter{contract: "0.1.0-draft.2", fail: map[string]error{"/v1/tenants/a": &domain.RequestError{Code: "http_503", Status: http.StatusServiceUnavailable}}}
+	feed := &fakeFeed{pages: map[int64]domain.TouchedTenants{1: {TenantIDs: []string{"a", "b"}, Next: 2}}}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a"), "b": tenant("b")}}, feed, store, writer)
+	if _, err := syncer.incremental(context.Background()); domain.CodeOf(err) != "http_503" {
+		t.Fatalf("error = %v", err)
+	}
+	if store.cursor != 1 || !slices.Equal(store.records, []record{{"a", "http_503"}, {"b", ""}}) {
+		t.Fatalf("cursor=%d records=%v", store.cursor, store.records)
+	}
+}
+
+func TestLostLeaseIsAcquiredAgain(t *testing.T) {
+	store, writer := &fakeStore{lost: 1}, &fakeWriter{contract: "0.1.0-draft.2"}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{position: 7}, store, writer)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- syncer.Run(ctx) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		store.mu.Lock()
+		synced := store.leases == 2 && store.found
+		store.mu.Unlock()
+		if synced {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("lease was not acquired again")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run() = %v", err)
 	}
 }

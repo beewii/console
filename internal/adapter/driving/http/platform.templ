@@ -31,6 +31,9 @@ templ platformMain(state platformState) {
 		}
 		<section aria-labelledby="tenant-list-title" class="border-t border-zinc-200 py-8">
 			<h2 id="tenant-list-title" class="text-lg font-semibold">Tenants</h2>
+			if state.StatusUnavailable {
+				<p role="status" class="mt-2 text-sm text-zinc-600">Application sync status is unavailable right now.</p>
+			}
 			if len(state.Tenants) == 0 {
 				<p class="mt-4 text-zinc-600">No tenant has been created.</p>
 			} else {

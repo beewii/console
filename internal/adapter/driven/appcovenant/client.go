@@ -190,6 +190,26 @@ func (c *Client) List(ctx context.Context, app domain.App, collection domain.Col
 	return nil, &domain.RequestError{Code: "response_too_large"}
 }
 
+// Status reads a unit's status. A missing unit or parent is reported as not
+// found, not as an error.
+func (c *Client) Status(ctx context.Context, app domain.App, path string) (string, bool, error) {
+	var body struct {
+		Status string `json:"status"`
+	}
+	err := c.get(ctx, app, path, &body)
+	var requestErr *domain.RequestError
+	if errors.As(err, &requestErr) && requestErr.Status == http.StatusNotFound && (requestErr.Code == "not_found" || requestErr.Code == "parent_not_found") {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if body.Status == "" {
+		return "", false, &domain.RequestError{Code: "invalid_response"}
+	}
+	return body.Status, true, nil
+}
+
 func (c *Client) get(ctx context.Context, app domain.App, path string, out any) error {
 	return c.do(ctx, http.MethodGet, app, path, nil, out)
 }

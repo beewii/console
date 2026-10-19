@@ -252,7 +252,12 @@ the console is found in the application's lists and suspended there.
 Identities are never sent, and logs carry identifiers and codes, never emails.
 Network errors, `429`, `5xx` and `parent_not_found` back off from 2 to 60
 seconds; other rejections are recorded on the tenant and retried by the next
-full pass. Content errors without a response status, such as an invalid list
+full pass. A tenant-level failure never holds back the other tenants of the
+pass; a failure of the whole application stops it. Only one worker syncs an
+application at a time: another `worker` process waits on a PostgreSQL session
+lock and takes over when the first stops. A slug change suspends the previous
+application hostnames, and deleting a suspended console domain leaves the
+application hostname suspended. Content errors without a response status, such as an invalid list
 page, are rejections too, so one tenant never blocks an application. The
 platform page shows each tenant's last outcome per application: `Synced HH:MM
 UTC`, `Pending`, or `Error <code>`. A purge waits until every application that
@@ -261,8 +266,10 @@ received the tenant has its suspension; see
 
 Applications keep a suspended resource's slug or email reserved, as App
 Covenant requires. Reusing, in the console, the slug of a deleted team, or the
-slug or email of a purged tenant, organization or member, makes that write fail
-with `Error conflict` in every application that still holds the old resource.
+slug or email of a purged tenant, organization or member, or a tenant slug
+another tenant used before, makes that write fail with `Error conflict` in
+every application that still holds the old resource. To recover, give the new
+resource another slug or email in the console; the next pass succeeds.
 
 The shared layout mounts `@components.Scripts()` exactly once and serves the
 matching templUI bundle from `/components/`. Edit `.templ` and

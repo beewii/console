@@ -34,7 +34,7 @@ func TestPlanOrdersParentsAndActiveOwnersFirst(t *testing.T) {
 		Teams:           []Team{{OrganizationID: "o1", ID: "team1", Slug: "platform", Name: "Platform", Status: "suspended"}},
 		TeamMemberships: []TeamMembership{{OrganizationID: "o1", TeamID: "team1", MemberID: "m-new", Status: "active"}},
 	}
-	writes := Plan(snapshot, testApp)
+	writes := Plan(snapshot, testApp, Hosts{})
 	want := []string{
 		"/v1/tenants/t1",
 		"/v1/tenants/t1/domains/acme.xolo.example.com",
@@ -82,12 +82,58 @@ func TestPlanDomainStatus(t *testing.T) {
 		"all suspended":          {[]string{"suspended", "suspended"}, "suspended"},
 		"deleted tenant, active": {[]string{"active"}, "active"},
 	} {
-		writes := Plan(TenantSnapshot{ID: "t1", Slug: "acme", Status: "deleted", DomainStatuses: tt.console}, testApp)
+		writes := Plan(TenantSnapshot{ID: "t1", Slug: "acme", Status: "deleted", DomainStatuses: tt.console}, testApp, Hosts{})
 		if got := writes[1].Body["status"]; got != tt.want {
 			t.Errorf("%s: domain status = %q, want %q", name, got, tt.want)
 		}
 		if writes[0].Body["status"] != "suspended" {
 			t.Errorf("%s: a deleted tenant must be sent as suspended", name)
+		}
+	}
+}
+
+func TestPlanKeepsARemoteSuspensionWithoutConsoleDomains(t *testing.T) {
+	for name, tt := range map[string]struct {
+		console []string
+		hosts   Hosts
+		want    string
+	}{
+		"deleted suspended domain":    {nil, Hosts{CurrentSuspended: true}, "suspended"},
+		"never suspended":             {nil, Hosts{}, "active"},
+		"console domain active again": {[]string{"active"}, Hosts{CurrentSuspended: true}, "active"},
+	} {
+		writes := Plan(TenantSnapshot{ID: "t1", Slug: "acme", Status: "active", DomainStatuses: tt.console}, testApp, tt.hosts)
+		if got := writes[1].Body["status"]; got != tt.want {
+			t.Errorf("%s: domain status = %q, want %q", name, got, tt.want)
+		}
+	}
+}
+
+func TestPlanSuspendsPreviousHostnames(t *testing.T) {
+	writes := Plan(TenantSnapshot{ID: "t1", Slug: "renamed", Status: "active"}, testApp, Hosts{Previous: []string{"acme.xolo.example.com", "renamed.xolo.example.com"}})
+	want := []string{"/v1/tenants/t1", "/v1/tenants/t1/domains/renamed.xolo.example.com", "/v1/tenants/t1/domains/acme.xolo.example.com"}
+	if fmt.Sprint(paths(writes)) != fmt.Sprint(want) {
+		t.Fatalf("paths = %v\nwant    %v", paths(writes), want)
+	}
+	if writes[1].Body["status"] != "active" || writes[2].Body["status"] != "suspended" {
+		t.Fatalf("bodies = %v %v", writes[1].Body, writes[2].Body)
+	}
+}
+
+func TestAppWide(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want bool
+	}{
+		{&RequestError{Code: "connection_failed"}, true},
+		{&RequestError{Code: "rate_limited", Status: http.StatusTooManyRequests}, true},
+		{ErrIncompatible, true},
+		{errors.New("database down"), true},
+		{&RequestError{Code: "http_503", Status: http.StatusServiceUnavailable}, false},
+		{&RequestError{Code: "parent_not_found", Status: http.StatusNotFound}, false},
+	} {
+		if got := AppWide(tt.err); got != tt.want {
+			t.Errorf("AppWide(%v) = %v, want %v", tt.err, got, tt.want)
 		}
 	}
 }

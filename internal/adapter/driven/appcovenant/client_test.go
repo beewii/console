@@ -410,3 +410,32 @@ func TestListStopsAnEndlessTraversal(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusReadsAUnitAndTreatsMissingAsAbsent(t *testing.T) {
+	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/tenants/t/domains/held.example.com":
+			_, _ = w.Write([]byte(`{"status":"suspended"}`))
+		case "/v1/tenants/t/domains/missing.example.com":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found"}}`))
+		case "/v1/tenants/t/domains/forbidden.example.com":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":{"code":"client_certificate_rejected"}}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}), authority{})
+	if status, found, err := client.Status(context.Background(), app, "/v1/tenants/t/domains/held.example.com"); err != nil || !found || status != "suspended" {
+		t.Fatalf("held = %q %v %v", status, found, err)
+	}
+	if _, found, err := client.Status(context.Background(), app, "/v1/tenants/t/domains/missing.example.com"); err != nil || found {
+		t.Fatalf("missing found=%v err=%v", found, err)
+	}
+	if _, _, err := client.Status(context.Background(), app, "/v1/tenants/t/domains/forbidden.example.com"); code(err) != "client_certificate_rejected" {
+		t.Fatalf("forbidden error = %v", err)
+	}
+	if _, _, err := client.Status(context.Background(), app, "/v1/tenants/t/domains/empty.example.com"); code(err) != "invalid_response" {
+		t.Fatalf("empty error = %v", err)
+	}
+}

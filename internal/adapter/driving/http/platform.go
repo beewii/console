@@ -20,10 +20,11 @@ type platformState struct {
 	Tenants                                  []platformdomain.Tenant
 	Create, TenantsWritable, DomainsWritable bool
 	// Applications is set when applications are declared. TenantApps then
-	// holds each tenant's sync status per application, or nil when it could
-	// not be read.
-	Applications bool
-	TenantApps   map[string][]appsyncdomain.TenantAppStatus
+	// holds each tenant's sync status per application; StatusUnavailable
+	// reports that it could not be read, as opposed to a tenant never synced.
+	Applications      bool
+	TenantApps        map[string][]appsyncdomain.TenantAppStatus
+	StatusUnavailable bool
 }
 
 func oppositePlatformStatus(status platformdomain.Status) string {
@@ -72,7 +73,7 @@ func (h *handler) platformOverview(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			h.logger.WarnContext(r.Context(), "read tenant application status", "error", err)
 		}
-		state.Applications, state.TenantApps = true, statuses
+		state.Applications, state.TenantApps, state.StatusUnavailable = true, statuses, err != nil
 	}
 	h.renderPageOrFragment(w, r, http.StatusOK, platformPage(state), platformMain(state))
 }

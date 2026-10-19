@@ -3,6 +3,7 @@
 package persistence
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -208,4 +209,88 @@ func TestPurgeWaitsUntilApplicationsReceiveTheSuspension(t *testing.T) {
 	if purged, deferred, err := worker.PurgeDue(ctx); err != nil || purged != 1 || deferred != 0 {
 		t.Fatalf("purge after the suspension was sent: purged=%d deferred=%d %v", purged, deferred, err)
 	}
+}
+
+func TestBeginTenantHoldsPurgeAndTracksHostnames(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	provisioner := journalPool(t, f, "console_provisioner")
+	owner := journalPool(t, f, "console")
+	worker := NewLifecycleStore(journalPool(t, f, "console_webhook"))
+	store, life := NewAppSyncStore(provisioner), NewLifecycleStore(provisioner)
+	tenant, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole},
+		platformdomain.CreateTenant{Slug: "begun", Name: "Begun", Domain: "begun.console.test", OwnerEmail: "owner@begun.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		host string
+		want []string
+	}{
+		{"begun.chat.example.com", nil},
+		{"begun.chat.example.com", []string{"begun.chat.example.com"}},
+		{"renamed.chat.example.com", []string{"begun.chat.example.com"}},
+		{"renamed.chat.example.com", []string{"begun.chat.example.com", "renamed.chat.example.com"}},
+	} {
+		previous, found, err := store.BeginTenant(ctx, "chat", tenant.ID, time.Now(), step.host)
+		if err != nil || !found || strings.Join(previous, ",") != strings.Join(step.want, ",") {
+			t.Fatalf("begin %s = %v %v %v, want %v", step.host, previous, found, err, step.want)
+		}
+	}
+	if _, found, err := store.BeginTenant(ctx, "chat", "99999999-0000-0000-0000-000000000000", time.Now(), "x.chat.example.com"); err != nil || found {
+		t.Fatalf("purged tenant found=%v err=%v", found, err)
+	}
+
+	deletion, err := life.ScheduleDeletion(ctx, journalActor, "tenant", tenant.ID, tenant.ID, nil, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := life.ConfirmExport(ctx, journalActor, "tenant", tenant.ID, tenant.ID, &domain.WriteCondition{UpdatedAtMicros: []int64{deletion.DeletedAt.UnixMicro()}}, strings.Repeat("a", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `UPDATE resource_deletions SET purge_after=deleted_at WHERE resource_id=$1`, tenant.ID); err != nil {
+		t.Fatal(err)
+	}
+	if purged, deferred, err := worker.PurgeDue(ctx); err != nil || purged != 0 || deferred != 1 {
+		t.Fatalf("purge with a sync begun but never completed: purged=%d deferred=%d %v", purged, deferred, err)
+	}
+	snapshot, err := store.Snapshot(ctx, tenant.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordTenant(ctx, appsyncdomain.TenantSync{AppID: "chat", TenantID: tenant.ID, AttemptedAt: time.Now(), SyncedAt: snapshot.ReadAt}); err != nil {
+		t.Fatal(err)
+	}
+	if purged, deferred, err := worker.PurgeDue(ctx); err != nil || purged != 1 || deferred != 0 {
+		t.Fatalf("purge after a completed sync: purged=%d deferred=%d %v", purged, deferred, err)
+	}
+}
+
+func TestAppLeaseIsExclusivePerApplication(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	store := NewAppSyncStore(journalPool(t, f, "console_provisioner"))
+	first, err := store.AcquireApp(ctx, "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.AcquireApp(ctx, "xolo")
+	if err != nil {
+		t.Fatalf("another application was blocked: %v", err)
+	}
+	other.Release()
+	waiting, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if _, err := store.AcquireApp(waiting, "chat"); err == nil {
+		t.Fatal("a second worker acquired a held lease")
+	}
+	if err := first.Check(ctx); err != nil {
+		t.Fatalf("held lease check: %v", err)
+	}
+	first.Release()
+	second, err := store.AcquireApp(ctx, "chat")
+	if err != nil {
+		t.Fatalf("lease not released: %v", err)
+	}
+	second.Release()
 }

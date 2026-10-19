@@ -11,7 +11,10 @@ templ platformMain(state platformState) {
 	<main id="main-content" class="mx-auto max-w-5xl px-5 py-10 text-zinc-950 sm:px-8">
 		<div class="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200 pb-5">
 			<h1 class="text-2xl font-semibold">Platform</h1>
-			<a href="/tenants" class="text-sm font-medium underline underline-offset-4">Tenant selector</a>
+			<div class="flex flex-wrap gap-4">
+				<a href="/platform/applications" class="text-sm font-medium underline underline-offset-4">Applications</a>
+				<a href="/tenants" class="text-sm font-medium underline underline-offset-4">Tenant selector</a>
+			</div>
 		</div>
 		if state.Create {
 			<section aria-labelledby="create-tenant-title" class="py-8">

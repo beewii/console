@@ -1,6 +1,6 @@
 # Roadmap: the control plane by functional slice
 
-Status: plan, 2026-10-19. Slice 0 is implemented.
+Status: plan, 2026-10-19. Slices 0 and 1 are implemented.
 
 This plan brings the control-plane capabilities of [Vision](vision.md) into the
 console. `../demo/console-demo` (`docs/demo.md`, slices 2, 3, 6, 8 and 10) is
@@ -169,7 +169,8 @@ Outcome: proof of the out-of-band argument without a demo stack.
 ## Deviations from repository rules (to document when implemented)
 
 1. The console reads the application list dynamically (`CONSOLE_APP_<ID>_*`);
-   every field keeps a default and a validation rule.
+   every field keeps a default and a validation rule. Documented in
+   `README.md` and `internal/config/doc.go` (slice 1).
 2. The provisioner role also runs outbound sync and observation.
 3. `app_tenant_sync`, `app_sync_cursors` and the observation tables carry no
    RLS, like `tenants`, because they hold identifiers and codes only.

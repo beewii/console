@@ -43,6 +43,9 @@
 // admin:platform permission. Tenant/domain mutations check their own resource;
 // bootstrap requires all five resource families to be local. Views hide forms
 // using the same policy as the corresponding route, including HTMX fragments.
+// /platform/applications lists the declared applications (Options.Applications)
+// as the directory reads them on each request; nothing is stored, and a nil
+// directory renders the page without applications.
 //
 // When Options.Teams is set, /o/{organizationSlug}/teams routes require the
 // manage_teams organization permission. Team and team-membership writes follow

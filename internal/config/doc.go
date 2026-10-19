@@ -25,6 +25,12 @@
 // configuration accepts but the resolver rejects is a startup that looks
 // healthy and serves nothing. Keep this the only core dependency here; anything
 // beyond validation helpers belongs in an adapter.
+// Apps lists declared application IDs; Load reads each one's
+// CONSOLE_APP_<ID>_* variables into Applications with the same parser,
+// because their names are only known at runtime. Declared applications need
+// the application sync client certificate, key and CA, an https provisioning
+// origin, and a public origin whose hostname differs from the base URL.
+// AppSyncTimeout bounds all reads of one application (one second to one minute).
 // DeletionRetention defaults to 30 days (one second through ten years); it is
 // persisted when deletion is scheduled. PurgePollInterval defaults to one minute
 // (one second through one hour). Expiry alone never authorizes a purge.

@@ -33,6 +33,9 @@ type Options struct {
 	Tenancy   tenancyResolver
 	Teams     teamManager
 	Platform  platformManager
+	// Applications reads the declared applications for /platform/applications.
+	// Nil means none are declared.
+	Applications applicationDirectory
 
 	BaseURL                string
 	FormActionOrigins      []string
@@ -60,6 +63,7 @@ type handler struct {
 	tenancy               tenancyResolver
 	teamConsole           teamManager
 	platform              platformManager
+	applications          applicationDirectory
 	authOrigin            *url.URL
 	baseHostname          string
 	sessionTTL            time.Duration
@@ -96,7 +100,7 @@ func NewHandler(options Options) http.Handler {
 		tenancy = newCachedTenancyResolver(tenancy, options.TenantCacheTTL)
 	}
 	h := &handler{
-		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform,
+		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform, applications: options.Applications,
 		authOrigin: authOrigin, baseHostname: baseHostname,
 		sessionTTL: options.SessionTTL, authRequestTTL: options.AuthRequestTTL, authHandoffTTL: options.AuthHandoffTTL,
 		secureCookies:         !options.Development,
@@ -128,6 +132,7 @@ func NewHandler(options Options) http.Handler {
 	h.baseMux.HandleFunc("POST /tenants/{tenantID}/select", h.requireAuth(h.selectTenant))
 	if options.Standalone && options.Platform != nil {
 		h.baseMux.HandleFunc("GET /platform", h.requirePlatform(h.platformOverview))
+		h.baseMux.HandleFunc("GET /platform/applications", h.requirePlatform(h.platformApplications))
 		h.baseMux.HandleFunc("POST /platform/tenants", h.requirePlatform(h.requireLocalBootstrap(h.platformCreateTenant)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/status", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformSetTenantStatus)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/domains/{hostname}/status", h.requirePlatform(h.requireConsoleWrites("tenant_domain", h.platformSetDomainStatus)))

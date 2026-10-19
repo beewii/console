@@ -127,10 +127,12 @@ internal/core/auth/                           tenant accounts, provider flows, h
 internal/core/platform/                       standalone tenant lifecycle
 internal/core/accessmail/                     bounded access-email delivery
 internal/core/tenancy/                        tenants, domains, organizations, memberships, teams
+internal/core/appsync/                        declared applications controlled out of band
 internal/adapter/driven/persistence/          pgx stores, tenant transactions, embedded migrations
 internal/adapter/driven/github/               direct GitHub OAuth adapter
 internal/adapter/driven/oidc/                 Google and generic OIDC adapter
 internal/adapter/driven/smtp/                 informational access email
+internal/adapter/driven/appcovenant/          outbound mTLS App Covenant client
 internal/adapter/driving/http/                public host routing and server-rendered pages
 internal/adapter/driving/provisioning/        mTLS JSON control plane
 internal/cli/                                 commands, composition, and coordinated lifecycle
@@ -216,9 +218,24 @@ development-only Google and GitHub callbacks. The bridge atomically consumes
 the sign-in start, sets the base-origin browser binding, and immediately
 redirects to the configured provider. When local administration is enabled, the base origin serves
 `/platform` for tenant creation, domain/tenant suspension, and initial-email
-status. Every initiating host, including the base origin, consumes its own
-handoff and creates its own hostname-bound session. Redirect origins use
-configuration, never raw `Host`.
+status, and `/platform/applications` for the application registry. Every
+initiating host, including the base origin, consumes its own handoff and
+creates its own hostname-bound session. Redirect origins use configuration,
+never raw `Host`.
+
+## Application registry
+
+The console declares the applications it controls out of band through
+`CONSOLE_APPS` and the `CONSOLE_APP_<ID>_*` variables (see `.env.dist`). This
+is the one place the console reads configuration names that are only known at
+runtime; every field still has a default and a validation rule. Declared
+applications require `CONSOLE_APPSYNC_CLIENT_CERT_FILE`, `_CLIENT_KEY_FILE`
+and `_CA_FILE`. `/platform/applications` lists each application with its
+status (`reachable`, `unhealthy`, `incompatible` or `unreachable`, with a fixed
+code), contract version, capabilities, and write authority per resource
+family. They are read over mutual TLS 1.3 when the page loads, within
+`CONSOLE_APPSYNC_TIMEOUT` per application. Nothing is stored, and an
+unreachable application never hides the others.
 
 The shared layout mounts `@components.Scripts()` exactly once and serves the
 matching templUI bundle from `/components/`. Edit `.templ` and

@@ -1,0 +1,83 @@
+// Package domain defines declared applications and their observed contract.
+package domain
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+)
+
+// SupportedContract is the App Covenant contract line this console speaks.
+// While the major version is 0, a minor change is breaking, so compatibility
+// requires the same major and minor versions.
+const SupportedContract = "0.1"
+
+// App is an application declared in configuration.
+type App struct {
+	ID, Name        string
+	ProvisioningURL string
+	PublicURL       string
+	HealthPath      string
+	OwnershipPath   string
+}
+
+type Manifest struct {
+	Name, Version, ContractVersion string
+	Capabilities                   []string
+}
+
+// RequestError reports a failed call with a fixed code, never a URL, a
+// response body or a credential.
+type RequestError struct{ Code string }
+
+func (e *RequestError) Error() string { return "application request failed: " + e.Code }
+
+type Status string
+
+const (
+	StatusReachable    Status = "reachable"
+	StatusUnhealthy    Status = "unhealthy"
+	StatusIncompatible Status = "incompatible"
+	StatusUnreachable  Status = "unreachable"
+)
+
+type Authority struct{ Family, Owner string }
+
+// AppState is what one read of an application observed. Code explains a
+// status other than reachable. Ownership is empty when the application
+// declares no ownership path or the read failed (OwnershipCode).
+type AppState struct {
+	App           App
+	Status        Status
+	Code          string
+	Manifest      Manifest
+	Ownership     []Authority
+	OwnershipCode string
+}
+
+// CompatibleContract reports whether a contract version belongs to
+// SupportedContract. Versions look like MAJOR.MINOR.PATCH with an optional
+// pre-release suffix.
+func CompatibleContract(version string) bool {
+	core, _, _ := strings.Cut(version, "-")
+	parts := strings.Split(core, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts {
+		if _, err := strconv.ParseUint(part, 10, 32); err != nil {
+			return false
+		}
+	}
+	return parts[0]+"."+parts[1] == SupportedContract
+}
+
+// CodeOf returns the fixed code of a RequestError, or "request_failed" for
+// any other error.
+func CodeOf(err error) string {
+	var requestErr *RequestError
+	if errors.As(err, &requestErr) && requestErr.Code != "" {
+		return requestErr.Code
+	}
+	return "request_failed"
+}

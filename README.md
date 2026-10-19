@@ -252,8 +252,17 @@ the console is found in the application's lists and suspended there.
 Identities are never sent, and logs carry identifiers and codes, never emails.
 Network errors, `429`, `5xx` and `parent_not_found` back off from 2 to 60
 seconds; other rejections are recorded on the tenant and retried by the next
-full pass. The platform page shows each tenant's last outcome per
-application: `Synced HH:MM UTC`, `Pending`, or `Error <code>`.
+full pass. Content errors without a response status, such as an invalid list
+page, are rejections too, so one tenant never blocks an application. The
+platform page shows each tenant's last outcome per application: `Synced HH:MM
+UTC`, `Pending`, or `Error <code>`. A purge waits until every application that
+received the tenant has its suspension; see
+[Resource lifecycle](docs/resource-lifecycle.md).
+
+Applications keep a suspended resource's slug or email reserved, as App
+Covenant requires. Reusing, in the console, the slug of a deleted team, or the
+slug or email of a purged tenant, organization or member, makes that write fail
+with `Error conflict` in every application that still holds the old resource.
 
 The shared layout mounts `@components.Scripts()` exactly once and serves the
 matching templUI bundle from `/components/`. Edit `.templ` and

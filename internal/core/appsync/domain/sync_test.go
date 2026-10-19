@@ -145,6 +145,11 @@ func TestTransient(t *testing.T) {
 		want bool
 	}{
 		{&RequestError{Code: "connection_failed"}, true},
+		{&RequestError{Code: "timeout"}, true},
+		{&RequestError{Code: "tls_failed"}, true},
+		{&RequestError{Code: "invalid_response"}, false},
+		{&RequestError{Code: "response_too_large"}, false},
+		{&RequestError{Code: "invalid_destination"}, false},
 		{&RequestError{Code: "rate_limited", Status: http.StatusTooManyRequests}, true},
 		{&RequestError{Code: "http_503", Status: http.StatusServiceUnavailable}, true},
 		{&RequestError{Code: "parent_not_found", Status: http.StatusNotFound}, true},

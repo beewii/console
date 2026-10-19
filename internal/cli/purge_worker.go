@@ -19,7 +19,7 @@ func purgeWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) er
 	ticker := time.NewTicker(cfg.PurgePollInterval)
 	defer ticker.Stop()
 	for {
-		count, err := store.PurgeDue(ctx)
+		count, deferred, err := store.PurgeDue(ctx)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -27,6 +27,9 @@ func purgeWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) er
 			logger.ErrorContext(ctx, "resource purge failed")
 		} else if count > 0 {
 			logger.InfoContext(ctx, "resources purged", "count", count)
+		}
+		if deferred > 0 {
+			logger.InfoContext(ctx, "resource purge waits for application sync", "count", deferred)
 		}
 		select {
 		case <-ctx.Done():

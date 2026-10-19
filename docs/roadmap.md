@@ -111,6 +111,17 @@ Suspending in the console suspends in every application.
   the console is a suspension everywhere (D1) without storing what was sent.
   The migration is `000018_app_sync`; `RecordTenant` drops the outcome of a
   tenant purged during its reconciliation.
+- A purge removes what is left to suspend, so migration `000018` makes the
+  purge hook wait until every application that received the tenant has synced
+  a snapshot read after the deletion. `synced_at` is that snapshot time, read
+  under the lifecycle lock.
+- Content errors without an HTTP status (`invalid_response`,
+  `response_too_large`, `invalid_request`, `invalid_destination`) are
+  rejections, not transient: they no longer block an application's pass.
+- Open: App Covenant keeps a suspended resource's slug or email reserved and
+  has no release operation. Reusing a deleted team's slug, or a purged
+  resource's slug or email, in the console leaves `Error conflict` in the
+  applications that still hold the old resource.
 
 ## Slice 3: launcher and settings links (1.5 days)
 

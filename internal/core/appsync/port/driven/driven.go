@@ -4,7 +4,6 @@ package driven
 
 import (
 	"context"
-	"time"
 
 	"github.com/beewii/console/internal/core/appsync/domain"
 )
@@ -47,8 +46,9 @@ type ChangeFeed interface {
 type SyncStore interface {
 	Cursor(ctx context.Context, appID string) (position int64, found bool, err error)
 	SaveCursor(ctx context.Context, appID string, position int64) error
-	// RecordTenant stores an attempt; an empty code marks it synced.
-	RecordTenant(ctx context.Context, appID, tenantID string, at time.Time, errorCode string) error
+	// RecordTenant stores an attempt. A SyncedAt other than zero marks it
+	// synced as of that snapshot time and is kept across later failures.
+	RecordTenant(context.Context, domain.TenantSync) error
 }
 
 // SyncStatusReader reads every recorded per-tenant outcome.

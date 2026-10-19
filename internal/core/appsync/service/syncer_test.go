@@ -59,10 +59,11 @@ type record struct {
 }
 
 type fakeStore struct {
-	mu      sync.Mutex
-	cursor  int64
-	found   bool
-	records []record
+	mu       sync.Mutex
+	cursor   int64
+	found    bool
+	records  []record
+	outcomes []domain.TenantSync
 }
 
 func (f *fakeStore) Cursor(context.Context, string) (int64, bool, error) {
@@ -78,10 +79,11 @@ func (f *fakeStore) SaveCursor(_ context.Context, _ string, position int64) erro
 	return nil
 }
 
-func (f *fakeStore) RecordTenant(_ context.Context, _, tenantID string, _ time.Time, code string) error {
+func (f *fakeStore) RecordTenant(_ context.Context, outcome domain.TenantSync) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.records = append(f.records, record{tenantID, code})
+	f.records = append(f.records, record{outcome.TenantID, outcome.ErrorCode})
+	f.outcomes = append(f.outcomes, outcome)
 	return nil
 }
 
@@ -291,5 +293,56 @@ func TestRunStartsWithFullPassAndStopsOnCancel(t *testing.T) {
 func TestNewSyncerValidatesIntervals(t *testing.T) {
 	if _, err := NewSyncer(domain.App{}, fakeDesired{}, &fakeFeed{}, &fakeStore{}, &fakeWriter{}, nil, time.Minute, time.Minute); err == nil {
 		t.Fatal("full interval equal to poll accepted")
+	}
+}
+
+func TestOutcomeRecordsTheSnapshotTimeOnlyOnSuccess(t *testing.T) {
+	readAt := time.Date(2026, 10, 19, 21, 0, 0, 0, time.UTC)
+	ok, failing := tenant("a"), tenant("b")
+	ok.ReadAt, failing.ReadAt = readAt, readAt
+	store := &fakeStore{}
+	writer := &fakeWriter{contract: "0.1.0-draft.2", fail: map[string]error{"/v1/tenants/b": &domain.RequestError{Code: "conflict", Status: http.StatusConflict}}}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": ok, "b": failing}}, &fakeFeed{}, store, writer)
+	if err := syncer.fullPass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.outcomes[0]; got.AppID != "chat" || !got.SyncedAt.Equal(readAt) || got.AttemptedAt.IsZero() || got.ErrorCode != "" {
+		t.Errorf("success outcome = %+v", got)
+	}
+	if got := store.outcomes[1]; !got.SyncedAt.IsZero() || got.ErrorCode != "conflict" {
+		t.Errorf("rejection outcome = %+v", got)
+	}
+}
+
+func TestContentErrorsSkipTheTenantInsteadOfBlockingTheApplication(t *testing.T) {
+	snapshot := tenant("a")
+	snapshot.Organizations = []domain.Organization{{ID: "o1", Slug: "home", Name: "Home", Status: "active"}}
+	store := &fakeStore{cursor: 1, found: true}
+	writer := &fakeWriter{contract: "0.1.0-draft.2", listErr: &domain.RequestError{Code: "invalid_response"}}
+	feed := &fakeFeed{pages: map[int64]domain.TouchedTenants{1: {TenantIDs: []string{"a", "b"}, Next: 2}}}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": snapshot, "b": tenant("b")}}, feed, store, writer)
+	if _, err := syncer.incremental(context.Background()); err != nil {
+		t.Fatalf("error = %v", err)
+	}
+	if store.cursor != 2 || !slices.Equal(store.records, []record{{"a", "invalid_response"}, {"b", ""}}) {
+		t.Fatalf("cursor=%d records=%v", store.cursor, store.records)
+	}
+}
+
+type failingRecords struct{ fakeStore }
+
+func (f *failingRecords) RecordTenant(context.Context, domain.TenantSync) error {
+	return errors.New("database down")
+}
+
+func TestRecordFailureKeepsTheOriginalCode(t *testing.T) {
+	writer := &fakeWriter{contract: "0.1.0-draft.2", fail: map[string]error{"/v1/tenants/a": &domain.RequestError{Code: "conflict", Status: http.StatusConflict}}}
+	syncer, err := NewSyncer(domain.App{ID: "chat", PublicURL: "https://chat.example.com"}, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, &failingRecords{}, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = syncer.reconcile(context.Background(), "a")
+	if err == nil || !strings.Contains(err.Error(), "after conflict") || !strings.Contains(err.Error(), "database down") {
+		t.Fatalf("error = %v", err)
 	}
 }

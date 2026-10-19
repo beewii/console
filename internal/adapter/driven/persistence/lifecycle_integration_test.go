@@ -71,7 +71,7 @@ func TestResourceLifecycleRetentionExportAndPurge(t *testing.T) {
 	if err := store.DeleteMembership(ctx, journalActor, tenant.ID, org, member, nil); err != nil {
 		t.Fatal(err)
 	} // absent is an idempotent no-op
-	if count, err := NewLifecycleStore(worker).PurgeDue(ctx); err != nil || count != 0 {
+	if count, _, err := NewLifecycleStore(worker).PurgeDue(ctx); err != nil || count != 0 {
 		t.Fatalf("unconfirmed purge=%d %v", count, err)
 	}
 	if _, err := life.ConfirmExport(ctx, journalActor, "member", tenant.ID, member, &domain.WriteCondition{UpdatedAtMicros: []int64{0}}, strings.Repeat("a", 64)); !errors.Is(err, domain.ErrPreconditionFailed) {
@@ -84,7 +84,7 @@ func TestResourceLifecycleRetentionExportAndPurge(t *testing.T) {
 	if _, err := life.ConfirmExport(ctx, journalActor, "member", tenant.ID, member, condition, strings.Repeat("b", 64)); !errors.Is(err, domain.ErrConflict) {
 		t.Fatal("replaced receipt", err)
 	}
-	if count, err := NewLifecycleStore(worker).PurgeDue(ctx); err != nil || count != 0 {
+	if count, _, err := NewLifecycleStore(worker).PurgeDue(ctx); err != nil || count != 0 {
 		t.Fatalf("early purge=%d %v", count, err)
 	}
 	// Maintenance role can advance only the test fixture's clock boundary.
@@ -94,7 +94,7 @@ func TestResourceLifecycleRetentionExportAndPurge(t *testing.T) {
 	if _, err := provision.Exec(ctx, `SELECT purge_resource('member',$1,$2)`, tenant.ID, member); err == nil {
 		t.Fatal("provisioner purged")
 	}
-	if count, err := NewLifecycleStore(worker).PurgeDue(ctx); err != nil || count != 1 {
+	if count, _, err := NewLifecycleStore(worker).PurgeDue(ctx); err != nil || count != 1 {
 		t.Fatalf("member purge=%d %v", count, err)
 	}
 	if _, err := reads.ReadMember(ctx, tenant.ID, member); !errors.Is(err, domain.ErrNotFound) {
@@ -167,7 +167,7 @@ func TestResourceLifecycleRetentionExportAndPurge(t *testing.T) {
 	if _, err := owner.Exec(ctx, `UPDATE resource_deletions SET deleted_at=clock_timestamp()-interval '2 hours',purge_after=clock_timestamp()-interval '1 hour' WHERE tenant_id=$1`, tenant.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewLifecycleStore(worker).PurgeDue(ctx); err == nil {
+	if _, _, err := NewLifecycleStore(worker).PurgeDue(ctx); err == nil {
 		t.Fatal("purge ignored product FK")
 	}
 	if _, err := reads.ReadTenant(ctx, tenant.ID); err != nil {
@@ -176,7 +176,7 @@ func TestResourceLifecycleRetentionExportAndPurge(t *testing.T) {
 	if _, err := owner.Exec(ctx, `CREATE OR REPLACE FUNCTION purge_product_resources(kind text,scope uuid,target uuid) RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $$ BEGIN DELETE FROM public.lifecycle_product_fixture WHERE tenant_id=scope; END $$`); err != nil {
 		t.Fatal(err)
 	}
-	if count, err := NewLifecycleStore(worker).PurgeDue(ctx); err != nil || count != 1 {
+	if count, _, err := NewLifecycleStore(worker).PurgeDue(ctx); err != nil || count != 1 {
 		t.Fatalf("tenant purge=%d %v", count, err)
 	}
 	if _, err := reads.ReadTenant(ctx, tenant.ID); !errors.Is(err, domain.ErrNotFound) {

@@ -45,8 +45,6 @@ func (s *AppSyncStore) TenantIDs(ctx context.Context) ([]string, error) {
 	return ids, nil
 }
 
-const lifecycleStatusSQL = `CASE WHEN deleted_at IS NOT NULL THEN 'deleted' WHEN disabled_at IS NULL THEN 'active' ELSE 'suspended' END`
-
 // collect reads every row of query into a slice, scanning each with scan.
 func collect[T any](ctx context.Context, tx pgx.Tx, query, tenantID string, scan func(pgx.CollectableRow) (T, error)) ([]T, error) {
 	rows, err := tx.Query(ctx, query, tenantID)
@@ -57,11 +55,19 @@ func collect[T any](ctx context.Context, tx pgx.Tx, query, tenantID string, scan
 }
 
 // Snapshot reads a whole tenant in one repeatable-read, read-only transaction
-// under the tenant's RLS context.
+// under the tenant's RLS context. ReadAt is taken first, in its own
+// transaction, while holding the shared lifecycle lock: a deletion holds the
+// exclusive lock from its stamp to its commit, so every deletion stamped
+// before ReadAt has committed and is visible to the snapshot that follows.
 func (s *AppSyncStore) Snapshot(ctx context.Context, tenantID string) (appsyncdomain.TenantSnapshot, error) {
 	snapshot := appsyncdomain.TenantSnapshot{ID: tenantID}
-	err := withTenantTx(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, tenantID, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT slug, name, `+lifecycleStatusSQL+` FROM tenants WHERE id = $1`, tenantID).Scan(&snapshot.Slug, &snapshot.Name, &snapshot.Status)
+	readAt, err := s.lifecycleBarrier(ctx)
+	if err != nil {
+		return appsyncdomain.TenantSnapshot{}, err
+	}
+	snapshot.ReadAt = readAt
+	err = withTenantTx(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT slug, name, `+lifecycleStatusExpression+` FROM tenants WHERE id = $1`, tenantID).Scan(&snapshot.Slug, &snapshot.Name, &snapshot.Status)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return appsyncdomain.ErrTenantNotFound
 		}
@@ -71,14 +77,14 @@ func (s *AppSyncStore) Snapshot(ctx context.Context, tenantID string) (appsyncdo
 		if snapshot.DomainStatuses, err = collect(ctx, tx, `SELECT `+statusExpression+` FROM tenant_domains WHERE tenant_id = $1 ORDER BY hostname`, tenantID, pgx.RowTo[string]); err != nil {
 			return fmt.Errorf("read tenant domains: %w", err)
 		}
-		if snapshot.Organizations, err = collect(ctx, tx, `SELECT id::text, slug, name, `+lifecycleStatusSQL+` FROM organizations WHERE tenant_id = $1 ORDER BY id`, tenantID,
+		if snapshot.Organizations, err = collect(ctx, tx, `SELECT id::text, slug, name, `+lifecycleStatusExpression+` FROM organizations WHERE tenant_id = $1 ORDER BY id`, tenantID,
 			func(row pgx.CollectableRow) (appsyncdomain.Organization, error) {
 				var item appsyncdomain.Organization
 				return item, row.Scan(&item.ID, &item.Slug, &item.Name, &item.Status)
 			}); err != nil {
 			return fmt.Errorf("read organizations: %w", err)
 		}
-		if snapshot.Members, err = collect(ctx, tx, `SELECT id::text, email, COALESCE(display_name, ''), tenant_role, `+lifecycleStatusSQL+` FROM users WHERE tenant_id = $1 ORDER BY id`, tenantID,
+		if snapshot.Members, err = collect(ctx, tx, `SELECT id::text, email, COALESCE(display_name, ''), tenant_role, `+lifecycleStatusExpression+` FROM users WHERE tenant_id = $1 ORDER BY id`, tenantID,
 			func(row pgx.CollectableRow) (appsyncdomain.Member, error) {
 				var item appsyncdomain.Member
 				return item, row.Scan(&item.ID, &item.Email, &item.DisplayName, &item.TenantRole, &item.Status)
@@ -115,6 +121,22 @@ func (s *AppSyncStore) Snapshot(ctx context.Context, tenantID string) (appsyncdo
 		return appsyncdomain.TenantSnapshot{}, fmt.Errorf("read tenant snapshot: %w", err)
 	}
 	return snapshot, nil
+}
+
+func (s *AppSyncStore) lifecycleBarrier(ctx context.Context) (time.Time, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return time.Time{}, fmt.Errorf("begin snapshot barrier: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := LockLifecycleWrites(ctx, tx); err != nil {
+		return time.Time{}, fmt.Errorf("wait for lifecycle writes: %w", err)
+	}
+	var readAt time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&readAt); err != nil {
+		return time.Time{}, fmt.Errorf("read snapshot time: %w", err)
+	}
+	return readAt, tx.Commit(ctx)
 }
 
 func (s *AppSyncStore) Position(ctx context.Context) (int64, error) {
@@ -162,21 +184,23 @@ func (s *AppSyncStore) SaveCursor(ctx context.Context, appID string, position in
 	return nil
 }
 
-// RecordTenant keeps the last successful sync time across later failures. A
-// tenant purged since its snapshot was read has no row left to reference, so
-// its outcome is dropped.
-func (s *AppSyncStore) RecordTenant(ctx context.Context, appID, tenantID string, at time.Time, errorCode string) error {
+// RecordTenant keeps the last successful snapshot time across later failures:
+// the purge guard of migration 000018 relies on it, and the platform page
+// shows it next to the error. A tenant purged since its snapshot was read has
+// no row left to reference, so its outcome is dropped.
+func (s *AppSyncStore) RecordTenant(ctx context.Context, outcome appsyncdomain.TenantSync) error {
 	var code, synced any
-	if errorCode != "" {
-		code = errorCode
-	} else {
-		synced = at
+	if outcome.ErrorCode != "" {
+		code = outcome.ErrorCode
+	}
+	if !outcome.SyncedAt.IsZero() {
+		synced = outcome.SyncedAt
 	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO app_tenant_sync (app_id, tenant_id, attempted_at, synced_at, error_code)
 		SELECT $1, id, $3, $4, $5 FROM tenants WHERE id = $2
 		ON CONFLICT (app_id, tenant_id) DO UPDATE SET attempted_at = EXCLUDED.attempted_at,
 			synced_at = COALESCE(EXCLUDED.synced_at, app_tenant_sync.synced_at), error_code = EXCLUDED.error_code`,
-		appID, tenantID, at, synced, code); err != nil {
+		outcome.AppID, outcome.TenantID, outcome.AttemptedAt, synced, code); err != nil {
 		return fmt.Errorf("record tenant sync: %w", err)
 	}
 	return nil

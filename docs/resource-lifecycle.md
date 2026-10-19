@@ -141,6 +141,15 @@ forget the scope and re-read if its keys have been recreated. Subscriptions
 behind removed history receive the existing sticky history-loss marker.
 In-flight HTTP notifications cannot be recalled; receivers reconcile via reads.
 
+With applications declared (`CONSOLE_APPS`), a purge also waits until every
+application that ever received the tenant has been reconciled from a snapshot
+read after the deletion, because only then has it received the suspension
+(migration `000018_app_sync`). Such a purge is deferred, not failed: the loop
+logs `resource purge waits for application sync` with a count and retries on
+every poll. The platform page shows which application is behind. After
+removing an application from `CONSOLE_APPS`, delete its rows from
+`app_tenant_sync` through the owner connection, or its tenants never purge.
+
 A blocked purge logs `resource purge failed`; successful batches log a count.
 Use the deletion metadata to detect overdue confirmed work. An operator may
 inspect `resource_deletions` and `resource_purge_events` through the owner
@@ -157,7 +166,9 @@ before the control plane sends its acknowledgement.
 
 A product migration replaces `purge_product_resources(kind, scope, target)` to
 delete its own descendants in dependency order within the caller's transaction.
-The built-in implementation has nothing to remove. Keep the fixed search path
+The built-in implementation removes nothing; migration `000018_app_sync` makes
+it defer the purge (`P7520`) until the applications have the suspension, and a
+replacement must keep that guard. Keep the fixed search path
 and revoke PUBLIC execution. Never make external calls or commit from this hook.
 Unknown product foreign keys make purge fail closed. Tests exercise a real
 product FK, prove rollback, replace the hook and retry successfully. Product

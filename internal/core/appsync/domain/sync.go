@@ -29,9 +29,12 @@ const (
 )
 
 // TenantSnapshot is the desired state of one tenant, read in one transaction.
-// Statuses are active, suspended or deleted.
+// Statuses are active, suspended or deleted. Every lifecycle deletion stamped
+// before ReadAt is part of the snapshot, so a reconciliation sent from it
+// carries those suspensions; the purge waits for one per application.
 type TenantSnapshot struct {
 	ID, Slug, Name, Status string
+	ReadAt                 time.Time
 	// DomainStatuses holds the status of each console hostname of the tenant.
 	DomainStatuses  []string
 	Organizations   []Organization
@@ -192,9 +195,16 @@ func Stale(snapshot TenantSnapshot, app App, held []Resource) []Write {
 	return writes
 }
 
+// transportCodes are the codes of a call that got no response. A call that
+// got an unusable response (invalid_response, response_too_large) or was never
+// sent (invalid_request, invalid_destination) has no status either, but
+// retrying it unchanged cannot help.
+var transportCodes = []string{"connection_failed", "timeout", "tls_failed"}
+
 // Transient reports whether a failed call may succeed unchanged later: no
 // response, a timeout, rate limiting, a server error, or a parent that the
 // application has not stored yet. Anything else is a rejection of the content.
+// An error from the console itself, such as its database, is transient.
 func Transient(err error) bool {
 	if errors.Is(err, ErrIncompatible) {
 		return true
@@ -204,7 +214,8 @@ func Transient(err error) bool {
 		return true
 	}
 	switch {
-	case requestErr.Status == 0, requestErr.Status == http.StatusRequestTimeout, requestErr.Status == http.StatusTooManyRequests,
+	case requestErr.Status == 0 && slices.Contains(transportCodes, requestErr.Code),
+		requestErr.Status == http.StatusRequestTimeout, requestErr.Status == http.StatusTooManyRequests,
 		requestErr.Status >= 500, requestErr.Code == "parent_not_found":
 		return true
 	}
@@ -221,8 +232,8 @@ func RetryAfterOf(err error) time.Duration {
 }
 
 // TenantSync is the last outcome of reconciling one tenant into one
-// application. SyncedAt is zero until a reconciliation fully succeeds;
-// ErrorCode is empty after one.
+// application. SyncedAt is the ReadAt of the last snapshot fully sent, zero
+// until one is; a later failure sets ErrorCode and keeps it.
 type TenantSync struct {
 	AppID, TenantID string
 	AttemptedAt     time.Time

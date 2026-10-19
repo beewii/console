@@ -20,7 +20,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -374,14 +376,37 @@ func TestListRejectsInvalidPages(t *testing.T) {
 }
 
 func TestListStopsAnEndlessTraversal(t *testing.T) {
-	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	var page atomic.Int64
+	full := func(w http.ResponseWriter, _ *http.Request) {
 		items := make([]string, listPageSize)
 		for i := range items {
 			items[i] = fmt.Sprintf(`{"key":{"member_id":"00000000-0000-0000-0000-%012x"},"representation":{"role":"member","status":"active"}}`, i)
 		}
-		_, _ = w.Write([]byte(`{"items":[` + strings.Join(items, ",") + `],"next_cursor":"again"}`))
-	}), authority{})
-	if _, err := client.List(context.Background(), app, domain.MembershipCollection("t", "o")); code(err) != "response_too_large" {
-		t.Fatalf("code = %q (%v)", code(err), err)
+		_, _ = w.Write([]byte(`{"items":[` + strings.Join(items, ",") + `],"next_cursor":"page` + strconv.FormatInt(page.Add(1), 10) + `"}`))
+	}
+	empty := func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[],"next_cursor":"page` + strconv.FormatInt(page.Add(1), 10) + `"}`))
+	}
+	repeated := func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[],"next_cursor":"same"}`))
+	}
+	for name, tt := range map[string]struct {
+		handler http.HandlerFunc
+		want    string
+	}{
+		"too many items":  {full, "response_too_large"},
+		"empty pages":     {empty, "response_too_large"},
+		"repeated cursor": {repeated, "invalid_response"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			page.Store(0)
+			client, app := fixture(t, tt.handler, authority{})
+			if _, err := client.List(context.Background(), app, domain.MembershipCollection("t", "o")); code(err) != tt.want {
+				t.Fatalf("code = %q (%v)", code(err), err)
+			}
+			if page.Load() > maxListPages+1 {
+				t.Fatalf("served %d pages", page.Load())
+			}
+		})
 	}
 }

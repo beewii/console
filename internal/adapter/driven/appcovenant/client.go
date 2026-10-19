@@ -26,11 +26,14 @@ import (
 const (
 	maxResponseBytes = 1 << 20
 	listPageSize     = 100
-	// maxListItems bounds one collection traversal, so an application cannot
-	// keep the syncer paging forever.
+	// maxListItems and maxListPages bound one collection traversal, so an
+	// application cannot keep the syncer paging forever, even with empty pages.
 	maxListItems = 10000
+	maxListPages = maxListItems / listPageSize
 )
 
+// canonicalUUID is the only key syntax the contract accepts: lowercase, no
+// braces, no whitespace.
 var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type Client struct {
@@ -145,7 +148,8 @@ func (c *Client) Put(ctx context.Context, app domain.App, write domain.Write) er
 func (c *Client) List(ctx context.Context, app domain.App, collection domain.Collection) ([]domain.Resource, error) {
 	var resources []domain.Resource
 	query := url.Values{"limit": {strconv.Itoa(listPageSize)}}
-	for {
+	seen := make(map[string]struct{})
+	for range maxListPages {
 		var page struct {
 			Items []struct {
 				Key            map[string]string `json:"key"`
@@ -177,11 +181,13 @@ func (c *Client) List(ctx context.Context, app domain.App, collection domain.Col
 		if page.NextCursor == nil {
 			return resources, nil
 		}
-		if *page.NextCursor == "" {
+		if _, repeated := seen[*page.NextCursor]; repeated || *page.NextCursor == "" {
 			return nil, &domain.RequestError{Code: "invalid_response"}
 		}
+		seen[*page.NextCursor] = struct{}{}
 		query.Set("cursor", *page.NextCursor)
 	}
+	return nil, &domain.RequestError{Code: "response_too_large"}
 }
 
 func (c *Client) get(ctx context.Context, app domain.App, path string, out any) error {

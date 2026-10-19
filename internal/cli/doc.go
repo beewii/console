@@ -37,5 +37,7 @@
 // the foundation contains no production example resource.
 // A third concrete worker loop purges acknowledged, expired resources in both
 // modes through the dedicated maintenance connection, never owner credentials.
+// A purge still waiting for the applications to receive its suspension is
+// logged as deferred, not as a failure.
 // One scope per transaction bounds failure; cancellation stops all loops.
 package cli

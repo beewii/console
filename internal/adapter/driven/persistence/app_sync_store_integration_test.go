@@ -4,10 +4,12 @@ package persistence
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
+	authdomain "github.com/beewii/console/internal/core/auth/domain"
 	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 	"github.com/beewii/console/internal/core/tenancy/domain"
 )
@@ -99,10 +101,13 @@ func TestAppSyncStoreReadsTenantsAndRecordsOutcomes(t *testing.T) {
 	}
 
 	synced := time.Date(2026, 10, 19, 20, 0, 0, 0, time.UTC)
-	if err := store.RecordTenant(ctx, "chat", created.ID, synced, ""); err != nil {
+	outcome := func(tenantID string, attempted, synced time.Time, code string) appsyncdomain.TenantSync {
+		return appsyncdomain.TenantSync{AppID: "chat", TenantID: tenantID, AttemptedAt: attempted, SyncedAt: synced, ErrorCode: code}
+	}
+	if err := store.RecordTenant(ctx, outcome(created.ID, synced, synced, "")); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RecordTenant(ctx, "chat", created.ID, synced.Add(time.Minute), "last_owner"); err != nil {
+	if err := store.RecordTenant(ctx, outcome(created.ID, synced.Add(time.Minute), time.Time{}, "last_owner")); err != nil {
 		t.Fatal(err)
 	}
 	records, err := appStore.TenantSyncs(ctx)
@@ -112,13 +117,13 @@ func TestAppSyncStoreReadsTenantsAndRecordsOutcomes(t *testing.T) {
 	if got := records[0]; got.AppID != "chat" || got.ErrorCode != "last_owner" || !got.SyncedAt.Equal(synced) || !got.AttemptedAt.Equal(synced.Add(time.Minute)) {
 		t.Fatalf("record = %+v", got)
 	}
-	if err := store.RecordTenant(ctx, "chat", "99999999-0000-0000-0000-000000000000", synced, ""); err != nil {
+	if err := store.RecordTenant(ctx, outcome("99999999-0000-0000-0000-000000000000", synced, synced, "")); err != nil {
 		t.Fatalf("outcome of a purged tenant: %v", err)
 	}
 	if records, err := appStore.TenantSyncs(ctx); err != nil || len(records) != 1 {
 		t.Fatalf("records after purged outcome = %+v, %v", records, err)
 	}
-	if err := appStore.RecordTenant(ctx, "chat", created.ID, synced, ""); err == nil {
+	if err := appStore.RecordTenant(ctx, outcome(created.ID, synced, synced, "")); err == nil {
 		t.Fatal("application role wrote sync status")
 	}
 	if err := appStore.SaveCursor(ctx, "chat", 1); err == nil {
@@ -127,7 +132,7 @@ func TestAppSyncStoreReadsTenantsAndRecordsOutcomes(t *testing.T) {
 	if _, _, err := appStore.Cursor(ctx, "chat"); err == nil {
 		t.Fatal("application role read a sync cursor")
 	}
-	if err := store.RecordTenant(ctx, "chat", created.ID, synced, "Not A Code"); err == nil {
+	if err := store.RecordTenant(ctx, outcome(created.ID, synced, time.Time{}, "Not A Code")); err == nil {
 		t.Fatal("free-form error code accepted")
 	}
 	if err := store.SaveCursor(ctx, "Chat", 1); err == nil {
@@ -137,5 +142,70 @@ func TestAppSyncStoreReadsTenantsAndRecordsOutcomes(t *testing.T) {
 	cleanupTenantData(f.owner)
 	if records, err := appStore.TenantSyncs(ctx); err != nil || len(records) != 0 {
 		t.Fatalf("sync records outlived their tenant: %+v, %v", records, err)
+	}
+}
+
+func TestPurgeWaitsUntilApplicationsReceiveTheSuspension(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	provisioner := journalPool(t, f, "console_provisioner")
+	owner := journalPool(t, f, "console")
+	worker := NewLifecycleStore(journalPool(t, f, "console_webhook"))
+	store, life := NewAppSyncStore(provisioner), NewLifecycleStore(provisioner)
+	tenant, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole},
+		platformdomain.CreateTenant{Slug: "revoked", Name: "Revoked", Domain: "revoked.console.test", OwnerEmail: "owner@revoked.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const member = "93000000-0000-0000-0000-000000000001"
+	if _, err := NewUserStore(provisioner).EnsureUser(ctx, authdomain.ProvisioningActor(journalActor), authdomain.AccountProvisioning{TenantID: tenant.ID, UserID: member, Email: "leaving@revoked.test", TenantRole: "member", Status: authdomain.AccountActive}, nil); err != nil {
+		t.Fatal(err)
+	}
+	recordSynced := func() {
+		t.Helper()
+		snapshot, err := store.Snapshot(ctx, tenant.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.RecordTenant(ctx, appsyncdomain.TenantSync{AppID: "chat", TenantID: tenant.ID, AttemptedAt: time.Now(), SyncedAt: snapshot.ReadAt}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recordSynced()
+
+	deletion, err := life.ScheduleDeletion(ctx, journalActor, "member", tenant.ID, member, nil, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := life.ConfirmExport(ctx, journalActor, "member", tenant.ID, member, &domain.WriteCondition{UpdatedAtMicros: []int64{deletion.DeletedAt.UnixMicro()}}, strings.Repeat("a", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `UPDATE resource_deletions SET purge_after=deleted_at WHERE resource_id=$1`, member); err != nil {
+		t.Fatal(err)
+	}
+	if purged, deferred, err := worker.PurgeDue(ctx); err != nil || purged != 0 || deferred != 1 {
+		t.Fatalf("purge before the suspension was sent: purged=%d deferred=%d %v", purged, deferred, err)
+	}
+	if err := store.RecordTenant(ctx, appsyncdomain.TenantSync{AppID: "chat", TenantID: tenant.ID, AttemptedAt: time.Now(), ErrorCode: "connection_failed"}); err != nil {
+		t.Fatal(err)
+	}
+	if purged, deferred, err := worker.PurgeDue(ctx); err != nil || purged != 0 || deferred != 1 {
+		t.Fatalf("purge after a failed attempt: purged=%d deferred=%d %v", purged, deferred, err)
+	}
+
+	snapshot, err := store.Snapshot(ctx, tenant.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted := false
+	for _, item := range snapshot.Members {
+		deleted = deleted || (item.ID == member && item.Status == "deleted")
+	}
+	if !deleted || !snapshot.ReadAt.After(deletion.DeletedAt) {
+		t.Fatalf("snapshot after deletion = %+v", snapshot)
+	}
+	recordSynced()
+	if purged, deferred, err := worker.PurgeDue(ctx); err != nil || purged != 1 || deferred != 0 {
+		t.Fatalf("purge after the suspension was sent: purged=%d deferred=%d %v", purged, deferred, err)
 	}
 }

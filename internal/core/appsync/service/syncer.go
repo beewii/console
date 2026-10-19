@@ -44,6 +44,9 @@ func NewSyncer(app domain.App, desired driven.DesiredState, changes driven.Chang
 	return &Syncer{app: app, desired: desired, changes: changes, store: store, client: client, logger: logger.With("app", app.ID), poll: poll, full: full, now: time.Now}, nil
 }
 
+// Run returns only when ctx is cancelled. Every failure, including one of the
+// console's own database, is logged and retried with backoff, so the worker
+// keeps serving the other applications; it stops with the process.
 func (s *Syncer) Run(ctx context.Context) error {
 	var lastFull time.Time
 	needFull := true
@@ -160,9 +163,11 @@ func (s *Syncer) checkManifest(ctx context.Context) error {
 }
 
 // reconcile sends a whole tenant, then suspends what the application still
-// holds but the console removed. A rejected call is recorded and the tenant
-// is skipped until the next full pass; a transient failure is recorded and
-// stops the pass so that the cursor does not move past the tenant.
+// holds but the console removed. A rejected call, including a 401 or 403 of a
+// misconfigured certificate, is recorded and the tenant is skipped until the
+// next full pass, at most one full interval later; a transient failure is
+// recorded and stops the pass so that the cursor does not move past the
+// tenant.
 func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 	snapshot, err := s.desired.Snapshot(ctx, tenantID)
 	if errors.Is(err, domain.ErrTenantNotFound) {
@@ -178,21 +183,23 @@ func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 			err = s.put(ctx, domain.Stale(snapshot, s.app, held))
 		}
 	}
+	outcome := domain.TenantSync{AppID: s.app.ID, TenantID: tenantID, AttemptedAt: s.now()}
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		code := domain.CodeOf(err)
-		if recordErr := s.store.RecordTenant(ctx, s.app.ID, tenantID, s.now(), code); recordErr != nil {
-			return fmt.Errorf("record tenant sync: %w", recordErr)
+		outcome.ErrorCode = domain.CodeOf(err)
+		if recordErr := s.store.RecordTenant(ctx, outcome); recordErr != nil {
+			return fmt.Errorf("record tenant sync after %s: %w", outcome.ErrorCode, recordErr)
 		}
 		if domain.Transient(err) {
 			return err
 		}
-		s.logger.WarnContext(ctx, "application rejected tenant sync", "tenant_id", tenantID, "code", code)
+		s.logger.WarnContext(ctx, "application rejected tenant sync", "tenant_id", tenantID, "code", outcome.ErrorCode)
 		return nil
 	}
-	if err := s.store.RecordTenant(ctx, s.app.ID, tenantID, s.now(), ""); err != nil {
+	outcome.SyncedAt = snapshot.ReadAt
+	if err := s.store.RecordTenant(ctx, outcome); err != nil {
 		return fmt.Errorf("record tenant sync: %w", err)
 	}
 	return nil

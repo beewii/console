@@ -1,0 +1,100 @@
+# Vision
+
+The Beewii console is the out-of-band control plane of the Beewii
+applications. It is the one place where people administer tenants,
+organizations, teams, members and rights. Every application implementing
+App Covenant then receives that configuration. Xolo is the first such
+application. Any service that serves the contract can be declared next to it.
+
+This page states the intent that every change must respect. The work planned to
+get there is in [Roadmap](roadmap.md).
+
+## Out of band, not a gateway
+
+Applications are the data plane. They serve their users directly: requests,
+prompts, replies, files, usage and spend go from the user to the application
+and back. The console is never on that path.
+
+The console reaches an application through two channels only:
+
+- writes: App Covenant `/v1` over mTLS, as idempotent PUTs of resources whose
+  UUIDs the console chooses;
+- reads: the application's manifest, health, ownership and event feed, polled
+  with a cursor the console stores.
+
+Each application stores what it receives and does not ask the console again.
+When the console is down, nothing new is provisioned and nothing changes
+configuration, but every application keeps serving its users with the state
+it already has. On restart the console catches up from its own change feed.
+
+## What the console does
+
+- Application registry: the platform operator declares each application in
+  configuration. The console shows its reachability, its contract version,
+  the capabilities it declares, and who has write authority over each
+  resource family (the console or the application).
+- Outbound provisioning: the console reconciles its tenancy model into every
+  declared application: tenant, domain, organizations, members, organization
+  memberships, teams and team memberships. A full pass runs at start and on a
+  fixed interval. Between passes the console follows its change feed. The
+  platform pages show each tenant's last outcome per application.
+- Launcher: on a tenant host, a signed-in user sees the tenant's applications
+  with their status and opens one in a new tab on the tenant's host in that
+  application. The console then steps aside. Tenant owners also get the
+  settings deep links each application declares, for example Xolo providers,
+  models and quotas.
+- Observation: the console reads back each application's event feed and
+  records, per tenant, the last event type and time without payload contents.
+  It flags drift between desired and effective state. A tenant is ready when
+  every application has synced and observed it.
+- Support view: a platform administrator opens a tenant and sees its state in
+  each application, sync errors, health, and readable settings such as quotas.
+  No conversation, prompt, file or consumption is readable.
+
+## Invariants
+
+- The console sends identifiers, names, slugs, roles and statuses, never
+  application content. Sync state and logs hold identifiers and error codes
+  only, never emails.
+- Revocation is suspension. Suspending or deleting something in the console is
+  a PUT with `status: suspended` in every application. Nothing is deleted
+  remotely.
+- Applications are declared in configuration (`CONSOLE_APPS` and
+  `CONSOLE_APP_<ID>_*`), not through a registration API. Every field has a
+  default and a validation rule.
+- The contract is the only integration surface. Application-specific behavior
+  lives in configuration and adapters, never in core packages, which keep
+  depending on the standard library only.
+- One unreachable or incompatible application never hides or blocks the
+  others.
+- A transient failure is retried with backoff. A rejected write is recorded on
+  the tenant, and the next full pass retries it.
+
+## How this fits the existing console
+
+The console already owns the tenancy model, row-level security, the audit
+trail, the change publication feed, the resource lifecycle and authentication
+through direct OAuth/OIDC providers. The control plane builds on these. The
+change feed that drives outbound provisioning already exists, and every remote
+write derives from the console's own state.
+
+The console also serves App Covenant itself. In `standalone` mode it owns its
+tenancy writes and administers them in its own pages. In `managed` mode a
+higher control plane, such as billing or onboarding, owns some resource
+families and writes them through the console's provisioning API. In both modes
+the console is the control plane of the applications it declares: what it
+receives from above, it propagates below.
+
+## Non-goals
+
+- No request proxy, gateway or relay of application traffic.
+- No identity provider management. The console does not create passwords or
+  register OIDC clients in an identity provider. Each application signs its
+  users in itself.
+- No demo stack in this repository. The out-of-band demo with chat-demo,
+  Xolo and Dex lives in `../demo/console-demo`.
+- No billing, payment, or display of spend.
+- No impersonation of a user inside an application.
+- No editing of an application's business settings from the console beyond
+  the resources of the contract. Deep links hand the user over to the
+  application.

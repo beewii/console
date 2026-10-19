@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	tenantdomain "github.com/kvitrvn/go-saas/internal/core/tenancy/domain"
+	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
 type teamManager interface {

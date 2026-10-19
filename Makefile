@@ -3,7 +3,7 @@ SHELL := /bin/bash
 GOCACHE ?= $(CURDIR)/.tmp/go-build
 STATICCHECK_CACHE ?= $(CURDIR)/.tmp/staticcheck
 GO := env GOCACHE=$(GOCACHE) go
-BINARY := bin/go-saas
+BINARY := bin/console
 TEMPL := tools/templ/bin/templ
 SHADCN_TEMPL := tools/shadcn-templ/bin/templui
 MODD := tools/modd/bin/modd
@@ -18,11 +18,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(BUILD_DATE)
 
-.PHONY: setup tools dev up down roles run-with-env generate assets fmt vet lint architecture vuln test test-integration test-contract build build-server docker-build verify rename
-
-rename:
-	@test -z "$(strip $(MODULE))" || { echo "make rename no longer accepts MODULE; run it without arguments"; exit 1; }
-	./scripts/rename.sh
+.PHONY: setup tools dev up down roles run-with-env generate assets fmt vet lint architecture vuln test test-integration test-contract build build-server docker-build verify
 
 setup: .env
 	$(GO) mod download
@@ -59,7 +55,7 @@ dev: $(MODD)
 	$(MAKE) generate
 	$(MAKE) up
 	$(MAKE) roles
-	$(MAKE) run-with-env CMD="go run ./cmd/go-saas migrate up"
+	$(MAKE) run-with-env CMD="go run ./cmd/console migrate up"
 	$(MAKE) run-with-env CMD="$(CURDIR)/$(MODD)"
 
 up:
@@ -110,7 +106,7 @@ test-integration:
 	trap 'docker compose --profile test stop postgres-test; docker compose --profile test rm -f -v postgres-test' EXIT; \
 	docker compose --profile test up -d --wait postgres-test; \
 	test_port="$${POSTGRES_TEST_PORT:-55439}"; \
-	GO_SAAS_TEST_DATABASE_URL="postgres://go_saas:go_saas@localhost:$${test_port}/go_saas?sslmode=disable" \
+	CONSOLE_TEST_DATABASE_URL="postgres://console:console@localhost:$${test_port}/console?sslmode=disable" \
 		$(GO) test -tags=integration ./internal/adapter/driven/persistence
 
 COVENANT_DIR ?= ../app-covenant
@@ -123,14 +119,14 @@ build: assets generate
 
 build-server:
 	mkdir -p $(dir $(BINARY))
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/go-saas
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/console
 
 docker-build:
 	docker build \
 		--build-arg VERSION=$(VERSION) \
 		--build-arg COMMIT=$(COMMIT) \
 		--build-arg BUILD_DATE=$(BUILD_DATE) \
-		-t go-saas:local .
+		-t console:local .
 
 verify: assets generate fmt vet lint architecture vuln test test-integration
 	$(MAKE) build-server

@@ -1,6 +1,6 @@
 // Package config loads and validates the application configuration.
 //
-// The process reads only environment variables carrying the GO_SAAS_ prefix;
+// The process reads only environment variables carrying the CONSOLE_ prefix;
 // it never reads .env files itself. Every new field gets a sensible default
 // in its env tag and an explicit rule in Validate. Configuration stays a
 // plain value type with no behavior beyond validation, except for values that
@@ -25,6 +25,15 @@
 // configuration accepts but the resolver rejects is a startup that looks
 // healthy and serves nothing. Keep this the only core dependency here; anything
 // beyond validation helpers belongs in an adapter.
+// Apps lists declared application IDs; Load reads each one's
+// CONSOLE_APP_<ID>_* variables into Applications with the same parser,
+// because their names are only known at runtime. Declared applications need
+// the application sync client certificate, key and CA, an https provisioning
+// origin, and a public origin whose hostname differs from the base URL.
+// AppSyncTimeout bounds all reads of one application (one second to one minute).
+// The applications page applies its own shorter overall budget; the range stays
+// wider for outbound provisioning. Declared applications are validated in every
+// mode because outbound provisioning runs in both.
 // DeletionRetention defaults to 30 days (one second through ten years); it is
 // persisted when deletion is scheduled. PurgePollInterval defaults to one minute
 // (one second through one hour). Expiry alone never authorizes a purge.

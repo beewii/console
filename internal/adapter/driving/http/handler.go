@@ -17,8 +17,8 @@ import (
 	"github.com/a-h/templ"
 	"github.com/templui/templui/v2/components"
 
-	"github.com/kvitrvn/go-saas/assets"
-	tenantdomain "github.com/kvitrvn/go-saas/internal/core/tenancy/domain"
+	"github.com/beewii/console/assets"
+	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
 const maxRequestBody = 1 << 20
@@ -33,6 +33,9 @@ type Options struct {
 	Tenancy   tenancyResolver
 	Teams     teamManager
 	Platform  platformManager
+	// Applications reads the declared applications for /platform/applications.
+	// Nil means none are declared.
+	Applications applicationDirectory
 
 	BaseURL                string
 	FormActionOrigins      []string
@@ -60,6 +63,7 @@ type handler struct {
 	tenancy               tenancyResolver
 	teamConsole           teamManager
 	platform              platformManager
+	applications          applicationDirectory
 	authOrigin            *url.URL
 	baseHostname          string
 	sessionTTL            time.Duration
@@ -96,7 +100,7 @@ func NewHandler(options Options) http.Handler {
 		tenancy = newCachedTenancyResolver(tenancy, options.TenantCacheTTL)
 	}
 	h := &handler{
-		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform,
+		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform, applications: options.Applications,
 		authOrigin: authOrigin, baseHostname: baseHostname,
 		sessionTTL: options.SessionTTL, authRequestTTL: options.AuthRequestTTL, authHandoffTTL: options.AuthHandoffTTL,
 		secureCookies:         !options.Development,
@@ -128,6 +132,7 @@ func NewHandler(options Options) http.Handler {
 	h.baseMux.HandleFunc("POST /tenants/{tenantID}/select", h.requireAuth(h.selectTenant))
 	if options.Standalone && options.Platform != nil {
 		h.baseMux.HandleFunc("GET /platform", h.requirePlatform(h.platformOverview))
+		h.baseMux.HandleFunc("GET /platform/applications", h.requirePlatform(h.platformApplications))
 		h.baseMux.HandleFunc("POST /platform/tenants", h.requirePlatform(h.requireLocalBootstrap(h.platformCreateTenant)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/status", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformSetTenantStatus)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/domains/{hostname}/status", h.requirePlatform(h.requireConsoleWrites("tenant_domain", h.platformSetDomainStatus)))
@@ -183,7 +188,7 @@ func (h *handler) registerApplicationRoutes(mux *http.ServeMux, authLimiter *aut
 
 	// The tenant console. Reads stay available in every console mode because
 	// they are the tenant role's reason to exist; only the writes follow
-	// GO_SAAS_DEPLOYMENT_MODE.
+	// CONSOLE_DEPLOYMENT_MODE.
 	mux.HandleFunc("GET /admin", h.requirePermission(tenantdomain.PermissionManageOrganizations, h.adminOverview))
 	mux.HandleFunc("GET /admin/organizations/{organizationSlug}/members", h.requirePermission(tenantdomain.PermissionManageOrganizations, h.adminOrganizationMembers))
 	mux.HandleFunc("GET /admin/accounts", h.requirePermission(tenantdomain.PermissionManageAccounts, h.adminAccounts))

@@ -1,6 +1,6 @@
 # Compose background jobs
 
-The foundation does not choose a job engine. Asynq, a PostgreSQL queue, and
+The console does not choose a job engine. Asynq, a PostgreSQL queue, and
 `LISTEN/NOTIFY` provide different guarantees and should not be hidden behind a
 universal API. Each application adds its first worker and the appropriate
 adapter when a business effect genuinely needs to be deferred.
@@ -85,7 +85,7 @@ business rule.
 The decision depends on volume, expected latency, operational expertise, and
 product guarantees. Make it in the application's composition code: do not add a
 universal `JOB_BACKEND` variable, compile several unused engines, or create a
-generic `jobs` package in the foundation.
+generic `jobs` package in the console.
 
 ### Asynq with a PostgreSQL outbox
 
@@ -195,7 +195,7 @@ Before release, test at least these scenarios:
 To add the first job, start from the application handler and its replay safety,
 define the local business port, write the intent inside the transaction, and
 only then select and compose the adapter. Add migrations, configuration, and
-dependencies for that one engine to the application. The foundation remains
+dependencies for that one engine to the application. The console remains
 minimal, and the domain stays unchanged if the engine evolves.
 
 ## Included access-email worker
@@ -203,7 +203,7 @@ minimal, and the domain stays unchanged if the engine evolves.
 Standalone mode includes the first concrete PostgreSQL job,
 `access_email.send.v1`. Tenant creation and `POST /admin/accounts` insert an
 identifier-only outbox row in the same transaction as the account. The
-separate `go-saas worker` process claims one ready row with `FOR UPDATE SKIP
+separate `console worker` process claims one ready row with `FOR UPDATE SKIP
 LOCKED`, commits its lease before SMTP, retries with bounded exponential delay,
 and marks the row permanently failed at the configured attempt limit. A stable
 SMTP `Message-ID` makes redelivery recognizable; SMTP is still an at-least-once
@@ -218,13 +218,13 @@ messages because its control plane owns onboarding email.
 
 ## Included managed webhook worker
 
-In every mode `go-saas worker` runs access-email delivery and retention through
+In every mode `console worker` runs access-email delivery and retention through
 the data-plane connection. This drains mail queued before adoption and mail
 from locally owned member creation. Keep SMTP configured until that work has
 settled; provisioning writes do not enqueue mail.
 
 When `webhook_subscription` is owned by `control_plane`, the same process also
-runs the concrete webhook loop with `go_saas_webhook`, a fourth database
+runs the concrete webhook loop with `console_webhook`, a fourth database
 identity. The loops have separate connections and coordinated cancellation.
 When subscriptions are locally owned, startup refuses residual subscriptions;
 stop every server and worker and use `provision detach --discard-webhooks`
@@ -263,7 +263,7 @@ or webhook deliveries. An outage delays purge, not revocation or replay checks.
 In both modes, the worker also runs the concrete purge loop through the dedicated
 webhook database identity. It processes at most 100 due keys per poll, in separate
 transactions, and requires both expiry and a recorded export acknowledgement.
-It starts immediately and polls every `GO_SAAS_PURGE_POLL_INTERVAL` (1m). Errors
+It starts immediately and polls every `CONSOLE_PURGE_POLL_INTERVAL` (1m). Errors
 leave that scope queued and do not roll back other successful scopes. The shared
 worker lifecycle cancels email, webhook and purge loops together. See
 [Resource lifecycle](resource-lifecycle.md) for permissions, retry, observability

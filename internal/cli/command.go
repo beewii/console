@@ -8,8 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/kvitrvn/go-saas/internal/adapter/driven/persistence"
-	"github.com/kvitrvn/go-saas/internal/config"
+	"github.com/beewii/console/internal/adapter/driven/persistence"
+	"github.com/beewii/console/internal/config"
 )
 
 type BuildInfo struct {
@@ -65,8 +65,8 @@ func New(options Options) *cobra.Command {
 	options.Worker = wrapWithAutoMigrate(options.Migrate, options.Worker)
 
 	root := &cobra.Command{
-		Use:           "go-saas",
-		Short:         "Minimal server-first Go SaaS foundation",
+		Use:           "console",
+		Short:         "Minimal server-first Console foundation",
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}

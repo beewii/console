@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/kvitrvn/go-saas/internal/core/tenancy/domain"
+	"github.com/beewii/console/internal/core/tenancy/domain"
 )
 
 // Deletion describes an immutable removal request and its export acknowledgement.

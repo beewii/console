@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	authdomain "github.com/kvitrvn/go-saas/internal/core/auth/domain"
-	"github.com/kvitrvn/go-saas/internal/core/tenancy/domain"
+	authdomain "github.com/beewii/console/internal/core/auth/domain"
+	"github.com/beewii/console/internal/core/tenancy/domain"
 )
 
 func TestIfMatchSyntaxAndWeakComparison(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kvitrvn/go-saas/internal/config"
+	"github.com/beewii/console/internal/config"
 )
 
 func TestPrivateExportCompletionAndFailure(t *testing.T) {

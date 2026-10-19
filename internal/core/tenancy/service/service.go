@@ -5,8 +5,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/kvitrvn/go-saas/internal/core/tenancy/domain"
-	"github.com/kvitrvn/go-saas/internal/core/tenancy/port/driven"
+	"github.com/beewii/console/internal/core/tenancy/domain"
+	"github.com/beewii/console/internal/core/tenancy/port/driven"
 )
 
 type Service struct{ store driven.Store }

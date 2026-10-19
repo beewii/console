@@ -46,12 +46,12 @@ The `access_email_outbox` is transient personal data even though it contains
 only `tenant_id` and `user_id`: those identifiers resolve to a recipient. The
 email address and body are loaded only during delivery, never copied into the
 outbox or logs, and the email carries no token. Delivery is retried at most
-`GO_SAAS_WORKER_MAX_ATTEMPTS` times. Sent and permanently failed rows are
-deleted after `GO_SAAS_ACCESS_EMAIL_RETENTION` (30 days by default).
+`CONSOLE_WORKER_MAX_ATTEMPTS` times. Sent and permanently failed rows are
+deleted after `CONSOLE_ACCESS_EMAIL_RETENTION` (30 days by default).
 
 Principals are retained while they are linked to a tenant account or hold the
 platform role. Once neither condition remains, the worker deletes them after
-`GO_SAAS_ORPHAN_PRINCIPAL_RETENTION` (30 days by default), cascading identity,
+`CONSOLE_ORPHAN_PRINCIPAL_RETENTION` (30 days by default), cascading identity,
 session, and handoff data. Platform audit rows keep no email and make their
 actor nullable when that deletion occurs. The managed webhook worker runs the
 same `delete_orphan_principals` maintenance function at startup and hourly. The product owner must validate or
@@ -115,7 +115,7 @@ it is not an authenticity signature. See [adoption](provisioning-adoption.md).
       `sslmode=verify-full`, and HSTS at the reverse proxy.
 - [ ] Authentication rate limits identify real clients at the trusted edge;
       forwarding headers are accepted only from explicitly trusted proxies.
-- [ ] Identity provider tokens stay out of the database. The foundation stores
+- [ ] Identity provider tokens stay out of the database. The console stores
       only the derived `external_identities` row; anything that persists an access
       or ID token adds a new category of secret to protect and to delete.
 - [ ] The identity provider appears in the processor inventory: it holds the
@@ -188,7 +188,7 @@ authenticated export receipt digest. Pending records remain until acknowledged
 and purged. Global terminal audit stores resource keys and that digest under the
 existing audit retention policy; publication contains identifier-only facts.
 Deleted accounts retain contact and declared identity data during the configured
-retention interval. Purged audit actors become `urn:go-saas:actor:erased`; shared
+retention interval. Purged audit actors become `urn:console:actor:erased`; shared
 principals follow existing orphan retention. Exports, logs and backups remain
 separate copies with separately configured expiry. These are implementation
 behaviors, not a claim of compliance. See [Resource lifecycle](resource-lifecycle.md).

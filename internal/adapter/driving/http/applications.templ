@@ -1,0 +1,80 @@
+package httpadapter
+
+import (
+	"github.com/templui/templui/v2/components/badge"
+
+	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
+)
+
+templ applicationsPage(apps []appsyncdomain.AppState) {
+	@layout("Applications") { @applicationsMain(apps) }
+}
+
+templ applicationsMain(apps []appsyncdomain.AppState) {
+	<title>Applications</title>
+	<main id="main-content" class="mx-auto max-w-5xl px-5 py-10 text-zinc-950 sm:px-8">
+		<div class="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200 pb-5">
+			<h1 id="applications-title" class="text-2xl font-semibold">Applications</h1>
+			<a href="/platform" class="text-sm font-medium underline underline-offset-4">Platform</a>
+		</div>
+		<section aria-labelledby="applications-title" class="py-8">
+			<p class="text-sm text-zinc-600">Read from each application's provisioning API when this page loads.</p>
+			if len(apps) == 0 {
+				<p class="mt-4 text-zinc-600">No application is declared.</p>
+			} else {
+				<div class="mt-4 overflow-x-auto">
+					<table class="w-full border-collapse text-left text-sm">
+						<thead><tr class="border-b border-zinc-300"><th scope="col" class="py-3 pr-4 font-medium">Application</th><th scope="col" class="py-3 pr-4 font-medium">Status</th><th scope="col" class="py-3 pr-4 font-medium">Contract</th><th scope="col" class="py-3 pr-4 font-medium">Capabilities</th><th scope="col" class="py-3 font-medium">Write authority</th></tr></thead>
+						<tbody>
+							for _, app := range apps {
+								<tr class="border-b border-zinc-200 align-top">
+									<td class="py-4 pr-4"><span class="font-medium">{ app.App.Name }</span><br/><a href={ templ.SafeURL(app.App.PublicURL) } class="text-zinc-600 underline underline-offset-4">{ app.App.PublicURL }</a></td>
+									<td class="py-4 pr-4">
+										@badge.Badge(badge.Props{Variant: applicationStatusVariant(app.Status)}) { { string(app.Status) } }
+										if app.Code != "" {
+											<br/><span class="text-zinc-600">{ app.Code }</span>
+										}
+									</td>
+									<td class="py-4 pr-4">
+										if app.Manifest.ContractVersion == "" {
+											<span class="text-zinc-500">Unknown</span>
+										} else {
+											{ app.Manifest.ContractVersion }<br/><span class="text-zinc-600">{ app.Manifest.Name } { app.Manifest.Version }</span>
+										}
+									</td>
+									<td class="py-4 pr-4">
+										if len(app.Manifest.Capabilities) == 0 {
+											<span class="text-zinc-500">None declared</span>
+										} else {
+											<ul>
+												for _, capability := range app.Manifest.Capabilities {
+													<li>{ capability }</li>
+												}
+											</ul>
+										}
+									</td>
+									<td class="py-4">
+										switch {
+											case len(app.Ownership) > 0:
+												<dl class="grid grid-cols-[auto_auto] gap-x-3">
+													for _, authority := range app.Ownership {
+														<dt>{ authority.Family }</dt><dd class="text-zinc-600">{ authority.Owner }</dd>
+													}
+												</dl>
+											case app.OwnershipCode != "":
+												<span class="text-zinc-500">Unavailable: { app.OwnershipCode }</span>
+											case app.App.OwnershipPath != "":
+												<span class="text-zinc-500">Not read</span>
+											default:
+												<span class="text-zinc-500">Not declared</span>
+										}
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</section>
+	</main>
+}

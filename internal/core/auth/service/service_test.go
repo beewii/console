@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kvitrvn/go-saas/internal/core/auth/domain"
-	"github.com/kvitrvn/go-saas/internal/core/auth/port/driven"
+	"github.com/beewii/console/internal/core/auth/domain"
+	"github.com/beewii/console/internal/core/auth/port/driven"
 )
 
 const (

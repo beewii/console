@@ -6,16 +6,18 @@ import (
 	"log/slog"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/caarlos0/env/v11"
 
-	tenantdomain "github.com/kvitrvn/go-saas/internal/core/tenancy/domain"
+	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
-const Prefix = "GO_SAAS_"
+const Prefix = "CONSOLE_"
 
 type Environment string
 
@@ -36,7 +38,7 @@ type Config struct {
 	PurgePollInterval time.Duration     `env:"PURGE_POLL_INTERVAL" envDefault:"1m"`
 	ResourceOwnership map[string]string `env:"RESOURCE_OWNERSHIP" envDefault:""`
 
-	WebhookDatabaseURL         string        `env:"WEBHOOK_DATABASE_URL" envDefault:"postgres://go_saas_webhook:go_saas_webhook@localhost:5432/go_saas?sslmode=disable"`
+	WebhookDatabaseURL         string        `env:"WEBHOOK_DATABASE_URL" envDefault:"postgres://console_webhook:console_webhook@localhost:5432/console?sslmode=disable"`
 	WebhookCAFile              string        `env:"WEBHOOK_CA_FILE" envDefault:""`
 	WebhookPollInterval        time.Duration `env:"WEBHOOK_POLL_INTERVAL" envDefault:"1s"`
 	WebhookTimeout             time.Duration `env:"WEBHOOK_TIMEOUT" envDefault:"10s"`
@@ -50,9 +52,9 @@ type Config struct {
 	Environment             Environment    `env:"ENVIRONMENT" envDefault:"development"`
 	DeploymentMode          DeploymentMode `env:"DEPLOYMENT_MODE" envDefault:"standalone"`
 	HTTPAddress             string         `env:"HTTP_ADDRESS" envDefault:":8080"`
-	DatabaseURL             string         `env:"DATABASE_URL" envDefault:"postgres://go_saas_app:go_saas_app@localhost:5432/go_saas?sslmode=disable"`
-	DatabaseMigrationURL    string         `env:"DATABASE_MIGRATION_URL" envDefault:"postgres://go_saas:go_saas@localhost:5432/go_saas?sslmode=disable"`
-	ProvisioningDatabaseURL string         `env:"PROVISIONING_DATABASE_URL" envDefault:"postgres://go_saas_provisioner:go_saas_provisioner@localhost:5432/go_saas?sslmode=disable"`
+	DatabaseURL             string         `env:"DATABASE_URL" envDefault:"postgres://console_app:console_app@localhost:5432/console?sslmode=disable"`
+	DatabaseMigrationURL    string         `env:"DATABASE_MIGRATION_URL" envDefault:"postgres://console:console@localhost:5432/console?sslmode=disable"`
+	ProvisioningDatabaseURL string         `env:"PROVISIONING_DATABASE_URL" envDefault:"postgres://console_provisioner:console_provisioner@localhost:5432/console?sslmode=disable"`
 	DatabaseMaxConns        int32          `env:"DATABASE_MAX_CONNS" envDefault:"0"`
 	Automigrate             bool           `env:"DATABASE_AUTO_MIGRATE" envDefault:"true"`
 	LogLevel                slog.Level     `env:"LOG_LEVEL" envDefault:"info"`
@@ -99,7 +101,31 @@ type Config struct {
 	WorkerMaxAttempts        int           `env:"WORKER_MAX_ATTEMPTS" envDefault:"5"`
 	AccessEmailRetention     time.Duration `env:"ACCESS_EMAIL_RETENTION" envDefault:"720h"`
 	OrphanPrincipalRetention time.Duration `env:"ORPHAN_PRINCIPAL_RETENTION" envDefault:"720h"`
+
+	// Apps lists the IDs of the applications this console controls out of
+	// band. Load reads each one's CONSOLE_APP_<ID>_* variables into
+	// Applications.
+	Apps                  []string      `env:"APPS" envDefault:""`
+	Applications          []Application `env:"-"`
+	AppSyncClientCertFile string        `env:"APPSYNC_CLIENT_CERT_FILE"`
+	AppSyncClientKeyFile  string        `env:"APPSYNC_CLIENT_KEY_FILE"`
+	AppSyncCAFile         string        `env:"APPSYNC_CA_FILE"`
+	AppSyncTimeout        time.Duration `env:"APPSYNC_TIMEOUT" envDefault:"10s"`
 }
+
+// Application is one entry of Apps. An empty Name defaults to the ID.
+type Application struct {
+	ID              string `env:"-"`
+	Name            string `env:"NAME"`
+	ProvisioningURL string `env:"PROVISIONING_URL"`
+	PublicURL       string `env:"PUBLIC_URL"`
+	HealthPath      string `env:"HEALTH_PATH"`
+	OwnershipPath   string `env:"OWNERSHIP_PATH"`
+}
+
+const maxApplications = 8
+
+var applicationIDPattern = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}$`)
 
 // AuthRedirectURL is derived from BaseURL rather than configured, so the
 // redirect URI registered at the provider can never drift from the public URL
@@ -161,6 +187,20 @@ func Load() (Config, error) {
 	var cfg Config
 	if err := env.ParseWithOptions(&cfg, env.Options{Prefix: Prefix}); err != nil {
 		return Config{}, fmt.Errorf("parse environment: %w", err)
+	}
+	for _, id := range cfg.Apps {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		app := Application{ID: id}
+		if err := env.ParseWithOptions(&app, env.Options{Prefix: Prefix + "APP_" + strings.ToUpper(id) + "_"}); err != nil {
+			return Config{}, fmt.Errorf("parse application %q environment: %w", id, err)
+		}
+		if strings.TrimSpace(app.Name) == "" {
+			app.Name = id
+		}
+		cfg.Applications = append(cfg.Applications, app)
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -407,7 +447,82 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.WebhookCAFile) != c.WebhookCAFile || strings.ContainsAny(c.WebhookCAFile, "\r\n\x00") {
 		errs = append(errs, errors.New("webhook CA file must be empty or a valid path"))
 	}
+	errs = append(errs, c.validateApplications(baseURL)...)
 	return errors.Join(errs...)
+}
+
+// validateApplications checks the declared applications against the parsed
+// console base URL, which may be nil or invalid when BaseURL is rejected.
+func (c Config) validateApplications(baseURL *url.URL) []error {
+	var errs []error
+	if c.AppSyncTimeout < time.Second || c.AppSyncTimeout > time.Minute {
+		errs = append(errs, errors.New("application sync timeout must be between one second and one minute"))
+	}
+	if len(c.Applications) == 0 {
+		return errs
+	}
+	if len(c.Applications) > maxApplications {
+		errs = append(errs, fmt.Errorf("at most %d applications may be declared", maxApplications))
+	}
+	for _, file := range []struct{ name, value string }{
+		{"application sync client certificate file", c.AppSyncClientCertFile},
+		{"application sync client key file", c.AppSyncClientKeyFile},
+		{"application sync CA file", c.AppSyncCAFile},
+	} {
+		if strings.TrimSpace(file.value) == "" {
+			errs = append(errs, fmt.Errorf("%s must not be empty when applications are declared", file.name))
+		}
+	}
+	publicSchemes := []string{"http", "https"}
+	if c.Environment == Production {
+		publicSchemes = []string{"https"}
+	}
+	seen := make(map[string]struct{}, len(c.Applications))
+	for _, app := range c.Applications {
+		if !applicationIDPattern.MatchString(app.ID) {
+			errs = append(errs, fmt.Errorf("application ID %q must match %s", app.ID, applicationIDPattern))
+			continue
+		}
+		if _, exists := seen[app.ID]; exists {
+			errs = append(errs, fmt.Errorf("application ID %q is declared twice", app.ID))
+		}
+		seen[app.ID] = struct{}{}
+		if len(app.Name) > 100 || strings.IndexFunc(app.Name, unicode.IsControl) >= 0 {
+			errs = append(errs, fmt.Errorf("application %q name must be at most 100 characters without control characters", app.ID))
+		}
+		if !isOrigin(app.ProvisioningURL, "https") {
+			errs = append(errs, fmt.Errorf("application %q provisioning URL must be an https origin without path, query, or fragment", app.ID))
+		}
+		if !isOrigin(app.PublicURL, publicSchemes...) {
+			errs = append(errs, fmt.Errorf("application %q public URL must be an origin without path, query, or fragment (https in production)", app.ID))
+		} else {
+			public, _ := url.Parse(app.PublicURL)
+			hostname := strings.ToLower(public.Hostname())
+			if _, err := tenantdomain.NormalizeHostname(hostname); err != nil {
+				errs = append(errs, fmt.Errorf("application %q public URL hostname must be a valid ASCII DNS hostname", app.ID))
+			} else if baseURL != nil && strings.EqualFold(hostname, baseURL.Hostname()) {
+				errs = append(errs, fmt.Errorf("application %q public URL hostname must differ from the console base URL", app.ID))
+			}
+		}
+		for _, path := range []struct{ name, value string }{{"health path", app.HealthPath}, {"ownership path", app.OwnershipPath}} {
+			if path.value != "" && !isRequestPath(path.value) {
+				errs = append(errs, fmt.Errorf("application %q %s must be an absolute path with an optional query", app.ID, path.name))
+			}
+		}
+	}
+	return errs
+}
+
+func isOrigin(value string, schemes ...string) bool {
+	parsed, err := url.Parse(value)
+	return err == nil && slices.Contains(schemes, parsed.Scheme) && parsed.Host != "" && parsed.User == nil &&
+		(parsed.Path == "" || parsed.Path == "/") && parsed.RawQuery == "" && parsed.Fragment == "" && !parsed.ForceQuery
+}
+
+func isRequestPath(value string) bool {
+	parsed, err := url.Parse(value)
+	return err == nil && strings.HasPrefix(value, "/") && !strings.HasPrefix(value, "//") && parsed.Scheme == "" &&
+		parsed.Host == "" && parsed.Fragment == "" && !strings.ContainsAny(value, " \t\r\n#")
 }
 
 func validateDatabaseURL(name, value string, environment Environment) (*url.URL, error) {

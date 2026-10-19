@@ -236,7 +236,7 @@ func TestLegacyOIDCVariablesAreIgnored(t *testing.T) {
 		t.Fatalf("Load() error = %v", err)
 	}
 	if cfg.OIDCEnabled() {
-		t.Fatal("legacy GO_SAAS_OIDC_* variables must not enable a provider")
+		t.Fatal("legacy CONSOLE_OIDC_* variables must not enable a provider")
 	}
 }
 
@@ -462,5 +462,111 @@ func TestProductionRejectsDirectProviders(t *testing.T) {
 	t.Setenv(Prefix+"AUTH_GITHUB_CLIENT_SECRET", "secret")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "only the generic OpenID Connect provider") {
 		t.Fatalf("error=%v", err)
+	}
+}
+
+func validApplicationEnvironment() map[string]string {
+	return map[string]string{
+		"BASE_URL":                  "http://console.localhost:18080",
+		"APPS":                      "chat, xolo",
+		"APPSYNC_CLIENT_CERT_FILE":  "/pki/console.crt",
+		"APPSYNC_CLIENT_KEY_FILE":   "/pki/console.key",
+		"APPSYNC_CA_FILE":           "/pki/ca.crt",
+		"APP_CHAT_NAME":             "Chat",
+		"APP_CHAT_PROVISIONING_URL": "https://localhost:18443",
+		"APP_CHAT_PUBLIC_URL":       "http://chat.localhost:18081",
+		"APP_CHAT_HEALTH_PATH":      "/health/ready",
+		"APP_CHAT_OWNERSHIP_PATH":   "/v1/manifest?profile=chat-v1",
+		"APP_XOLO_PROVISIONING_URL": "https://localhost:13003/",
+		"APP_XOLO_PUBLIC_URL":       "http://xolo.localhost:13002",
+		"APP_XOLO_OWNERSHIP_PATH":   "/v1/xolo/ownership",
+	}
+}
+
+func setEnvironment(t *testing.T, values map[string]string) {
+	t.Helper()
+	clearAuthEnvironment(t)
+	for key, value := range values {
+		t.Setenv(Prefix+key, value)
+	}
+}
+
+func TestLoadApplications(t *testing.T) {
+	setEnvironment(t, validApplicationEnvironment())
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	want := []Application{
+		{ID: "chat", Name: "Chat", ProvisioningURL: "https://localhost:18443", PublicURL: "http://chat.localhost:18081", HealthPath: "/health/ready", OwnershipPath: "/v1/manifest?profile=chat-v1"},
+		{ID: "xolo", Name: "xolo", ProvisioningURL: "https://localhost:13003/", PublicURL: "http://xolo.localhost:13002", OwnershipPath: "/v1/xolo/ownership"},
+	}
+	if !slices.Equal(cfg.Applications, want) {
+		t.Fatalf("applications = %+v", cfg.Applications)
+	}
+	if cfg.AppSyncTimeout != 10*time.Second {
+		t.Errorf("application sync timeout default = %s", cfg.AppSyncTimeout)
+	}
+}
+
+func TestLoadWithoutApplicationsNeedsNoCertificates(t *testing.T) {
+	setEnvironment(t, map[string]string{"APPS": "", "APPSYNC_CLIENT_CERT_FILE": "", "APPSYNC_CLIENT_KEY_FILE": "", "APPSYNC_CA_FILE": ""})
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if len(cfg.Applications) != 0 {
+		t.Fatalf("applications = %+v", cfg.Applications)
+	}
+}
+
+func TestLoadRejectsInvalidApplications(t *testing.T) {
+	tests := map[string]map[string]string{
+		"ID pattern":                   {"APPS": "Chat"},
+		"ID length":                    {"APPS": "abcdefghijklmnopq"},
+		"duplicate ID":                 {"APPS": "chat,xolo,chat"},
+		"too many":                     {"APPS": "a,b,c,d,e,f,g,h,i"},
+		"missing certificate":          {"APPSYNC_CLIENT_CERT_FILE": ""},
+		"missing key":                  {"APPSYNC_CLIENT_KEY_FILE": " "},
+		"missing CA":                   {"APPSYNC_CA_FILE": ""},
+		"short timeout":                {"APPSYNC_TIMEOUT": "999ms"},
+		"long timeout":                 {"APPSYNC_TIMEOUT": "61s"},
+		"name control character":       {"APP_CHAT_NAME": "Chat\napp"},
+		"missing provisioning URL":     {"APP_CHAT_PROVISIONING_URL": ""},
+		"http provisioning URL":        {"APP_CHAT_PROVISIONING_URL": "http://localhost:18443"},
+		"provisioning URL path":        {"APP_CHAT_PROVISIONING_URL": "https://localhost:18443/v1"},
+		"provisioning URL credentials": {"APP_CHAT_PROVISIONING_URL": "https://user:pass@localhost:18443"},
+		"missing public URL":           {"APP_XOLO_PUBLIC_URL": ""},
+		"public URL path":              {"APP_XOLO_PUBLIC_URL": "http://xolo.localhost:13002/app"},
+		"public URL query":             {"APP_XOLO_PUBLIC_URL": "http://xolo.localhost:13002?x=1"},
+		"public URL scheme":            {"APP_XOLO_PUBLIC_URL": "ftp://xolo.localhost"},
+		"public URL IP address":        {"APP_XOLO_PUBLIC_URL": "http://127.0.0.1:13002"},
+		"public URL console host":      {"APP_XOLO_PUBLIC_URL": "http://CONSOLE.localhost:13002"},
+		"relative health path":         {"APP_CHAT_HEALTH_PATH": "health"},
+		"network health path":          {"APP_CHAT_HEALTH_PATH": "//evil.example/health"},
+		"health path fragment":         {"APP_CHAT_HEALTH_PATH": "/health#x"},
+		"absolute ownership URL":       {"APP_XOLO_OWNERSHIP_PATH": "https://evil.example/v1/xolo/ownership"},
+	}
+	for name, overrides := range tests {
+		t.Run(name, func(t *testing.T) {
+			values := validApplicationEnvironment()
+			for key, value := range overrides {
+				values[key] = value
+			}
+			setEnvironment(t, values)
+			if _, err := Load(); err == nil {
+				t.Fatal("Load() error = nil, want validation error")
+			}
+		})
+	}
+}
+
+func TestProductionApplicationsRequireHTTPSPublicURL(t *testing.T) {
+	values := validApplicationEnvironment()
+	values["ENVIRONMENT"] = "production"
+	setEnvironment(t, values)
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), `application "chat" public URL`) {
+		t.Fatalf("Load() error = %v, want an https public URL error", err)
 	}
 }

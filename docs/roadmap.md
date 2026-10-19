@@ -1,0 +1,181 @@
+# Roadmap: the control plane by functional slice
+
+Status: plan, 2026-10-19. Slices 0 and 1 are implemented.
+
+This plan brings the control-plane capabilities of [Vision](vision.md) into the
+console. `../demo/console-demo` (`docs/demo.md`, slices 2, 3, 6, 8 and 10) is
+the reference implementation. Port its code with the `CONSOLE_DEMO_` prefix
+changed to `CONSOLE_`, and leave out its demo stack, its Dex integration, its
+gateway configuration and its payment webhook.
+
+One reviewable change per slice. Every slice follows [AGENTS.md](../AGENTS.md):
+numbered up/down migration pairs, every middleware active on new routes, full
+document and HTMX fragment tests, README and `doc.go` updated with any
+structural change, and `make verify`.
+
+## Starting point (2026-10-19)
+
+- The console serves App Covenant (manifest, PUT/GET/DELETE, ETags, events with
+  cursor, signed webhooks, lifecycle) in `standalone` and `managed` modes.
+- Teams and team memberships are built-in tenancy families.
+- Tenancy changes are published as identifier-only facts in
+  `change_publication` (`ChangeStore.ReadChanges`).
+- No outbound App Covenant client. Latest migration: `000017_teams`.
+
+## Decisions
+
+- D1 Suspension: every revocation in an application is a PUT with
+  `status: suspended`; the console never deletes remotely.
+- D2 Registry: applications are declared in configuration (`CONSOLE_APPS`),
+  not through a registration API.
+- D3 Observation: the console polls each application's `/v1/events` with a
+  stored cursor. Webhook reception from applications is not planned.
+- D4 Spend and usage are never read or displayed.
+- D5 Identity: the console never sends `identity`. Applications link
+  provisioned members by verified email at sign-in.
+
+## Slice 0: product identity (0.5 day)
+
+Outcome: the repository is the Beewii console, not a renamable template.
+
+- Remove `make rename`, `scripts/rename/` and `.rename.json`, and the
+  "Use this repository as a template" README section.
+- Check: `make verify`; no reference to `rename` remains outside git history.
+
+## Slice 1: application registry (2 days)
+
+Outcome: `/platform/applications` lists each declared application with its
+reachability, contract version, capabilities and write authority per resource
+family, read over mTLS when the page loads. An unreachable application never
+hides the others.
+
+- `internal/core/appsync` (standard library only): domain `App`, port
+  `AppReader`, service `Directory`.
+- `internal/adapter/driven/appcovenant`: mTLS client (TLS 1.3, client
+  certificate, CA pool, no redirects, bounded bodies, random `X-Request-ID`,
+  `{"error":{"code"}}` envelope, opaque ETags). This slice uses GET manifest,
+  health and ownership only.
+- Configuration: `CONSOLE_APPS` (comma list, IDs `^[a-z][a-z0-9]{0,15}$`,
+  unique, at most 8); per application `CONSOLE_APP_<ID>_NAME`,
+  `_PROVISIONING_URL` (`https` origin without path), `_PUBLIC_URL` (`http(s)`
+  origin, host differs from the console, `https` in production),
+  `_HEALTH_PATH` and `_OWNERSHIP_PATH` (optional absolute paths);
+  `CONSOLE_APPSYNC_CLIENT_CERT_FILE`, `_CLIENT_KEY_FILE`, `_CA_FILE` (required
+  when `APPS` is set), `CONSOLE_APPSYNC_TIMEOUT` (`10s`, 1s to 1m).
+- Statuses: `reachable`, `unhealthy`, `incompatible` (contract outside the
+  supported range), `unreachable`, each with a fixed code such as
+  `connection_failed`, `timeout`, `tls_failed` or `http_<status>`.
+- Check: with one application stopped, the page shows it unreachable and still
+  renders the others.
+- Scope: the page belongs to the platform pages, so it exists only with local
+  administration; elsewhere `serve` logs that declared applications are not
+  listed. Their configuration is validated in every mode, because slice 2
+  provisions them in both. The page stops all reads after 20s, below the 30s
+  write timeout, whatever `CONSOLE_APPSYNC_TIMEOUT` says.
+
+## Slice 2: outbound provisioning (3 days)
+
+Outcome: creating a tenant provisions its tenant, domain
+`<slug>.<application public host>`, organizations, members, organization
+memberships, teams and team memberships into every application. The platform
+pages show per application `Synced HH:MM UTC`, `Pending` or `Error <code>`.
+Suspending in the console suspends in every application.
+
+- `appsync` domain: `TenantSnapshot`, `Plan(snapshot, app) []Write`, ordered
+  tenant, domains, organizations, members and memberships with active owners
+  first (avoids `409 last_owner`), then teams and team memberships. Tenants
+  that exist only in an application are ignored.
+- One error type `RequestError{Code, Status, RetryAfter}`; `Transient`
+  decides retry.
+- Worker loop per application in `internal/cli/worker.go`: full pass at start,
+  after an expired cursor and every full interval; otherwise read touched
+  tenants from `change_publication`, reconcile each whole tenant, checkpoint.
+  Manifest checked before any write. Network errors, 429, 5xx and
+  `parent_not_found` back off from 2s to 60s without checkpoint. 400, 403 and
+  409 are recorded on the tenant and the cursor advances.
+- Configuration: `CONSOLE_APPSYNC_POLL_INTERVAL` (`2s`, 100ms to 1m),
+  `CONSOLE_APPSYNC_FULL_INTERVAL` (`5m`, 1m to 24h, greater than the poll).
+- Migration `000018_app_sync`: `app_sync_cursors(app_id, position,
+  updated_at)`, `app_tenant_sync(app_id, tenant_id, attempted_at, synced_at,
+  error_code)`, cascading on tenant purge; privileges to the provisioner role,
+  `SELECT` on `app_tenant_sync` to the application role.
+- Store `app_sync_store.go` with one repeatable-read, read-only tenant
+  transaction per snapshot.
+- Check: create a tenant, then `GET /v1/tenants/{id}` on each application with
+  the console certificate returns it; suspend its domain, each returns
+  `suspended`. Logs contain no email.
+
+## Slice 3: launcher and settings links (1.5 days)
+
+Outcome: a signed-in user on a tenant host sees the tenant's applications with
+their status and opens one in a new tab. Tenant owners also see the settings
+deep links each application declares.
+
+- Configuration per application: `CONSOLE_APP_<ID>_LAUNCH_PATH` (default `/`,
+  absolute path) and `_SETTINGS_LINKS` (optional comma list `label=path`; a
+  path may contain `{organization}`).
+- `/o/{organizationSlug}/` on a tenant host becomes the launcher, built from
+  configuration and `app_tenant_sync`. A card opens once the tenant has synced
+  at least once; before that it shows `pending`. A later error shows
+  `error <code>` and keeps the link. Without declared applications the page
+  keeps its current content.
+- A tenant created without a console domain gets `<slug>.<base URL hostname>`,
+  so every owner has a tenant host and a launcher.
+- Check: full document and HTMX fragment tests for each card state and for
+  owner and member views.
+
+## Slice 4: observation (2 days)
+
+Outcome: the platform pages show, per tenant and application, the last event
+read back from the application and flag drift between desired and effective
+state.
+
+- `appsync`: a second loop per application reading `GET /v1/events` with its
+  own cursor (`GET /v1/events/cursor` at start or after expiry), recording the
+  last event type and time per tenant without payload contents.
+- Migration `000019_app_observation`: `app_event_cursors`,
+  `app_tenant_observation(app_id, tenant_id, last_event_type, last_event_at)`.
+- A tenant is ready when every application has synced and observed it; the
+  platform pages and the launcher use this state.
+- Check: a change made in an application on a family it owns appears for the
+  tenant within the poll interval.
+
+## Slice 5: support view (1.5 days)
+
+Outcome: a platform administrator opens a tenant and sees its state in each
+application, sync errors, health and readable settings, without any content.
+
+- Read-only page `/platform/tenants/{id}` using the App Covenant client:
+  `GET /v1/tenants/{id}`, member count, and the application reads its manifest
+  declares (for Xolo, quotas and alerts). Spend stays absent (D4).
+- Check: page tests prove no content field is rendered.
+
+## Slice 6: resilience (0.5 day)
+
+Outcome: proof of the out-of-band argument without a demo stack.
+
+- Integration test with a controlled App Covenant server: the worker
+  provisions a tenant; with the worker stopped, a member added in the console
+  stays pending while the application keeps its state; after restart the
+  member is provisioned from the change feed.
+
+## Order and effort
+
+| Slice | Depends on | Days |
+|---|---|---|
+| 0 Product identity | - | 0.5 |
+| 1 Application registry | - | 2 |
+| 2 Outbound provisioning | 1 | 3 |
+| 3 Launcher | 2 | 1.5 |
+| 4 Observation | 2 | 2 |
+| 5 Support view | 1 | 1.5 |
+| 6 Resilience | 2 | 0.5 |
+
+## Deviations from repository rules (to document when implemented)
+
+1. The console reads the application list dynamically (`CONSOLE_APP_<ID>_*`);
+   every field keeps a default and a validation rule. Documented in
+   `README.md` and `internal/config/doc.go` (slice 1).
+2. The provisioner role also runs outbound sync and observation.
+3. `app_tenant_sync`, `app_sync_cursors` and the observation tables carry no
+   RLS, like `tenants`, because they hold identifiers and codes only.

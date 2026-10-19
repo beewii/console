@@ -5,7 +5,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/kvitrvn/go-saas/internal/core/auth/domain"
+	"github.com/beewii/console/internal/core/auth/domain"
 )
 
 type UserStore interface {

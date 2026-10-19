@@ -1,12 +1,12 @@
-name: go-saas
+name: console
 
 services:
   postgres:
     image: postgres:18.4-alpine3.24@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-go_saas}
-      POSTGRES_USER: ${POSTGRES_USER:-go_saas}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-go_saas}
+      POSTGRES_DB: ${POSTGRES_DB:-console}
+      POSTGRES_USER: ${POSTGRES_USER:-console}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-console}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -24,9 +24,9 @@ services:
     image: postgres:18.4-alpine3.24@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
     profiles: ["test"]
     environment:
-      POSTGRES_DB: go_saas
-      POSTGRES_USER: go_saas
-      POSTGRES_PASSWORD: go_saas
+      POSTGRES_DB: console
+      POSTGRES_USER: console
+      POSTGRES_PASSWORD: console
     ports:
       - "${POSTGRES_TEST_PORT:-55439}:5432"
     volumes:
@@ -34,7 +34,7 @@ services:
         target: /var/lib/postgresql
       - ./scripts/postgres/ensure-roles.dev.sql:/docker-entrypoint-initdb.d/010-ensure-roles.dev.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U go_saas -d go_saas"]
+      test: ["CMD-SHELL", "pg_isready -U console -d console"]
       interval: 1s
       timeout: 3s
       retries: 30

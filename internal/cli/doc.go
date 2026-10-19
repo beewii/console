@@ -6,7 +6,7 @@
 // version exposed by the provisioning manifest. The composition root also
 // loads the persistent provisioning cursor key and feed UUID, and injects both
 // resource and change read services into the managed listener.
-// provision ensure supplies the reserved urn:go-saas:cli:provision actor and one
+// provision ensure supplies the reserved urn:console:cli:provision actor and one
 // generated request ID for all of its resource writes.
 // The worker always drains access emails and performs their maintenance. When
 // subscriptions are control-plane owned it also runs HTTPS webhook delivery
@@ -17,6 +17,11 @@
 // provision detach requires explicit webhook discard and owner credentials;
 // operators must stop all writers first. Neither operation remaps identifiers.
 // HTTP ownership derives from the same validated configuration for both listeners.
+// With local administration and declared applications, serve loads the
+// outbound App Covenant client certificate once and gives the platform pages
+// an appsync Directory; a certificate that cannot be loaded stops startup.
+// Without local administration there is no platform page to list them, and
+// serve logs that the declared applications are not listed.
 //
 // Every external dependency (config loading, serving, migrations, output
 // streams) is injected through Options so commands stay testable without a

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kvitrvn/go-saas/internal/core/accessmail/domain"
-	"github.com/kvitrvn/go-saas/internal/core/accessmail/port/driven"
+	"github.com/beewii/console/internal/core/accessmail/domain"
+	"github.com/beewii/console/internal/core/accessmail/port/driven"
 )
 
 type Config struct {

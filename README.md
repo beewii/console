@@ -1,9 +1,17 @@
-# Minimal Go SaaS
+# Beewii Console
 
-A server-first Go foundation for tenant-aware SaaS products. It provides a
-Cobra CLI, PostgreSQL row-level security, tenant and organization provisioning,
-direct OAuth/OpenID Connect authentication, templ and HTMX pages, Tailwind CSS,
-HTTP safety middleware, and one explicit CI pipeline.
+The Beewii console is the out-of-band control plane of the Beewii
+applications. People administer tenants, organizations, teams, members and
+rights in one place. The console then configures every application that
+implements App Covenant through idempotent PUTs over mTLS and observes it
+through its event feed. It is never on an application's data path: when the
+console is down, applications keep serving their users. See [Vision](docs/vision.md)
+for the intent and [Roadmap](docs/roadmap.md) for the planned slices.
+
+It is a server-first Go application with a Cobra CLI, PostgreSQL row-level
+security, tenant and organization provisioning, direct OAuth/OpenID Connect
+authentication, templ and HTMX pages, Tailwind CSS, HTTP safety middleware,
+and one explicit CI pipeline.
 
 A tenant is the customer, configuration, and isolation boundary. An
 organization is a workspace inside one tenant. Accounts, organizations, and
@@ -16,14 +24,6 @@ Every tenancy change is recorded in an append-only audit trail. No billing,
 tenant-specific identity provider or background-job abstraction is included.
 Scheduled resource deletion requires retention and an explicit export receipt
 before the worker purges data; see [Resource lifecycle](docs/resource-lifecycle.md).
-
-## Use this repository as a template
-
-Run `make rename` from a clean worktree. The command previews and rewrites the
-display name, Go module, binary and command slug, `GO_SAAS_` prefix, PostgreSQL
-database and role names, local URLs, and documentation. It does not rename the
-repository root or generated/dependency files. Review the resulting diff and
-run `make setup && make verify`.
 
 ## Local development
 
@@ -38,7 +38,7 @@ make dev
 the four development database roles, applies migrations, and starts the HTTP
 server, Tailwind watcher, and access-email worker. It deliberately provisions
 no tenant: the first standalone journey uses the platform console. Set
-`GO_SAAS_DEV_PLATFORM_ADMIN_EMAIL` to the verified email returned by a local
+`CONSOLE_DEV_PLATFORM_ADMIN_EMAIL` to the verified email returned by a local
 provider, sign in at the base URL, then create the first tenant and owner. Each
 new standalone tenant starts with one active `home` organization named `Home`;
 the first owner receives `tenant:owner` and an active `org:owner` membership.
@@ -63,41 +63,40 @@ Google providers are rejected in production. See
 [Authentication](docs/authentication.md).
 
 `make setup` and `make dev` create `.env` from `.env.dist` only when it is
-missing. The Go process never reads `.env`; outside Make, inject `GO_SAAS_*`
+missing. The Go process never reads `.env`; outside Make, inject `CONSOLE_*`
 variables with the shell, orchestrator, or secret manager.
 
 ## Commands and verification
 
 ```sh
-go run ./cmd/go-saas serve
-go run ./cmd/go-saas worker
-go run ./cmd/go-saas migrate up
-go run ./cmd/go-saas migrate down
-go run ./cmd/go-saas migrate down --all
-go run ./cmd/go-saas migrate version
+go run ./cmd/console serve
+go run ./cmd/console worker
+go run ./cmd/console migrate up
+go run ./cmd/console migrate down
+go run ./cmd/console migrate down --all
+go run ./cmd/console migrate version
 
-go run ./cmd/go-saas provision ensure \
+go run ./cmd/console provision ensure \
   --tenant-id 00000000-0000-0000-0000-000000000101 \
   --tenant-slug demo --tenant-name "Demo tenant" \
   --domain demo.localhost \
   --organization-id 00000000-0000-0000-0000-000000000102 \
   --organization-slug main --organization-name "Main organization"
 
-go run ./cmd/go-saas version
+go run ./cmd/console version
 ```
 
 The optional member group requires `--member-id`, `--member-email`, and
 `--member-display-name` together. `--member-tenant-role` and
 `--member-organization-role` both default to `owner`: nothing else can appoint
 the first tenant owner, and without one the tenant console has no reachable
-route. The command uses `GO_SAAS_PROVISIONING_DATABASE_URL`, composes the same
+route. The command uses `CONSOLE_PROVISIONING_DATABASE_URL`, composes the same
 ensure use cases as the JSON API, and never prints email or display name.
 
 Common Make targets:
 
 ```sh
 make tools
-make rename
 make up
 make roles
 make down
@@ -123,19 +122,21 @@ dependency. The single GitHub Actions job calls the same repository targets.
 ## Architecture
 
 ```text
-cmd/go-saas/                                  entry point
+cmd/console/                                  entry point
 internal/core/auth/                           tenant accounts, provider flows, handoffs, sessions
 internal/core/platform/                       standalone tenant lifecycle
 internal/core/accessmail/                     bounded access-email delivery
 internal/core/tenancy/                        tenants, domains, organizations, memberships, teams
+internal/core/appsync/                        declared applications controlled out of band
 internal/adapter/driven/persistence/          pgx stores, tenant transactions, embedded migrations
 internal/adapter/driven/github/               direct GitHub OAuth adapter
 internal/adapter/driven/oidc/                 Google and generic OIDC adapter
 internal/adapter/driven/smtp/                 informational access email
+internal/adapter/driven/appcovenant/          outbound mTLS App Covenant client
 internal/adapter/driving/http/                public host routing and server-rendered pages
 internal/adapter/driving/provisioning/        mTLS JSON control plane
 internal/cli/                                 commands, composition, and coordinated lifecycle
-internal/config/                              GO_SAAS_* configuration
+internal/config/                              CONSOLE_* configuration
 assets/                                       embedded CSS, HTMX, and templUI bundle
 docs/                                         extension and operational guidance
 ```
@@ -157,13 +158,13 @@ functions and never expose organization data.
 
 Host dispatch happens before session authentication:
 
-- the hostname in `GO_SAAS_BASE_URL` is the shared application and callback origin;
+- the hostname in `CONSOLE_BASE_URL` is the shared application and callback origin;
 - an active `tenant_domains` row identifies a tenant host;
 - malformed, unknown, suspended-tenant, and suspended-domain hosts receive the
   same 404 response;
 - health, assets, and the templUI script remain globally reachable.
 
-Resolutions are memoized for `GO_SAAS_TENANT_CACHE_TTL`, unknown hostnames
+Resolutions are memoized for `CONSOLE_TENANT_CACHE_TTL`, unknown hostnames
 included, so a request flood cannot turn into one query per request. A
 provisioning change becomes visible after at most that window.
 
@@ -193,7 +194,7 @@ that grant appears in the audit trail. The standalone bootstrap grants only the
 first owner access to `Home`; because it is then the account's sole accessible
 organization, `GET /` redirects directly to `/o/home/`. Standalone enables
 console writes by default; managed defaults to control-plane writes and never
-creates an implicit organization or membership. `GO_SAAS_RESOURCE_OWNERSHIP`
+creates an implicit organization or membership. `CONSOLE_RESOURCE_OWNERSHIP`
 overrides ownership by resource type; reads and the audit trail remain available.
 
 Teams group members of one organization. They are flat, carry no roles and
@@ -217,9 +218,27 @@ development-only Google and GitHub callbacks. The bridge atomically consumes
 the sign-in start, sets the base-origin browser binding, and immediately
 redirects to the configured provider. When local administration is enabled, the base origin serves
 `/platform` for tenant creation, domain/tenant suspension, and initial-email
-status. Every initiating host, including the base origin, consumes its own
-handoff and creates its own hostname-bound session. Redirect origins use
-configuration, never raw `Host`.
+status, and `/platform/applications` for the application registry. Every
+initiating host, including the base origin, consumes its own handoff and
+creates its own hostname-bound session. Redirect origins use configuration,
+never raw `Host`.
+
+## Application registry
+
+The console declares the applications it controls out of band through
+`CONSOLE_APPS` and the `CONSOLE_APP_<ID>_*` variables (see `.env.dist`). This
+is the one place the console reads configuration names that are only known at
+runtime; every field still has a default and a validation rule. Declared
+applications require `CONSOLE_APPSYNC_CLIENT_CERT_FILE`, `_CLIENT_KEY_FILE`
+and `_CA_FILE`. `/platform/applications` lists each application with its
+status (`reachable`, `unhealthy`, `incompatible` or `unreachable`, with a fixed
+code), contract version, capabilities, and write authority per resource
+family. They are read over mutual TLS 1.3 when the page loads, within
+`CONSOLE_APPSYNC_TIMEOUT` per application and 20 seconds for the whole page,
+below the public server's 30-second write timeout. Nothing is stored, and an
+unreachable application never hides the others. The page belongs to the
+platform pages, so it exists only with local administration; otherwise
+`serve` logs that the declared applications are not listed.
 
 The shared layout mounts `@components.Scripts()` exactly once and serves the
 matching templUI bundle from `/components/`. Edit `.templ` and
@@ -228,13 +247,18 @@ generated templ or compiled CSS.
 
 ## Database roles and configuration
 
-Fixed template role names are rewritten by `make rename`:
+The database role names are fixed:
 
-- `go_saas` owns and runs migrations;
-- `go_saas_app` runs the public data plane and is `NOBYPASSRLS`;
-- `go_saas_provisioner` runs the control plane and CLI and is `NOBYPASSRLS`;
-- `go_saas_webhook` runs managed delivery and is `NOBYPASSRLS`, without access
+- `console` owns and runs migrations;
+- `console_app` runs the public data plane and is `NOBYPASSRLS`;
+- `console_provisioner` runs the control plane and CLI and is `NOBYPASSRLS`;
+- `console_webhook` runs managed delivery and is `NOBYPASSRLS`, without access
   to accounts, sessions or public application data.
+
+The migration history starts with this repository. Migrations `000004` to
+`000017` name the `console*` roles directly; no database was ever migrated
+with the template's earlier role names, so no upgrade migration exists for
+them. A database created from the template must be recreated.
 
 Roles are a deployment prerequisite, not a migration step. Migration `000004`
 aborts when any of the three roles is missing, so create them and their
@@ -255,39 +279,39 @@ Important variables:
 
 | Variable | Default |
 |---|---|
-| `GO_SAAS_HTTP_ADDRESS` | `:8080` |
-| `GO_SAAS_DATABASE_URL` | local `go_saas_app` URL |
-| `GO_SAAS_DATABASE_MIGRATION_URL` | local `go_saas` owner URL |
-| `GO_SAAS_PROVISIONING_DATABASE_URL` | local `go_saas_provisioner` URL |
-| `GO_SAAS_DATABASE_MAX_CONNS` | `0` (pgx default) |
-| `GO_SAAS_DATABASE_AUTO_MIGRATE` | `true` |
-| `GO_SAAS_DELETION_RETENTION` | `720h`; one second through 3650 days, fixed at deletion |
-| `GO_SAAS_PURGE_POLL_INTERVAL` | `1m`; one second through one hour |
-| `GO_SAAS_DEPLOYMENT_MODE` | `standalone` (`standalone` or `managed`) |
-| `GO_SAAS_RESOURCE_OWNERSHIP` | empty; comma-separated `resource:local` or `resource:control_plane` overrides |
-| `GO_SAAS_BASE_URL` | `http://localhost:8080` |
-| `GO_SAAS_SESSION_TTL` | `336h` |
-| `GO_SAAS_TENANT_CACHE_TTL` | `5s` (`0` disables, maximum `1m`) |
-| `GO_SAAS_AUTH_OIDC_PLATFORM_PERMISSIONS_CLAIM` | `permissions` |
-| `GO_SAAS_DEV_PLATFORM_ADMIN_EMAIL` | empty; development only |
-| `GO_SAAS_AUTH_REQUEST_TTL` | `10m` |
-| `GO_SAAS_AUTH_HANDOFF_TTL` | `1m` (maximum one minute) |
-| `GO_SAAS_AUTH_DISCOVERY_TIMEOUT` | `10s` |
-| `GO_SAAS_AUTH_PROVIDER_TIMEOUT` | `15s` |
-| `GO_SAAS_AUTH_RATE_LIMIT_PER_CLIENT` | `30` per tenant, client, and minute |
-| `GO_SAAS_AUTH_RATE_LIMIT_GLOBAL` | `6000` per tenant and minute |
-| `GO_SAAS_TRUSTED_PROXIES` | empty (direct exposure, forwarding headers ignored) |
-| `GO_SAAS_PROVISIONING_HTTP_ADDRESS` | empty (listener disabled) |
-| `GO_SAAS_SMTP_ADDRESS` | `localhost:1025` |
-| `GO_SAAS_WORKER_MAX_ATTEMPTS` | `5` |
-| `GO_SAAS_ACCESS_EMAIL_RETENTION` | `720h` |
-| `GO_SAAS_ORPHAN_PRINCIPAL_RETENTION` | `720h` |
+| `CONSOLE_HTTP_ADDRESS` | `:8080` |
+| `CONSOLE_DATABASE_URL` | local `console_app` URL |
+| `CONSOLE_DATABASE_MIGRATION_URL` | local `console` owner URL |
+| `CONSOLE_PROVISIONING_DATABASE_URL` | local `console_provisioner` URL |
+| `CONSOLE_DATABASE_MAX_CONNS` | `0` (pgx default) |
+| `CONSOLE_DATABASE_AUTO_MIGRATE` | `true` |
+| `CONSOLE_DELETION_RETENTION` | `720h`; one second through 3650 days, fixed at deletion |
+| `CONSOLE_PURGE_POLL_INTERVAL` | `1m`; one second through one hour |
+| `CONSOLE_DEPLOYMENT_MODE` | `standalone` (`standalone` or `managed`) |
+| `CONSOLE_RESOURCE_OWNERSHIP` | empty; comma-separated `resource:local` or `resource:control_plane` overrides |
+| `CONSOLE_BASE_URL` | `http://localhost:8080` |
+| `CONSOLE_SESSION_TTL` | `336h` |
+| `CONSOLE_TENANT_CACHE_TTL` | `5s` (`0` disables, maximum `1m`) |
+| `CONSOLE_AUTH_OIDC_PLATFORM_PERMISSIONS_CLAIM` | `permissions` |
+| `CONSOLE_DEV_PLATFORM_ADMIN_EMAIL` | empty; development only |
+| `CONSOLE_AUTH_REQUEST_TTL` | `10m` |
+| `CONSOLE_AUTH_HANDOFF_TTL` | `1m` (maximum one minute) |
+| `CONSOLE_AUTH_DISCOVERY_TIMEOUT` | `10s` |
+| `CONSOLE_AUTH_PROVIDER_TIMEOUT` | `15s` |
+| `CONSOLE_AUTH_RATE_LIMIT_PER_CLIENT` | `30` per tenant, client, and minute |
+| `CONSOLE_AUTH_RATE_LIMIT_GLOBAL` | `6000` per tenant and minute |
+| `CONSOLE_TRUSTED_PROXIES` | empty (direct exposure, forwarding headers ignored) |
+| `CONSOLE_PROVISIONING_HTTP_ADDRESS` | empty (listener disabled) |
+| `CONSOLE_SMTP_ADDRESS` | `localhost:1025` |
+| `CONSOLE_WORKER_MAX_ATTEMPTS` | `5` |
+| `CONSOLE_ACCESS_EMAIL_RETENTION` | `720h` |
+| `CONSOLE_ORPHAN_PRINCIPAL_RETENTION` | `720h` |
 
 Provider variables are listed in `.env.dist`. Empty complete credential sets
 disable providers; partial sets fail startup. Production requires HTTPS for
 the base URL and OIDC issuer, permits only generic OIDC, requires four distinct
 PostgreSQL usernames, requires `sslmode=verify-full` on all database URLs, and
-requires `GO_SAAS_SMTP_STARTTLS=true` when SMTP credentials are set.
+requires `CONSOLE_SMTP_STARTTLS=true` when SMTP credentials are set.
 
 ## Provisioning API and mTLS
 
@@ -331,7 +355,7 @@ the conformance check on pull requests and `main`. Verify local paired changes
 with `make test-contract COVENANT_DIR=../app-covenant`.
 
 Configure `APP_COVENANT_SSH_KEY` as both an Actions secret and a Dependabot
-secret in go-saas. Its public key must be a read-only deploy key on App Covenant.
+secret in console. Its public key must be a read-only deploy key on App Covenant.
 Checkout does not persist credentials. Fork pull requests without access to the
 secret cannot pass this check; run reviewed changes on a trusted branch.
 
@@ -339,7 +363,7 @@ The minimal manifest, request IDs and strict body validation are
 implemented, as are per-URI rate limiting and concurrent last-owner protection.
 
 The application provides the full discovery profile at
-`GET /v1/manifest?profile=go-saas-v1`: build commit, registered resources,
+`GET /v1/manifest?profile=console-v1`: build commit, registered resources,
 event types and role/permission catalogues shared with authorization.
 The default manifest stays compatible with the strict common draft. Product
 adapters can register typed PUT/GET/list resources from the composition root;
@@ -389,8 +413,8 @@ PostgreSQL 18.
 Each effective PUT appends one created/updated fact; identical normalized PUTs
 append none. Resource, audit and publication commit or roll back together.
 The audit records the authenticated URI SAN and selected request ID. The CLI
-uses `urn:go-saas:cli:provision` with one generated ID per invocation; the
-`urn:go-saas:` namespace cannot be authorized as a certificate identity.
+uses `urn:console:cli:provision` with one generated ID per invocation; the
+`urn:console:` namespace cannot be authorized as a certificate identity.
 `/admin/audit` displays both account and URI actors. Local console writes carry
 the HTTP request ID and retain their per-fact semantics; a membership role and
 status change emits two facts. Standalone bootstrap records all five created
@@ -423,15 +447,15 @@ covered by application PostgreSQL and mTLS integration tests.
 
 The current API is described below.
 
-Managed mode requires `GO_SAAS_PROVISIONING_HTTP_ADDRESS`; standalone mode
+Managed mode requires `CONSOLE_PROVISIONING_HTTP_ADDRESS`; standalone mode
 allows it for discovery and reads while locally owned resources reject writes.
 Any explicit `control_plane` ownership also requires this listener. It
 requires its database URL plus:
 
-- `GO_SAAS_PROVISIONING_TLS_CERT_FILE`;
-- `GO_SAAS_PROVISIONING_TLS_KEY_FILE`;
-- `GO_SAAS_PROVISIONING_CLIENT_CA_FILE`;
-- `GO_SAAS_PROVISIONING_ALLOWED_CLIENT_URI_SANS` (comma-separated allowlist).
+- `CONSOLE_PROVISIONING_TLS_CERT_FILE`;
+- `CONSOLE_PROVISIONING_TLS_KEY_FILE`;
+- `CONSOLE_PROVISIONING_CLIENT_CA_FILE`;
+- `CONSOLE_PROVISIONING_ALLOWED_CLIENT_URI_SANS` (comma-separated allowlist).
 
 The listener uses TLS 1.3 and `RequireAndVerifyClientCert`. A client certificate
 must contain exactly one URI SAN and it must exactly match the allowlist.
@@ -439,8 +463,8 @@ Common Name and forwarded certificate headers are ignored.
 
 Every authorized request on this listener, including discovery, health checks
 and invalid requests, consumes the URI's budget before body decoding or service
-calls. `GO_SAAS_PROVISIONING_RATE_LIMIT_PER_URI` defaults to 600 and must be
-positive. `GO_SAAS_PROVISIONING_RATE_LIMIT_WINDOW` defaults to `1m` and must be
+calls. `CONSOLE_PROVISIONING_RATE_LIMIT_PER_URI` defaults to 600 and must be
+positive. `CONSOLE_PROVISIONING_RATE_LIMIT_WINDOW` defaults to `1m` and must be
 between `1s` and `1m`. Each URI has an independent fixed window starting with
 its first request. Certificates sharing a URI share the same budget, regardless
 of IP address or forwarded headers. Rejections return `429 rate_limited` and
@@ -461,7 +485,7 @@ rejected header values are never logged.
 
 `GET /v1/manifest` is available only on this provisioning listener,
 behind the same certificate authorization and request middleware as the PUTs.
-It returns exactly `name` (`go-saas`), `version` (the build's application version,
+It returns exactly `name` (`console`), `version` (the build's application version,
 `dev` for local builds, `unknown` if unavailable), and `contract_version`
 (`0.1.0-draft.2`), with `Cache-Control: no-store`. It has no database reads or
 writes. The contract version identifies the target wire draft and permits the
@@ -480,7 +504,7 @@ harness to run; the manifest alone does not certify conformance.
 Team slugs are unique within an organization and team UUIDs never move to
 another organization or tenant (`409 conflict`). A team membership whose team
 or organization membership is missing returns `404 parent_not_found`. As a
-go-saas extension, `DELETE` removes a team membership, or a team without
+console extension, `DELETE` removes a team membership, or a team without
 memberships (`409 conflict` otherwise); both are idempotent when absent and
 publish `team_membership.deleted.v1` or `team.deleted.v1`.
 
@@ -705,7 +729,7 @@ a maintenance operation and prefer a forward fix after production writes.
 See [Security maintenance](docs/security-maintenance.md), the
 [security and GDPR checklist](docs/security-privacy-checklist.md), and
 [Add a vertical slice](docs/adding-a-vertical-slice.md) before extending the
-foundation.
+console.
 
 
 ## Managed webhooks
@@ -738,10 +762,10 @@ Suspension pauses claims and preserves the checkpoint. Resuming catches up from
 retained publication. The subscription applies to all seven resource families;
 there are no filters or subscription deletion endpoint.
 
-Run `go-saas worker` as a separate process. In every mode it processes access
-emails using `GO_SAAS_DATABASE_URL`, including mail queued before adoption.
+Run `console worker` as a separate process. In every mode it processes access
+emails using `CONSOLE_DATABASE_URL`, including mail queued before adoption.
 When `webhook_subscription` is owned by `control_plane`, it also runs webhook
-delivery using `GO_SAAS_WEBHOOK_DATABASE_URL`. Locally owned webhooks require an
+delivery using `CONSOLE_WEBHOOK_DATABASE_URL`. Locally owned webhooks require an
 empty subscription store; detach explicitly before restarting that worker.
 The webhook loop copies one immutable CloudEvent
 at a time per subscription from the safe publication prefix into
@@ -768,7 +792,7 @@ attempt timestamps outside the contract's +/-300-second window, and deduplicate
 by `(source, id)`. A 2xx must acknowledge durable acceptance.
 
 The client verifies TLS using system roots, optionally extended by the PEM file
-`GO_SAAS_WEBHOOK_CA_FILE`. It never follows redirects or ambient HTTP proxies;
+`CONSOLE_WEBHOOK_CA_FILE`. It never follows redirects or ambient HTTP proxies;
 responses are bounded to 64 KiB and headers to 16 KiB. Allow outbound HTTPS to the
 trusted console in deployment network policy. Authorized mTLS operators control
 the destination; do not expose subscription management to tenant users.
@@ -777,7 +801,7 @@ Transport failures, 408, 429 and 5xx retry with exponential delay from 5 seconds
 capped at 15 minutes plus 0-25% jitter. Other non-2xx responses fail permanently.
 Retry-After does not override this bounded schedule. Default limits are:
 
-| Setting (all prefixed `GO_SAAS_`) | Default | Validation |
+| Setting (all prefixed `CONSOLE_`) | Default | Validation |
 | --- | --- | --- |
 | `WEBHOOK_POLL_INTERVAL` | `1s` | positive, at most 1 minute |
 | `WEBHOOK_TIMEOUT` | `10s` | positive, at most 1 minute |
@@ -810,7 +834,7 @@ retries or slow receivers. The status endpoint exposes lag even when no delivery
 succeeds. No metrics dependency or generic job engine is introduced.
 
 Apply migration `000011_webhooks` before deploying this server and worker.
-In production, run migrations separately, set `GO_SAAS_DATABASE_AUTO_MIGRATE=false`
+In production, run migrations separately, set `CONSOLE_DATABASE_AUTO_MIGRATE=false`
 and keep owner credentials out of runtime processes.
 Its rollback destroys subscriptions, secrets, queue rows and checkpoints;
 stop workers first. It preserves the event feed and resource data. The managed

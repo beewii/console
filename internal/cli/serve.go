@@ -14,17 +14,20 @@ import (
 
 	"github.com/spf13/cobra"
 
-	githubadapter "github.com/kvitrvn/go-saas/internal/adapter/driven/github"
-	"github.com/kvitrvn/go-saas/internal/adapter/driven/oidc"
-	"github.com/kvitrvn/go-saas/internal/adapter/driven/persistence"
-	httpadapter "github.com/kvitrvn/go-saas/internal/adapter/driving/http"
-	provisioningadapter "github.com/kvitrvn/go-saas/internal/adapter/driving/provisioning"
-	"github.com/kvitrvn/go-saas/internal/config"
-	"github.com/kvitrvn/go-saas/internal/core/auth/port/driven"
-	authservice "github.com/kvitrvn/go-saas/internal/core/auth/service"
-	platformservice "github.com/kvitrvn/go-saas/internal/core/platform/service"
-	tenantservice "github.com/kvitrvn/go-saas/internal/core/tenancy/service"
-	webhookcore "github.com/kvitrvn/go-saas/internal/core/webhook"
+	"github.com/beewii/console/internal/adapter/driven/appcovenant"
+	githubadapter "github.com/beewii/console/internal/adapter/driven/github"
+	"github.com/beewii/console/internal/adapter/driven/oidc"
+	"github.com/beewii/console/internal/adapter/driven/persistence"
+	httpadapter "github.com/beewii/console/internal/adapter/driving/http"
+	provisioningadapter "github.com/beewii/console/internal/adapter/driving/provisioning"
+	"github.com/beewii/console/internal/config"
+	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
+	appsyncservice "github.com/beewii/console/internal/core/appsync/service"
+	"github.com/beewii/console/internal/core/auth/port/driven"
+	authservice "github.com/beewii/console/internal/core/auth/service"
+	platformservice "github.com/beewii/console/internal/core/platform/service"
+	tenantservice "github.com/beewii/console/internal/core/tenancy/service"
+	webhookcore "github.com/beewii/console/internal/core/webhook"
 )
 
 func newServeCommand(options Options) *cobra.Command {
@@ -81,15 +84,32 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 	}
 	tenancy := tenantservice.New(persistence.NewTenancyStore(publicPool))
 	var platform *platformservice.Service
+	var directory *appsyncservice.Directory
+	if len(cfg.Applications) > 0 && !cfg.LocalAdministration() {
+		logger.WarnContext(ctx, "declared applications are not listed: the platform pages require local administration", "applications", len(cfg.Applications))
+	}
 	if cfg.LocalAdministration() {
 		platform = platformservice.New(persistence.NewPlatformStore(publicPool), baseURL.Hostname())
+		if len(cfg.Applications) > 0 {
+			client, err := appcovenant.New(cfg.AppSyncClientCertFile, cfg.AppSyncClientKeyFile, cfg.AppSyncCAFile, cfg.AppSyncTimeout)
+			if err != nil {
+				return err
+			}
+			defer client.Close()
+			directory = appsyncservice.NewDirectory(declaredApps(cfg.Applications), client, cfg.AppSyncTimeout)
+		}
 	}
 	trustedProxies, err := cfg.TrustedProxyPrefixes()
 	if err != nil {
 		return err
 	}
 	logger.InfoContext(ctx, "deployment mode configured", "mode", cfg.DeploymentMode, "ownership", cfg.Ownership())
-	publicServer := &http.Server{Addr: cfg.HTTPAddress, Handler: httpadapter.NewHandler(httpadapter.Options{Ownership: cfg.Ownership(), Logger: logger, Readiness: publicPool, Auth: auth, Tenancy: tenancy, Teams: tenantservice.NewTeams(persistence.NewTeamStore(publicPool)), Platform: platform, BaseURL: cfg.BaseURL, FormActionOrigins: auth.FormActionOrigins(), SessionTTL: cfg.SessionTTL, AuthRequestTTL: cfg.AuthRequestTTL, AuthHandoffTTL: cfg.AuthHandoffTTL, AuthRateLimitPerClient: cfg.AuthRateLimitPerClient, AuthRateLimitGlobal: cfg.AuthRateLimitGlobal, TrustedProxies: trustedProxies, TenantCacheTTL: cfg.TenantCacheTTL, Standalone: cfg.LocalAdministration(), Development: cfg.Environment == config.Development}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+	handlerOptions := httpadapter.Options{Ownership: cfg.Ownership(), Logger: logger, Readiness: publicPool, Auth: auth, Tenancy: tenancy, Teams: tenantservice.NewTeams(persistence.NewTeamStore(publicPool)), Platform: platform, BaseURL: cfg.BaseURL, FormActionOrigins: auth.FormActionOrigins(), SessionTTL: cfg.SessionTTL, AuthRequestTTL: cfg.AuthRequestTTL, AuthHandoffTTL: cfg.AuthHandoffTTL, AuthRateLimitPerClient: cfg.AuthRateLimitPerClient, AuthRateLimitGlobal: cfg.AuthRateLimitGlobal, TrustedProxies: trustedProxies, TenantCacheTTL: cfg.TenantCacheTTL, Standalone: cfg.LocalAdministration(), Development: cfg.Environment == config.Development}
+	// A typed nil *Directory would make the interface non-nil.
+	if directory != nil {
+		handlerOptions.Applications = directory
+	}
+	publicServer := &http.Server{Addr: cfg.HTTPAddress, Handler: httpadapter.NewHandler(handlerOptions), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	publicListener, err := net.Listen("tcp", publicServer.Addr)
 	if err != nil {
 		return fmt.Errorf("listen on public address %s: %w", publicServer.Addr, err)
@@ -137,6 +157,14 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 		servers = append(servers, runningServer{name: "provisioning", server: provisioningServer, listener: tls.NewListener(listener, tlsConfig)})
 	}
 	return runServers(ctx, logger, cfg.ShutdownTimeout, servers)
+}
+
+func declaredApps(applications []config.Application) []appsyncdomain.App {
+	apps := make([]appsyncdomain.App, 0, len(applications))
+	for _, app := range applications {
+		apps = append(apps, appsyncdomain.App{ID: app.ID, Name: app.Name, ProvisioningURL: app.ProvisioningURL, PublicURL: app.PublicURL, HealthPath: app.HealthPath, OwnershipPath: app.OwnershipPath})
+	}
+	return apps
 }
 
 func runServers(ctx context.Context, logger *slog.Logger, shutdownTimeout time.Duration, servers []runningServer) error {

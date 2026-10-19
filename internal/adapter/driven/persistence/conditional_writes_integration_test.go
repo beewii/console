@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	authdomain "github.com/kvitrvn/go-saas/internal/core/auth/domain"
-	"github.com/kvitrvn/go-saas/internal/core/tenancy/domain"
+	authdomain "github.com/beewii/console/internal/core/auth/domain"
+	"github.com/beewii/console/internal/core/tenancy/domain"
 )
 
 func TestConditionalProvisioningWrites(t *testing.T) {
 	f := newPlatformStoreFixture(t)
-	pool := journalPool(t, f, "go_saas_provisioner")
+	pool := journalPool(t, f, "console_provisioner")
 	tenants, users := NewTenancyStore(pool), NewUserStore(pool)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

@@ -103,7 +103,7 @@ jobs:
 
       - name: Upload contract report
         if: always() && steps.contract.outcome != 'skipped' && hashFiles('.tmp/contract-report.json') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: provisioning-contract-${{ github.sha }}
           path: .tmp/contract-report.json
@@ -135,7 +135,7 @@ jobs:
           skip-setup-trivy: true
 
       - name: Upload image SBOM
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: go-saas-sbom-${{ github.sha }}
           path: go-saas.sbom.cdx.json

@@ -240,7 +240,7 @@ func TestBeginTenantHoldsPurgeAndTracksHostnames(t *testing.T) {
 		if err != nil || !found || strings.Join(previous, ",") != strings.Join(step.want, ",") {
 			t.Fatalf("begin before %s = %v %v %v, want %v", step.host, previous, found, err, step.want)
 		}
-		if found, err := store.AddHostname(ctx, "chat", tenant.ID, step.host); err != nil || !found {
+		if _, found, err := store.AddHostname(ctx, "chat", tenant.ID, step.host, false); err != nil || !found {
 			t.Fatalf("add %s found=%v err=%v", step.host, found, err)
 		}
 	}
@@ -248,8 +248,13 @@ func TestBeginTenantHoldsPurgeAndTracksHostnames(t *testing.T) {
 	if _, found, err := store.BeginTenant(ctx, "chat", missing, time.Now()); err != nil || found {
 		t.Fatalf("purged tenant found=%v err=%v", found, err)
 	}
-	if found, err := store.AddHostname(ctx, "chat", missing, "x.chat.example.com"); err != nil || found {
+	if _, found, err := store.AddHostname(ctx, "chat", missing, "x.chat.example.com", true); err != nil || found {
 		t.Fatalf("hostname of a purged tenant found=%v err=%v", found, err)
+	}
+	for _, step := range []struct{ consoleDomain, want bool }{{false, false}, {true, true}, {false, true}} {
+		if had, _, err := store.AddHostname(ctx, "chat", tenant.ID, "renamed.chat.example.com", step.consoleDomain); err != nil || had != step.want {
+			t.Fatalf("had console domain after %v = %v %v, want %v", step.consoleDomain, had, err, step.want)
+		}
 	}
 
 	deletion, err := life.ScheduleDeletion(ctx, journalActor, "tenant", tenant.ID, tenant.ID, nil, time.Second)

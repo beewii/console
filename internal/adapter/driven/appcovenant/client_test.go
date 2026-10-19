@@ -10,7 +10,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -20,9 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -330,8 +327,8 @@ const (
 	memberB = "00000000-0000-0000-0000-00000000000b"
 )
 
-func TestListFollowsCursorsAndKeepsContractFields(t *testing.T) {
-	queries := make(chan string, 4)
+func TestListPageSendsTheCursorAndKeepsContractFields(t *testing.T) {
+	queries := make(chan string, 2)
 	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		queries <- r.URL.RawQuery
 		if r.URL.Query().Get("cursor") == "" {
@@ -341,22 +338,23 @@ func TestListFollowsCursorsAndKeepsContractFields(t *testing.T) {
 		_, _ = w.Write([]byte(`{"items":[{"key":{"member_id":"` + memberB + `"},"representation":{"role":"member","status":"suspended"},"etag":"W/\"2\""}],"next_cursor":null}`))
 	}), authority{})
 	collection := domain.MembershipCollection("t", "o")
-	resources, err := client.List(context.Background(), app, collection)
-	if err != nil {
-		t.Fatalf("List() error = %v", err)
+	first, err := client.ListPage(context.Background(), app, collection, "")
+	if err != nil || first.Next != "page2" || len(first.Resources) != 1 {
+		t.Fatalf("first page = %+v, %v", first, err)
+	}
+	if got := first.Resources[0]; got.Path != collection.Path+"/"+memberA || got.ID != memberA || len(got.Representation) != 2 || got.Representation["role"] != "owner" {
+		t.Fatalf("resource = %+v, want contract fields only", got)
+	}
+	last, err := client.ListPage(context.Background(), app, collection, first.Next)
+	if err != nil || last.Next != "" || len(last.Resources) != 1 || last.Resources[0].Representation["status"] != "suspended" {
+		t.Fatalf("last page = %+v, %v", last, err)
 	}
 	if first, second := <-queries, <-queries; first != "limit=100" || second != "cursor=page2&limit=100" {
 		t.Fatalf("queries = %q, %q", first, second)
 	}
-	if len(resources) != 2 || resources[0].Path != collection.Path+"/"+memberA || resources[0].ID != memberA || resources[1].Representation["status"] != "suspended" {
-		t.Fatalf("resources = %+v", resources)
-	}
-	if _, ok := resources[0].Representation["x_extension"]; ok || len(resources[0].Representation) != 2 {
-		t.Fatalf("representation = %v, want contract fields only", resources[0].Representation)
-	}
 }
 
-func TestListRejectsInvalidPages(t *testing.T) {
+func TestListPageRejectsInvalidPages(t *testing.T) {
 	for name, body := range map[string]string{
 		"path in key":       `{"items":[{"key":{"member_id":"../../tenants/x"},"representation":{"role":"owner","status":"active"}}],"next_cursor":null}`,
 		"uppercase key":     `{"items":[{"key":{"member_id":"00000000-0000-0000-0000-00000000000A"},"representation":{"role":"owner","status":"active"}}],"next_cursor":null}`,
@@ -371,74 +369,9 @@ func TestListRejectsInvalidPages(t *testing.T) {
 			client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(body))
 			}), authority{})
-			if _, err := client.List(context.Background(), app, domain.MembershipCollection("t", "o")); code(err) != "invalid_response" {
+			if _, err := client.ListPage(context.Background(), app, domain.MembershipCollection("t", "o"), ""); code(err) != "invalid_response" {
 				t.Fatalf("code = %q (%v)", code(err), err)
 			}
 		})
-	}
-}
-
-func TestListStopsAnEndlessTraversal(t *testing.T) {
-	var page atomic.Int64
-	full := func(w http.ResponseWriter, _ *http.Request) {
-		items := make([]string, listPageSize)
-		for i := range items {
-			items[i] = fmt.Sprintf(`{"key":{"member_id":"00000000-0000-0000-0000-%012x"},"representation":{"role":"member","status":"active"}}`, i)
-		}
-		_, _ = w.Write([]byte(`{"items":[` + strings.Join(items, ",") + `],"next_cursor":"page` + strconv.FormatInt(page.Add(1), 10) + `"}`))
-	}
-	empty := func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"items":[],"next_cursor":"page` + strconv.FormatInt(page.Add(1), 10) + `"}`))
-	}
-	repeated := func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"items":[],"next_cursor":"same"}`))
-	}
-	for name, tt := range map[string]struct {
-		handler http.HandlerFunc
-		want    string
-	}{
-		"too many items":  {full, "response_too_large"},
-		"empty pages":     {empty, "response_too_large"},
-		"repeated cursor": {repeated, "invalid_response"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			page.Store(0)
-			client, app := fixture(t, tt.handler, authority{})
-			if _, err := client.List(context.Background(), app, domain.MembershipCollection("t", "o")); code(err) != tt.want {
-				t.Fatalf("code = %q (%v)", code(err), err)
-			}
-			if page.Load() > maxListPages+1 {
-				t.Fatalf("served %d pages", page.Load())
-			}
-		})
-	}
-}
-
-func TestStatusReadsAUnitAndTreatsMissingAsAbsent(t *testing.T) {
-	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v1/tenants/t/domains/held.example.com":
-			_, _ = w.Write([]byte(`{"status":"suspended"}`))
-		case "/v1/tenants/t/domains/missing.example.com":
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"error":{"code":"not_found"}}`))
-		case "/v1/tenants/t/domains/forbidden.example.com":
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"error":{"code":"client_certificate_rejected"}}`))
-		default:
-			_, _ = w.Write([]byte(`{}`))
-		}
-	}), authority{})
-	if status, found, err := client.Status(context.Background(), app, "/v1/tenants/t/domains/held.example.com"); err != nil || !found || status != "suspended" {
-		t.Fatalf("held = %q %v %v", status, found, err)
-	}
-	if _, found, err := client.Status(context.Background(), app, "/v1/tenants/t/domains/missing.example.com"); err != nil || found {
-		t.Fatalf("missing found=%v err=%v", found, err)
-	}
-	if _, _, err := client.Status(context.Background(), app, "/v1/tenants/t/domains/forbidden.example.com"); code(err) != "client_certificate_rejected" {
-		t.Fatalf("forbidden error = %v", err)
-	}
-	if _, _, err := client.Status(context.Background(), app, "/v1/tenants/t/domains/empty.example.com"); code(err) != "invalid_response" {
-		t.Fatalf("empty error = %v", err)
 	}
 }

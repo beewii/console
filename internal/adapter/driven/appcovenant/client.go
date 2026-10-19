@@ -26,10 +26,6 @@ import (
 const (
 	maxResponseBytes = 1 << 20
 	listPageSize     = 100
-	// maxListItems and maxListPages bound one collection traversal, so an
-	// application cannot keep the syncer paging forever, even with empty pages.
-	maxListItems = 10000
-	maxListPages = maxListItems / listPageSize
 )
 
 // canonicalUUID is the only key syntax the contract accepts: lowercase, no
@@ -142,77 +138,50 @@ func (c *Client) Put(ctx context.Context, app domain.App, write domain.Write) er
 	return c.do(ctx, http.MethodPut, app, write.Path, body, nil)
 }
 
-// List follows a collection's cursors to its end. Each item must carry a
-// canonical UUID under the collection's key field and a string value for each
-// of its fields; anything else is invalid_response.
-func (c *Client) List(ctx context.Context, app domain.App, collection domain.Collection) ([]domain.Resource, error) {
-	var resources []domain.Resource
+// ListPage reads one page of a collection at the contract's default size.
+// Each item must carry a canonical UUID under the collection's key field and
+// a string value for each of its fields; anything else is invalid_response.
+func (c *Client) ListPage(ctx context.Context, app domain.App, collection domain.Collection, cursor string) (domain.ListPage, error) {
 	query := url.Values{"limit": {strconv.Itoa(listPageSize)}}
-	seen := make(map[string]struct{})
-	for range maxListPages {
-		var page struct {
-			Items *[]struct {
-				Key            map[string]string `json:"key"`
-				Representation map[string]any    `json:"representation"`
-			} `json:"items"`
-			NextCursor *string `json:"next_cursor"`
-		}
-		if err := c.get(ctx, app, collection.Path+"?"+query.Encode(), &page); err != nil {
-			return nil, err
-		}
-		// A page without items, such as {} or null, would read as a complete
-		// empty collection and hide every stale suspension.
-		if page.Items == nil {
-			return nil, &domain.RequestError{Code: "invalid_response"}
-		}
-		for _, item := range *page.Items {
-			id := item.Key[collection.KeyField]
-			if !canonicalUUID.MatchString(id) {
-				return nil, &domain.RequestError{Code: "invalid_response"}
-			}
-			representation := make(map[string]string, len(collection.Fields))
-			for _, field := range collection.Fields {
-				value, ok := item.Representation[field].(string)
-				if !ok {
-					return nil, &domain.RequestError{Code: "invalid_response"}
-				}
-				representation[field] = value
-			}
-			resources = append(resources, domain.Resource{Path: collection.Path + "/" + id, ID: id, Representation: representation})
-		}
-		if len(resources) > maxListItems {
-			return nil, &domain.RequestError{Code: "response_too_large"}
-		}
-		if page.NextCursor == nil {
-			return resources, nil
-		}
-		if _, repeated := seen[*page.NextCursor]; repeated || *page.NextCursor == "" {
-			return nil, &domain.RequestError{Code: "invalid_response"}
-		}
-		seen[*page.NextCursor] = struct{}{}
-		query.Set("cursor", *page.NextCursor)
+	if cursor != "" {
+		query.Set("cursor", cursor)
 	}
-	return nil, &domain.RequestError{Code: "response_too_large"}
-}
-
-// Status reads a unit's status. A missing unit or parent is reported as not
-// found, not as an error.
-func (c *Client) Status(ctx context.Context, app domain.App, path string) (string, bool, error) {
 	var body struct {
-		Status string `json:"status"`
+		Items *[]struct {
+			Key            map[string]string `json:"key"`
+			Representation map[string]any    `json:"representation"`
+		} `json:"items"`
+		NextCursor *string `json:"next_cursor"`
 	}
-	err := c.get(ctx, app, path, &body)
-	var requestErr *domain.RequestError
-	if errors.As(err, &requestErr) && requestErr.Status == http.StatusNotFound && (requestErr.Code == "not_found" || requestErr.Code == "parent_not_found") {
-		return "", false, nil
+	if err := c.get(ctx, app, collection.Path+"?"+query.Encode(), &body); err != nil {
+		return domain.ListPage{}, err
 	}
-	if err != nil {
-		return "", false, err
+	// A page without items, such as {} or null, would read as a complete
+	// empty collection and hide every stale suspension. An empty cursor would
+	// read as the last page.
+	if body.Items == nil || (body.NextCursor != nil && *body.NextCursor == "") {
+		return domain.ListPage{}, &domain.RequestError{Code: "invalid_response"}
 	}
-	if body.Status == "" {
-		return "", false, &domain.RequestError{Code: "invalid_response"}
+	page := domain.ListPage{Resources: make([]domain.Resource, 0, len(*body.Items))}
+	for _, item := range *body.Items {
+		id := item.Key[collection.KeyField]
+		if !canonicalUUID.MatchString(id) {
+			return domain.ListPage{}, &domain.RequestError{Code: "invalid_response"}
+		}
+		representation := make(map[string]string, len(collection.Fields))
+		for _, field := range collection.Fields {
+			value, ok := item.Representation[field].(string)
+			if !ok {
+				return domain.ListPage{}, &domain.RequestError{Code: "invalid_response"}
+			}
+			representation[field] = value
+		}
+		page.Resources = append(page.Resources, domain.Resource{Path: collection.Path + "/" + id, ID: id, Representation: representation})
 	}
-	return body.Status, true, nil
+	if body.NextCursor != nil {
+		page.Next = *body.NextCursor
+	}
+	return page, nil
 }
 
 func (c *Client) get(ctx context.Context, app domain.App, path string, out any) error {

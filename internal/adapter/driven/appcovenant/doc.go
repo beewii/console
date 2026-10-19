@@ -10,11 +10,12 @@
 //
 // Put sends unconditional JSON writes: every write is a whole idempotent
 // representation, so no ETag or If-Match is needed and response ETags are
-// ignored. List follows a child collection's cursors with the default page
-// size and stops after 10,000 items or 100 pages; a repeated or empty cursor is
+// ignored. ListPage reads one page of a child collection at the default page
+// size, so the caller can retry a rate-limited page alone and bound the
+// traversal; a page without items or with an empty cursor is
 // invalid_response. It accepts only canonical lowercase UUID keys, as the
-// contract requires,
-// because they become path segments, and keeps only the contract fields the
+// contract requires, because they become path segments, and keeps only the
+// contract fields the
 // caller names, so extension fields are never written back.
 //
 // The minimal manifest does not advertise ownership, so each application

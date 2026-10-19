@@ -92,15 +92,15 @@ func TestPlanDomainStatus(t *testing.T) {
 	}
 }
 
-func TestPlanKeepsARemoteSuspensionWithoutConsoleDomains(t *testing.T) {
+func TestPlanSuspendsAHostWhoseConsoleDomainsWereAllDeleted(t *testing.T) {
 	for name, tt := range map[string]struct {
 		console []string
 		hosts   Hosts
 		want    string
 	}{
-		"deleted suspended domain":    {nil, Hosts{CurrentSuspended: true}, "suspended"},
-		"never suspended":             {nil, Hosts{}, "active"},
-		"console domain active again": {[]string{"active"}, Hosts{CurrentSuspended: true}, "active"},
+		"every console domain deleted": {nil, Hosts{HadConsoleDomain: true}, "suspended"},
+		"never had a console domain":   {nil, Hosts{}, "active"},
+		"a console domain added again": {[]string{"active"}, Hosts{HadConsoleDomain: true}, "active"},
 	} {
 		writes := Plan(TenantSnapshot{ID: "t1", Slug: "acme", Status: "active", DomainStatuses: tt.console}, testApp, tt.hosts)
 		if got := writes[1].Body["status"]; got != tt.want {

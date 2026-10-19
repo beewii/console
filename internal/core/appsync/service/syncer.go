@@ -26,6 +26,9 @@ const (
 	// rateLimitRetries is how often one request is retried after a 429, so a
 	// tenant larger than one rate-limit window still completes.
 	rateLimitRetries = 5
+	// maxListPages bounds one collection traversal, so an application cannot
+	// keep the syncer paging forever, even with empty pages.
+	maxListPages = 100
 )
 
 // Syncer reconciles the console's tenants into one application. It runs a
@@ -54,13 +57,14 @@ type fullPassState struct {
 	from     string
 }
 
-// NewSyncer takes the grace a new lease holder waits before writing: at least
-// the client's request timeout, so that a request the previous holder sent
-// before losing the lease has landed.
-func NewSyncer(app domain.App, desired driven.DesiredState, changes driven.ChangeFeed, store driven.SyncStore, client driven.AppWriter, logger *slog.Logger, poll, full, grace time.Duration) (*Syncer, error) {
-	if desired == nil || changes == nil || store == nil || client == nil || poll <= 0 || full <= poll || grace < 0 {
+// NewSyncer takes the client's request timeout. A new lease holder waits that
+// timeout plus LeaseLossDetection and one second before writing, so that a
+// request the previous holder sent before losing the lease has landed.
+func NewSyncer(app domain.App, desired driven.DesiredState, changes driven.ChangeFeed, store driven.SyncStore, client driven.AppWriter, logger *slog.Logger, poll, full, requestTimeout time.Duration) (*Syncer, error) {
+	if desired == nil || changes == nil || store == nil || client == nil || poll <= 0 || full <= poll || requestTimeout <= 0 {
 		return nil, errors.New("application syncer dependencies and intervals must be valid")
 	}
+	grace := requestTimeout + LeaseLossDetection + time.Second
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -135,6 +139,9 @@ func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error 
 	if !sleep(ctx, s.grace) {
 		return context.Cause(ctx)
 	}
+	// Another worker may have synced since this one last held the lease, so
+	// the first pass of a new lease is a whole one.
+	s.pass = nil
 	var lastFull time.Time
 	needFull := true
 	backoff := time.Duration(0)
@@ -305,24 +312,14 @@ func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 		return fmt.Errorf("read tenant snapshot: %w", err)
 	}
 	host := domain.TenantHostname(snapshot.Slug, s.app)
-	if found, err = s.store.AddHostname(ctx, s.app.ID, tenantID, host); err != nil {
+	hadConsoleDomain, found, err := s.store.AddHostname(ctx, s.app.ID, tenantID, host, len(snapshot.DomainStatuses) > 0)
+	if err != nil {
 		return fmt.Errorf("record tenant hostname: %w", err)
 	}
 	if !found {
 		return nil
 	}
-	hosts := domain.Hosts{Previous: sent}
-	if len(snapshot.DomainStatuses) == 0 {
-		var status string
-		err = s.retry(ctx, func() (callErr error) {
-			status, found, callErr = s.client.Status(ctx, s.app, domain.DomainPath(tenantID, host))
-			return callErr
-		})
-		hosts.CurrentSuspended = found && status == domain.ResourceSuspended
-	}
-	if err == nil {
-		err = s.put(ctx, domain.Plan(snapshot, s.app, hosts))
-	}
+	err = s.put(ctx, domain.Plan(snapshot, s.app, domain.Hosts{Previous: sent, HadConsoleDomain: hadConsoleDomain}))
 	if err == nil {
 		var held []domain.Resource
 		if held, err = s.held(ctx, snapshot); err == nil {
@@ -351,11 +348,12 @@ func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 	return nil
 }
 
-// put sends writes in order. A write refused with a conflict is retried once
-// after the others, because a later write of the same tenant may release the
-// value it needs, as when an email moves from one member to another. Once a
-// conflict is pending, a later failure reports the conflict, which most
-// likely caused it.
+// put sends writes in order. A write refused with a conflict is retried after
+// the others, in rounds while a round makes progress, because a later write of
+// the same tenant may release the value it needs, as when an email moves from
+// one member to another. A later rejection of content is most likely caused
+// by the pending conflict and reports it; a transient or application-wide
+// failure is returned as it is, so the tenant is retried.
 func (s *Syncer) put(ctx context.Context, writes []domain.Write) error {
 	var deferred []domain.Write
 	var conflict error
@@ -368,16 +366,28 @@ func (s *Syncer) put(ctx context.Context, writes []domain.Write) error {
 			if conflict == nil {
 				conflict = err
 			}
-		case conflict != nil && ctx.Err() == nil:
+		case conflict != nil && !domain.Transient(err):
 			return conflict
 		default:
 			return err
 		}
 	}
-	for _, write := range deferred {
-		if err := s.retry(ctx, func() error { return s.client.Put(ctx, s.app, write) }); err != nil {
-			return err
+	for len(deferred) > 0 {
+		var remaining []domain.Write
+		for _, write := range deferred {
+			err := s.retry(ctx, func() error { return s.client.Put(ctx, s.app, write) })
+			switch {
+			case err == nil:
+			case domain.Conflict(err):
+				remaining, conflict = append(remaining, write), err
+			default:
+				return err
+			}
 		}
+		if len(remaining) == len(deferred) {
+			return conflict
+		}
+		deferred = remaining
 	}
 	return nil
 }
@@ -398,12 +408,34 @@ func (s *Syncer) retry(ctx context.Context, call func() error) error {
 	}
 }
 
-func (s *Syncer) list(ctx context.Context, collection domain.Collection) (resources []domain.Resource, err error) {
-	err = s.retry(ctx, func() (callErr error) {
-		resources, callErr = s.client.List(ctx, s.app, collection)
-		return callErr
-	})
-	return resources, err
+// list follows a collection's pages, retrying a rate-limited page on its own
+// so that a collection longer than one rate-limit window still completes.
+// A repeated cursor is invalid_response; more than maxListPages pages is
+// response_too_large.
+func (s *Syncer) list(ctx context.Context, collection domain.Collection) ([]domain.Resource, error) {
+	var resources []domain.Resource
+	seen := make(map[string]struct{})
+	cursor := ""
+	for range maxListPages {
+		var page domain.ListPage
+		err := s.retry(ctx, func() (callErr error) {
+			page, callErr = s.client.ListPage(ctx, s.app, collection, cursor)
+			return callErr
+		})
+		if err != nil {
+			return nil, err
+		}
+		resources = append(resources, page.Resources...)
+		if page.Next == "" {
+			return resources, nil
+		}
+		if _, repeated := seen[page.Next]; repeated {
+			return nil, &domain.RequestError{Code: "invalid_response"}
+		}
+		seen[page.Next] = struct{}{}
+		cursor = page.Next
+	}
+	return nil, &domain.RequestError{Code: "response_too_large"}
 }
 
 // held lists the memberships, teams and team memberships the application

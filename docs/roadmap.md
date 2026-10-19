@@ -132,9 +132,11 @@ Suspending in the console suspends in every application.
   `000018` refuses while a suspension is undelivered. A write refused with `conflict` is retried once
   after the tenant's other writes.
 - The contract has no domain list, so `app_tenant_sync.hostnames` keeps every
-  hostname sent: a slug change suspends the previous ones. Without a console
-  hostname, the application's current status is read and a suspension is
-  kept, so deleting a suspended console domain never reactivates the host.
+  hostname sent: a slug change suspends the previous ones.
+  `had_console_domain` records that a tenant has had a console hostname;
+  deleting its last one suspends the application host, because a deleted
+  domain leaves no status to tell a suspended one from an active one. A
+  tenant that never had a console hostname keeps an active host.
 - A tenant-level transient failure no longer stops the pass; only a failure of
   the whole application does.
 - Open: App Covenant keeps a suspended resource's slug or email reserved and

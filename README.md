@@ -257,9 +257,10 @@ pass; a failure of the whole application stops it, and the full pass then
 resumes where it stopped. Only one worker syncs an application at a time:
 another `worker` process waits on a PostgreSQL session lock and takes over
 when the first stops, after `CONSOLE_APPSYNC_TIMEOUT` plus three seconds.
-A `429` is retried in place after its `Retry-After` before the pass stops. A slug change suspends the previous
-application hostnames, and deleting a suspended console domain leaves the
-application hostname suspended. Content errors without a response status, such as an invalid list
+A `429` is retried in place after its `Retry-After` before the pass stops. A
+slug change suspends the previous application hostnames. Deleting a tenant's
+last console domain suspends its application host; a tenant that never had a
+console domain keeps an active one. Content errors without a response status, such as an invalid list
 page, are rejections too, so one tenant never blocks an application. The
 platform page shows each tenant's last outcome per application: `Synced HH:MM
 UTC`, `Pending`, or `Error <code>`. A purge waits until every application that

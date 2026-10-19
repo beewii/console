@@ -29,10 +29,11 @@
 //
 // Before reading a tenant's snapshot, the Syncer records that the application
 // may hold it (BeginTenant), so the purges of the tenant and of its children
-// wait for a successful sync. It also keeps every hostname it sent, because the contract
-// has no domain list: a slug change suspends the previous hostnames, and a
-// tenant without console hostnames keeps the suspension the application
-// already holds. Only one worker syncs an application at a time (AppLease):
+// wait for a successful sync. It also keeps every hostname it sent, because
+// the contract has no domain list, so a slug change suspends the previous
+// hostnames. It records whether the tenant has had a console hostname, so
+// deleting the last one suspends the application host even when the
+// suspension of that domain was never sent. Only one worker syncs an application at a time (AppLease):
 // writes are idempotent, but snapshots read at different times are not safe
 // to interleave, since an older one could undo a newer suspension. Each lease
 // check has its own one-second deadline, so a lost or hung lock connection

@@ -64,17 +64,18 @@ type record struct {
 }
 
 type fakeStore struct {
-	mu       sync.Mutex
-	cursor   int64
-	found    bool
-	records  []record
-	outcomes []domain.TenantSync
-	begun    []string
-	calls    []string
-	hosts    map[string][]string
-	purged   map[string]bool
-	leases   int
-	lost     int
+	mu        sync.Mutex
+	cursor    int64
+	found     bool
+	records   []record
+	outcomes  []domain.TenantSync
+	begun     []string
+	calls     []string
+	hosts     map[string][]string
+	hadDomain map[string]bool
+	purged    map[string]bool
+	leases    int
+	lost      int
 }
 
 type fakeLease struct{ store *fakeStore }
@@ -109,16 +110,20 @@ func (f *fakeStore) BeginTenant(_ context.Context, _, tenantID string, _ time.Ti
 	return slices.Clone(f.hosts[tenantID]), true, nil
 }
 
-func (f *fakeStore) AddHostname(_ context.Context, _, tenantID, hostname string) (bool, error) {
+func (f *fakeStore) AddHostname(_ context.Context, _, tenantID, hostname string, consoleDomain bool) (bool, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.hosts == nil {
 		f.hosts = map[string][]string{}
 	}
+	if f.hadDomain == nil {
+		f.hadDomain = map[string]bool{}
+	}
 	if !slices.Contains(f.hosts[tenantID], hostname) {
 		f.hosts[tenantID] = append(f.hosts[tenantID], hostname)
 	}
-	return true, nil
+	f.hadDomain[tenantID] = f.hadDomain[tenantID] || consoleDomain
+	return f.hadDomain[tenantID], true, nil
 }
 
 func (f *fakeStore) Cursor(context.Context, string) (int64, bool, error) {
@@ -147,15 +152,9 @@ type fakeWriter struct {
 	contract string
 	fail     map[string]error
 	held     map[string][]domain.Resource
-	statuses map[string]string
 	listErr  error
 	puts     []string
 	bodies   map[string]map[string]string
-}
-
-func (f *fakeWriter) Status(_ context.Context, _ domain.App, path string) (string, bool, error) {
-	status, ok := f.statuses[path]
-	return status, ok, nil
 }
 
 func (f *fakeWriter) Manifest(context.Context, domain.App) (domain.Manifest, error) {
@@ -178,11 +177,11 @@ func (f *fakeWriter) Put(_ context.Context, _ domain.App, write domain.Write) er
 	return nil
 }
 
-func (f *fakeWriter) List(_ context.Context, _ domain.App, collection domain.Collection) ([]domain.Resource, error) {
+func (f *fakeWriter) ListPage(_ context.Context, _ domain.App, collection domain.Collection, _ string) (domain.ListPage, error) {
 	if f.listErr != nil {
-		return nil, f.listErr
+		return domain.ListPage{}, f.listErr
 	}
-	return f.held[collection.Path], nil
+	return domain.ListPage{Resources: f.held[collection.Path]}, nil
 }
 
 func tenant(id string) domain.TenantSnapshot {
@@ -192,10 +191,12 @@ func tenant(id string) domain.TenantSnapshot {
 
 func newTestSyncer(t *testing.T, desired fakeDesired, feed *fakeFeed, store *fakeStore, writer driven.AppWriter) *Syncer {
 	t.Helper()
-	syncer, err := NewSyncer(domain.App{ID: "chat", PublicURL: "https://chat.example.com"}, desired, feed, store, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour, 0)
+	syncer, err := NewSyncer(domain.App{ID: "chat", PublicURL: "https://chat.example.com"}, desired, feed, store, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Tests have no previous lease holder to wait for.
+	syncer.grace = 0
 	return syncer
 }
 
@@ -352,7 +353,7 @@ func TestRunStartsWithFullPassAndStopsOnCancel(t *testing.T) {
 }
 
 func TestNewSyncerValidatesIntervals(t *testing.T) {
-	if _, err := NewSyncer(domain.App{}, fakeDesired{}, &fakeFeed{}, &fakeStore{}, &fakeWriter{}, nil, time.Minute, time.Minute, 0); err == nil {
+	if _, err := NewSyncer(domain.App{}, fakeDesired{}, &fakeFeed{}, &fakeStore{}, &fakeWriter{}, nil, time.Minute, time.Minute, time.Second); err == nil {
 		t.Fatal("full interval equal to poll accepted")
 	}
 }
@@ -398,7 +399,7 @@ func (f *failingRecords) RecordTenant(context.Context, domain.TenantSync) error 
 
 func TestRecordFailureKeepsTheOriginalCode(t *testing.T) {
 	writer := &fakeWriter{contract: "0.1.0-draft.2", fail: map[string]error{"/v1/tenants/a": &domain.RequestError{Code: "conflict", Status: http.StatusConflict}}}
-	syncer, err := NewSyncer(domain.App{ID: "chat", PublicURL: "https://chat.example.com"}, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, &failingRecords{}, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour, 0)
+	syncer, err := NewSyncer(domain.App{ID: "chat", PublicURL: "https://chat.example.com"}, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, &failingRecords{}, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,15 +425,32 @@ func TestTenantIsRecordedBeforeTheFirstRemoteWrite(t *testing.T) {
 	}
 }
 
-func TestDeletedSuspendedDomainStaysSuspended(t *testing.T) {
+func TestDeletingTheLastConsoleDomainSuspendsTheHostOnTheFirstSync(t *testing.T) {
 	host := "/v1/tenants/a/domains/a.chat.example.com"
-	store, writer := &fakeStore{}, &fakeWriter{contract: "0.1.0-draft.2", statuses: map[string]string{host: "suspended"}}
-	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, store, writer)
+	withDomain := tenant("a")
+	withDomain.DomainStatuses = []string{"active"}
+	store, writer := &fakeStore{}, &fakeWriter{contract: "0.1.0-draft.2"}
+	desired := fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": withDomain}}
+	syncer := newTestSyncer(t, desired, &fakeFeed{}, store, writer)
+	if err := syncer.reconcile(context.Background(), "a"); err != nil || writer.bodies[host]["status"] != "active" {
+		t.Fatalf("first sync: %v %v", err, writer.bodies[host])
+	}
+	// The domain is suspended, then deleted, before the next sync sees it.
+	desired.snapshots["a"] = tenant("a")
 	if err := syncer.reconcile(context.Background(), "a"); err != nil {
 		t.Fatal(err)
 	}
 	if writer.bodies[host]["status"] != "suspended" {
 		t.Fatalf("domain body = %v", writer.bodies[host])
+	}
+}
+
+func TestATenantThatNeverHadAConsoleDomainKeepsAnActiveHost(t *testing.T) {
+	host := "/v1/tenants/a/domains/a.chat.example.com"
+	store, writer := &fakeStore{}, &fakeWriter{contract: "0.1.0-draft.2"}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, store, writer)
+	if err := syncer.reconcile(context.Background(), "a"); err != nil || writer.bodies[host]["status"] != "active" {
+		t.Fatalf("sync: %v %v", err, writer.bodies[host])
 	}
 }
 
@@ -672,5 +690,110 @@ func TestLosingTheLeaseInterruptsAWriteInFlight(t *testing.T) {
 	defer store.mu.Unlock()
 	if len(store.records) != 0 {
 		t.Fatalf("an interrupted pass recorded outcomes: %v", store.records)
+	}
+}
+
+func TestTransientFailureAfterAConflictIsNotMaskedByIt(t *testing.T) {
+	snapshot := tenant("a")
+	snapshot.Members = append(snapshot.Members, domain.Member{ID: "m2", Email: "m2@a.test", TenantRole: "member", Status: "active"})
+	store := &fakeStore{cursor: 1, found: true}
+	writer := &fakeWriter{contract: "0.1.0-draft.2", fail: map[string]error{
+		"/members/a-owner": &domain.RequestError{Code: "conflict", Status: http.StatusConflict},
+		"/members/m2":      &domain.RequestError{Code: "connection_failed"},
+	}}
+	feed := &fakeFeed{pages: map[int64]domain.TouchedTenants{1: {TenantIDs: []string{"a"}, Next: 2}}}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": snapshot}}, feed, store, writer)
+	if _, err := syncer.incremental(context.Background()); domain.CodeOf(err) != "connection_failed" {
+		t.Fatalf("error = %v", err)
+	}
+	if store.cursor != 1 || !slices.Equal(store.records, []record{{"a", "connection_failed"}}) {
+		t.Fatalf("cursor=%d records=%v", store.cursor, store.records)
+	}
+}
+
+func TestEmailChainAcrossThreeMembersConverges(t *testing.T) {
+	snapshot := tenant("a")
+	// m1 takes m2's email, m2 takes m3's, and m3 moves to a free one.
+	snapshot.Members = append(snapshot.Members,
+		domain.Member{ID: "m1", Email: "two@a.test", TenantRole: "member", Status: "active"},
+		domain.Member{ID: "m2", Email: "three@a.test", TenantRole: "member", Status: "active"},
+		domain.Member{ID: "m3", Email: "free@a.test", TenantRole: "member", Status: "active"},
+	)
+	writer := &emailWriter{fakeWriter: fakeWriter{contract: "0.1.0-draft.2"}, holder: map[string]string{
+		"two@a.test":   "/v1/tenants/a/members/m2",
+		"three@a.test": "/v1/tenants/a/members/m3",
+	}}
+	store := &fakeStore{}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": snapshot}}, &fakeFeed{}, store, writer)
+	if err := syncer.reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(store.records, []record{{"a", ""}}) || writer.holder["two@a.test"] != "/v1/tenants/a/members/m1" || writer.holder["three@a.test"] != "/v1/tenants/a/members/m2" {
+		t.Fatalf("records = %v holder = %v", store.records, writer.holder)
+	}
+}
+
+type pagedWriter struct {
+	fakeWriter
+	limited bool
+	cursors []string
+}
+
+func (p *pagedWriter) ListPage(_ context.Context, _ domain.App, collection domain.Collection, cursor string) (domain.ListPage, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cursors = append(p.cursors, cursor)
+	switch cursor {
+	case "":
+		return domain.ListPage{Resources: []domain.Resource{{Path: collection.Path + "/one", ID: "one", Representation: map[string]string{"role": "member", "status": "active"}}}, Next: "page2"}, nil
+	case "page2":
+		if !p.limited {
+			p.limited = true
+			return domain.ListPage{}, &domain.RequestError{Code: "rate_limited", Status: http.StatusTooManyRequests}
+		}
+		return domain.ListPage{Resources: []domain.Resource{{Path: collection.Path + "/two", ID: "two", Representation: map[string]string{"role": "member", "status": "active"}}}}, nil
+	}
+	return domain.ListPage{}, errors.New("unexpected cursor")
+}
+
+func TestRateLimitedPageIsRetriedWithoutRestartingTheList(t *testing.T) {
+	writer := &pagedWriter{fakeWriter: fakeWriter{contract: "0.1.0-draft.2"}}
+	syncer := newTestSyncer(t, fakeDesired{}, &fakeFeed{}, &fakeStore{}, writer)
+	resources, err := syncer.list(context.Background(), domain.MembershipCollection("t", "o"))
+	if err != nil || len(resources) != 2 {
+		t.Fatalf("resources = %+v, %v", resources, err)
+	}
+	if !slices.Equal(writer.cursors, []string{"", "page2", "page2"}) {
+		t.Fatalf("cursors = %q, want the limited page retried alone", writer.cursors)
+	}
+}
+
+type loopingWriter struct{ fakeWriter }
+
+func (*loopingWriter) ListPage(_ context.Context, _ domain.App, _ domain.Collection, cursor string) (domain.ListPage, error) {
+	return domain.ListPage{Next: cursor + "x"}, nil
+}
+
+func TestListStopsAnEndlessTraversal(t *testing.T) {
+	syncer := newTestSyncer(t, fakeDesired{}, &fakeFeed{}, &fakeStore{}, &loopingWriter{})
+	if _, err := syncer.list(context.Background(), domain.MembershipCollection("t", "o")); domain.CodeOf(err) != "response_too_large" {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestFullPassRecoversFromATenantLevelFailure(t *testing.T) {
+	store := &fakeStore{}
+	writer := &failOnceWriter{fakeWriter: fakeWriter{contract: "0.1.0-draft.2"}, failures: map[string]error{
+		"/v1/tenants/b": &domain.RequestError{Code: "http_503", Status: http.StatusServiceUnavailable},
+	}}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a"), "b": tenant("b"), "c": tenant("c")}}, &fakeFeed{position: 4}, store, writer)
+	if err := syncer.fullPass(context.Background()); domain.CodeOf(err) != "http_503" || store.found {
+		t.Fatalf("first attempt error = %v, cursor saved = %v", err, store.found)
+	}
+	if err := syncer.fullPass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if store.cursor != 4 || !slices.Equal(store.records, []record{{"a", ""}, {"b", "http_503"}, {"c", ""}, {"b", ""}, {"c", ""}}) {
+		t.Fatalf("cursor=%d records=%v", store.cursor, store.records)
 	}
 }

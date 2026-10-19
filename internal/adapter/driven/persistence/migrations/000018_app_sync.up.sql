@@ -19,6 +19,10 @@ CREATE TABLE app_tenant_sync (
     -- Every application hostname ever sent for the tenant, so that a slug
     -- change can suspend the previous ones: the contract has no domain list.
     hostnames    text[] NOT NULL DEFAULT '{}',
+    -- Set once a sync sees a console hostname. A tenant whose console
+    -- hostnames are all deleted then gets its application host suspended:
+    -- a deleted domain leaves no status to tell suspended from active.
+    had_console_domain boolean NOT NULL DEFAULT false,
     PRIMARY KEY (app_id, tenant_id)
 );
 CREATE INDEX app_tenant_sync_tenant_idx ON app_tenant_sync (tenant_id);

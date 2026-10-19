@@ -24,11 +24,9 @@ type AppReader interface {
 type AppWriter interface {
 	Manifest(context.Context, domain.App) (domain.Manifest, error)
 	Put(context.Context, domain.App, domain.Write) error
-	// List returns every item of a collection, across all of its pages.
-	List(context.Context, domain.App, domain.Collection) ([]domain.Resource, error)
-	// Status reads one unit's status; found is false when the application
-	// does not hold it.
-	Status(ctx context.Context, app domain.App, path string) (status string, found bool, err error)
+	// ListPage reads one page of a collection, the first when cursor is
+	// empty, so that a rate-limited page can be retried on its own.
+	ListPage(ctx context.Context, app domain.App, collection domain.Collection, cursor string) (domain.ListPage, error)
 }
 
 // DesiredState reads the console's own tenants.
@@ -64,9 +62,11 @@ type SyncStore interface {
 	// purges and its children's wait for a successful sync. It returns the
 	// hostnames already sent; found is false when the tenant has been purged.
 	BeginTenant(ctx context.Context, appID, tenantID string, at time.Time) (sent []string, found bool, err error)
-	// AddHostname adds the hostname about to be sent; found is false when the
-	// tenant has been purged since BeginTenant.
-	AddHostname(ctx context.Context, appID, tenantID, hostname string) (found bool, err error)
+	// AddHostname adds the hostname about to be sent and records whether the
+	// tenant has a console hostname. It returns whether the tenant has ever
+	// had one; found is false when the tenant has been purged since
+	// BeginTenant.
+	AddHostname(ctx context.Context, appID, tenantID, hostname string, consoleDomain bool) (hadConsoleDomain, found bool, err error)
 	Cursor(ctx context.Context, appID string) (position int64, found bool, err error)
 	SaveCursor(ctx context.Context, appID string, position int64) error
 	// RecordTenant stores an attempt. A SyncedAt other than zero marks it

@@ -225,13 +225,18 @@ func (s *AppSyncStore) BeginTenant(ctx context.Context, appID, tenantID string, 
 	return sent, true, nil
 }
 
-func (s *AppSyncStore) AddHostname(ctx context.Context, appID, tenantID, hostname string) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE app_tenant_sync SET hostnames = CASE WHEN $3::text = ANY(hostnames) THEN hostnames ELSE hostnames || $3::text END
-		WHERE app_id = $1 AND tenant_id = $2`, appID, tenantID, hostname)
-	if err != nil {
-		return false, fmt.Errorf("record tenant hostname: %w", err)
+func (s *AppSyncStore) AddHostname(ctx context.Context, appID, tenantID, hostname string, consoleDomain bool) (bool, bool, error) {
+	var had bool
+	err := s.pool.QueryRow(ctx, `UPDATE app_tenant_sync SET hostnames = CASE WHEN $3::text = ANY(hostnames) THEN hostnames ELSE hostnames || $3::text END,
+			had_console_domain = had_console_domain OR $4
+		WHERE app_id = $1 AND tenant_id = $2 RETURNING had_console_domain`, appID, tenantID, hostname, consoleDomain).Scan(&had)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, nil
 	}
-	return tag.RowsAffected() == 1, nil
+	if err != nil {
+		return false, false, fmt.Errorf("record tenant hostname: %w", err)
+	}
+	return had, true, nil
 }
 
 // RecordedAppIDs lists the applications that have sync records. A record of

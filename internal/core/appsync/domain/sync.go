@@ -85,13 +85,13 @@ func DomainPath(tenantID, hostname string) string {
 	return tenantPath(tenantID) + "/domains/" + hostname
 }
 
-// Hosts is what an application already holds for the tenant's hostnames.
-// Previous lists every hostname sent before, so that a slug change suspends
-// the old ones. CurrentSuspended reports that the current hostname is
-// suspended there; it is read only when the tenant has no console hostname.
+// Hosts is what the console recorded about the tenant's hostnames in one
+// application. Previous lists every hostname sent before, so that a slug
+// change suspends the old ones. HadConsoleDomain reports that the tenant has
+// had a console hostname at some sync, recorded before any write.
 type Hosts struct {
 	Previous         []string
-	CurrentSuspended bool
+	HadConsoleDomain bool
 }
 
 // Plan returns the writes that make app match snapshot, parents first. Active
@@ -102,9 +102,11 @@ type Hosts struct {
 //
 // The application gets one domain, TenantHostname. It is suspended when the
 // tenant has console hostnames and none of them is active, so suspending the
-// console domain suspends the tenant's host everywhere. Without any console
-// hostname, the application's own status is kept once it is suspended:
-// deleting a suspended console domain never reactivates the host. Every
+// console domain suspends the tenant's host everywhere. A tenant whose console
+// hostnames have all been deleted is suspended too: the console keeps no
+// trace of a deleted domain's status, so it cannot tell a suspended one from
+// an active one, and removing the last hostname removes the tenant's host. A
+// tenant that never had a console hostname keeps an active host. Every
 // previous hostname is suspended. Identities are never sent: members are
 // linked by verified email (decision D5).
 func Plan(snapshot TenantSnapshot, app App, hosts Hosts) []Write {
@@ -114,7 +116,7 @@ func Plan(snapshot TenantSnapshot, app App, hosts Hosts) []Write {
 	host := TenantHostname(snapshot.Slug, app)
 	domainStatus := ResourceActive
 	if (len(snapshot.DomainStatuses) > 0 && !slices.Contains(snapshot.DomainStatuses, ResourceActive)) ||
-		(len(snapshot.DomainStatuses) == 0 && hosts.CurrentSuspended) {
+		(len(snapshot.DomainStatuses) == 0 && hosts.HadConsoleDomain) {
 		domainStatus = ResourceSuspended
 	}
 	writes = append(writes, Write{Path: DomainPath(snapshot.ID, host), Body: map[string]string{"status": domainStatus}})
@@ -190,6 +192,12 @@ func TeamCollection(tenantID, organizationID string) Collection {
 // TeamMembershipCollection lists the members of one team.
 func TeamMembershipCollection(tenantID, organizationID, teamID string) Collection {
 	return Collection{Path: teamPath(tenantID, organizationID, teamID) + "/members", KeyField: "member_id", Fields: []string{"status"}}
+}
+
+// ListPage is one page of a collection; Next is empty on the last page.
+type ListPage struct {
+	Resources []Resource
+	Next      string
 }
 
 // Resource is one item an application holds: its unit path, the key that

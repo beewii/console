@@ -255,6 +255,11 @@ The database role names are fixed:
 - `console_webhook` runs managed delivery and is `NOBYPASSRLS`, without access
   to accounts, sessions or public application data.
 
+The migration history starts with this repository. Migrations `000004` to
+`000017` name the `console*` roles directly; no database was ever migrated
+with the template's earlier role names, so no upgrade migration exists for
+them. A database created from the template must be recreated.
+
 Roles are a deployment prerequisite, not a migration step. Migration `000004`
 aborts when any of the three roles is missing, so create them and their
 credentials before running migrations, in every environment including a fresh

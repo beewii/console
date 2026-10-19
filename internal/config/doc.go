@@ -31,6 +31,9 @@
 // the application sync client certificate, key and CA, an https provisioning
 // origin, and a public origin whose hostname differs from the base URL.
 // AppSyncTimeout bounds all reads of one application (one second to one minute).
+// The applications page applies its own shorter overall budget; the range stays
+// wider for outbound provisioning. Declared applications are validated in every
+// mode because outbound provisioning runs in both.
 // DeletionRetention defaults to 30 days (one second through ten years); it is
 // persisted when deletion is scheduled. PurgePollInterval defaults to one minute
 // (one second through one hour). Expiry alone never authorizes a purge.

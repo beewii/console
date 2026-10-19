@@ -160,8 +160,9 @@ func TestOwnershipDocuments(t *testing.T) {
 
 func TestOwnershipRejectsInvalidDocuments(t *testing.T) {
 	for name, body := range map[string]string{
-		"empty owner": `{"families":{"tenant":""}}`,
-		"both shapes": `{"families":{"tenant":"control_plane"},"resources":[{"type":"tenant","ownership":"local"}]}`,
+		"empty owner":   `{"families":{"tenant":""}}`,
+		"both shapes":   `{"families":{"tenant":"control_plane"},"resources":[{"type":"tenant","ownership":"local"}]}`,
+		"repeated type": `{"resources":[{"type":"tenant","ownership":"control_plane"},{"type":"tenant","ownership":"local"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -67,6 +67,11 @@ hides the others.
   `connection_failed`, `timeout`, `tls_failed` or `http_<status>`.
 - Check: with one application stopped, the page shows it unreachable and still
   renders the others.
+- Scope: the page belongs to the platform pages, so it exists only with local
+  administration; elsewhere `serve` logs that declared applications are not
+  listed. Their configuration is validated in every mode, because slice 2
+  provisions them in both. The page stops all reads after 20s, below the 30s
+  write timeout, whatever `CONSOLE_APPSYNC_TIMEOUT` says.
 
 ## Slice 2: outbound provisioning (3 days)
 

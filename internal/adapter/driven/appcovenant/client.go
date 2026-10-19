@@ -57,6 +57,11 @@ func New(certFile, keyFile, caFile string, timeout time.Duration) (*Client, erro
 
 func (c *Client) Close() { c.http.CloseIdleConnections() }
 
+// Manifest reads the minimal manifest. Capabilities is not one of its three
+// contract fields; it is read when an application adds it, as Xolo does.
+// Profiles such as the console's ?profile=console-v1 are application
+// extensions that other applications reject with 400 invalid_parameter, so
+// the client never asks for one.
 func (c *Client) Manifest(ctx context.Context, app domain.App) (domain.Manifest, error) {
 	var body struct {
 		Name            string   `json:"name"`
@@ -97,6 +102,9 @@ func (c *Client) Ownership(ctx context.Context, app domain.App) (map[string]stri
 		ownership[family] = owner
 	}
 	for _, resource := range body.Resources {
+		if _, repeated := ownership[resource.Type]; repeated {
+			return nil, &domain.RequestError{Code: "invalid_response"}
+		}
 		ownership[resource.Type] = resource.Ownership
 	}
 	if len(ownership) == 0 {

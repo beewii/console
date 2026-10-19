@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beewii/console/internal/adapter/driven/persistence/migrations"
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 	authdomain "github.com/beewii/console/internal/core/auth/domain"
 	platformdomain "github.com/beewii/console/internal/core/platform/domain"
@@ -303,4 +304,87 @@ func TestAppLeaseIsExclusivePerApplication(t *testing.T) {
 		t.Fatalf("lease not released: %v", err)
 	}
 	second.Release()
+}
+
+func TestPurgeGuardCoversOrganizationsAndNeverStarvesReadyPurges(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	provisioner := journalPool(t, f, "console_provisioner")
+	owner := journalPool(t, f, "console")
+	workerPool := journalPool(t, f, "console_webhook")
+	worker := NewLifecycleStore(workerPool)
+	store, life := NewAppSyncStore(provisioner), NewLifecycleStore(provisioner)
+	actor := platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole}
+	synced, err := f.store.CreateTenant(ctx, actor, platformdomain.CreateTenant{Slug: "synced", Name: "Synced", Domain: "synced.console.test", OwnerEmail: "owner@synced.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsynced, err := f.store.CreateTenant(ctx, actor, platformdomain.CreateTenant{Slug: "unsynced", Name: "Unsynced", Domain: "unsynced.console.test", OwnerEmail: "owner@unsynced.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const organization = "94000000-0000-0000-0000-000000000001"
+	const member = "94000000-0000-0000-0000-000000000002"
+	if _, err := NewTenancyStore(provisioner).EnsureOrganization(ctx, journalActor, domain.Organization{TenantID: synced.ID, ID: organization, Slug: "retired", Name: "Retired", Status: domain.StatusActive}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewUserStore(provisioner).EnsureUser(ctx, authdomain.ProvisioningActor(journalActor), authdomain.AccountProvisioning{TenantID: unsynced.ID, UserID: member, Email: "leaving@unsynced.test", TenantRole: "member", Status: authdomain.AccountActive}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.BeginTenant(ctx, "chat", synced.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := store.Snapshot(ctx, synced.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordTenant(ctx, appsyncdomain.TenantSync{AppID: "chat", TenantID: synced.ID, AttemptedAt: time.Now(), SyncedAt: snapshot.ReadAt}); err != nil {
+		t.Fatal(err)
+	}
+	for _, deletion := range []struct{ kind, tenant, id string }{{"organization", synced.ID, organization}, {"member", unsynced.ID, member}} {
+		d, err := life.ScheduleDeletion(ctx, journalActor, deletion.kind, deletion.tenant, deletion.id, nil, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := life.ConfirmExport(ctx, journalActor, deletion.kind, deletion.tenant, deletion.id, &domain.WriteCondition{UpdatedAtMicros: []int64{d.DeletedAt.UnixMicro()}}, strings.Repeat("a", 64)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := owner.Exec(ctx, `UPDATE resource_deletions SET purge_after=deleted_at`); err != nil {
+		t.Fatal(err)
+	}
+	var selected int
+	if err := workerPool.QueryRow(ctx, `SELECT count(*) FROM pending_resource_purges()`).Scan(&selected); err != nil || selected != 1 {
+		t.Fatalf("selected purges = %d %v, want only the ready one", selected, err)
+	}
+	if purged, deferred, err := worker.PurgeDue(ctx); err != nil || purged != 1 || deferred != 1 {
+		t.Fatalf("purged=%d deferred=%d %v, want the ready member purged and the organization deferred", purged, deferred, err)
+	}
+	if ids, err := store.RecordedAppIDs(ctx); err != nil || strings.Join(ids, ",") != "chat" {
+		t.Fatalf("recorded applications = %v %v", ids, err)
+	}
+
+	down, err := migrations.Files.ReadFile("000018_app_sync.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.owner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tx.ExecContext(ctx, string(down))
+	_ = tx.Rollback()
+	if err == nil || !strings.Contains(err.Error(), "sync them before rolling back") {
+		t.Fatalf("rollback with a pending suspension: %v", err)
+	}
+
+	if snapshot, err = store.Snapshot(ctx, synced.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordTenant(ctx, appsyncdomain.TenantSync{AppID: "chat", TenantID: synced.ID, AttemptedAt: time.Now(), SyncedAt: snapshot.ReadAt}); err != nil {
+		t.Fatal(err)
+	}
+	if purged, deferred, err := worker.PurgeDue(ctx); err != nil || purged != 1 || deferred != 0 {
+		t.Fatalf("organization purge after sync: purged=%d deferred=%d %v", purged, deferred, err)
+	}
 }

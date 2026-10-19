@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/beewii/console/internal/core/appsync/domain"
@@ -15,9 +16,16 @@ const (
 	changePageSize = 100
 	minBackoff     = 2 * time.Second
 	maxBackoff     = time.Minute
-	// leaseCheckInterval bounds how long a pass keeps writing after its lease
-	// is lost.
+	// leaseCheckInterval and leaseCheckTimeout bound how long a pass keeps
+	// writing after its lease is lost, even when the lock connection hangs.
 	leaseCheckInterval = time.Second
+	leaseCheckTimeout  = time.Second
+	// LeaseLossDetection is the longest a pass keeps writing after losing its
+	// lease; a new holder's grace must exceed it plus the request timeout.
+	LeaseLossDetection = leaseCheckInterval + leaseCheckTimeout
+	// rateLimitRetries is how often one request is retried after a 429, so a
+	// tenant larger than one rate-limit window still completes.
+	rateLimitRetries = 5
 )
 
 // Syncer reconciles the console's tenants into one application. It runs a
@@ -114,7 +122,10 @@ func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error 
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := lease.Check(ctx); err != nil {
+				checkCtx, cancelCheck := context.WithTimeout(ctx, leaseCheckTimeout)
+				err := lease.Check(checkCtx)
+				cancelCheck()
+				if err != nil {
 					cancel(fmt.Errorf("check application sync lease: %w", err))
 					return
 				}
@@ -194,10 +205,8 @@ func (s *Syncer) fullPass(ctx context.Context) error {
 	for len(pending) > 0 && pending[0] < s.pass.from {
 		pending = pending[1:]
 	}
-	if stoppedAt, err := s.reconcileAll(ctx, pending); err != nil {
-		if stoppedAt != "" {
-			s.pass.from = stoppedAt
-		}
+	if resumeAt, err := s.reconcileAll(ctx, pending); err != nil {
+		s.pass.from = resumeAt
 		return err
 	}
 	if err := s.store.SaveCursor(ctx, s.app.ID, s.pass.position); err != nil {
@@ -211,22 +220,23 @@ func (s *Syncer) fullPass(ctx context.Context) error {
 // reconcileAll keeps going after a transient failure of one tenant, so that
 // one tenant never holds back the others' suspensions, and returns the first
 // one; the caller then keeps its cursor. A failure of the whole application
-// stops at once and reports the tenant it stopped at.
-func (s *Syncer) reconcileAll(ctx context.Context, tenantIDs []string) (stoppedAt string, err error) {
+// stops at once. resumeAt is the first tenant left unfinished, whether it
+// failed transiently or was never reached.
+func (s *Syncer) reconcileAll(ctx context.Context, tenantIDs []string) (resumeAt string, err error) {
 	var first error
 	for _, tenantID := range tenantIDs {
 		err := s.reconcile(ctx, tenantID)
 		if err == nil {
 			continue
 		}
-		if ctx.Err() != nil || domain.AppWide(err) {
-			return tenantID, err
-		}
 		if first == nil {
-			first = err
+			first, resumeAt = err, tenantID
+		}
+		if ctx.Err() != nil || domain.AppWide(err) {
+			return resumeAt, err
 		}
 	}
-	return "", first
+	return resumeAt, first
 }
 
 // incremental reconciles the tenants touched after the cursor and reports
@@ -304,7 +314,10 @@ func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 	hosts := domain.Hosts{Previous: sent}
 	if len(snapshot.DomainStatuses) == 0 {
 		var status string
-		status, found, err = s.client.Status(ctx, s.app, domain.DomainPath(tenantID, host))
+		err = s.retry(ctx, func() (callErr error) {
+			status, found, callErr = s.client.Status(ctx, s.app, domain.DomainPath(tenantID, host))
+			return callErr
+		})
 		hosts.CurrentSuspended = found && status == domain.ResourceSuspended
 	}
 	if err == nil {
@@ -347,7 +360,7 @@ func (s *Syncer) put(ctx context.Context, writes []domain.Write) error {
 	var deferred []domain.Write
 	var conflict error
 	for _, write := range writes {
-		err := s.client.Put(ctx, s.app, write)
+		err := s.retry(ctx, func() error { return s.client.Put(ctx, s.app, write) })
 		switch {
 		case err == nil:
 		case domain.Conflict(err):
@@ -362,11 +375,35 @@ func (s *Syncer) put(ctx context.Context, writes []domain.Write) error {
 		}
 	}
 	for _, write := range deferred {
-		if err := s.client.Put(ctx, s.app, write); err != nil {
+		if err := s.retry(ctx, func() error { return s.client.Put(ctx, s.app, write) }); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// retry repeats one request after a 429, waiting the delay the application
+// asked for (at least minBackoff, at most maxBackoff), instead of restarting
+// the tenant. Losing the lease interrupts the wait.
+func (s *Syncer) retry(ctx context.Context, call func() error) error {
+	for attempt := 0; ; attempt++ {
+		err := call()
+		var requestErr *domain.RequestError
+		if attempt == rateLimitRetries || !errors.As(err, &requestErr) || requestErr.Status != http.StatusTooManyRequests {
+			return err
+		}
+		if !sleep(ctx, min(max(requestErr.RetryAfter, minBackoff), maxBackoff)) {
+			return err
+		}
+	}
+}
+
+func (s *Syncer) list(ctx context.Context, collection domain.Collection) (resources []domain.Resource, err error) {
+	err = s.retry(ctx, func() (callErr error) {
+		resources, callErr = s.client.List(ctx, s.app, collection)
+		return callErr
+	})
+	return resources, err
 }
 
 // held lists the memberships, teams and team memberships the application
@@ -374,17 +411,17 @@ func (s *Syncer) put(ctx context.Context, writes []domain.Write) error {
 func (s *Syncer) held(ctx context.Context, snapshot domain.TenantSnapshot) ([]domain.Resource, error) {
 	var held []domain.Resource
 	for _, organization := range snapshot.Organizations {
-		memberships, err := s.client.List(ctx, s.app, domain.MembershipCollection(snapshot.ID, organization.ID))
+		memberships, err := s.list(ctx, domain.MembershipCollection(snapshot.ID, organization.ID))
 		if err != nil {
 			return nil, err
 		}
-		teams, err := s.client.List(ctx, s.app, domain.TeamCollection(snapshot.ID, organization.ID))
+		teams, err := s.list(ctx, domain.TeamCollection(snapshot.ID, organization.ID))
 		if err != nil {
 			return nil, err
 		}
 		held = append(append(held, memberships...), teams...)
 		for _, team := range teams {
-			members, err := s.client.List(ctx, s.app, domain.TeamMembershipCollection(snapshot.ID, organization.ID, team.ID))
+			members, err := s.list(ctx, domain.TeamMembershipCollection(snapshot.ID, organization.ID, team.ID))
 			if err != nil {
 				return nil, err
 			}

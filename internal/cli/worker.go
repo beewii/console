@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -94,10 +95,12 @@ func appSyncWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) 
 	}
 	defer client.Close()
 	store := persistence.NewAppSyncStore(pool)
+	warnUndeclaredApps(ctx, store, cfg.Applications, logger)
 	syncers := make([]*appsyncservice.Syncer, 0, len(cfg.Applications))
 	for _, app := range declaredApps(cfg.Applications) {
 		// A new lease holder waits for any request of the previous one to land.
-		syncer, err := appsyncservice.NewSyncer(app, store, store, store, client, logger, cfg.AppSyncPollInterval, cfg.AppSyncFullInterval, cfg.AppSyncTimeout+2*time.Second)
+		grace := cfg.AppSyncTimeout + appsyncservice.LeaseLossDetection + time.Second
+		syncer, err := appsyncservice.NewSyncer(app, store, store, store, client, logger, cfg.AppSyncPollInterval, cfg.AppSyncFullInterval, grace)
 		if err != nil {
 			return err
 		}
@@ -114,6 +117,28 @@ func appSyncWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) 
 		}
 	}
 	return failure
+}
+
+// warnUndeclaredApps reports applications with sync records that are no
+// longer declared: their records hold the purges of their tenants back until
+// an operator deletes them.
+func warnUndeclaredApps(ctx context.Context, store interface {
+	RecordedAppIDs(context.Context) ([]string, error)
+}, declared []config.Application, logger *slog.Logger) {
+	recorded, err := store.RecordedAppIDs(ctx)
+	if err != nil {
+		logger.WarnContext(ctx, "list recorded applications failed", "error", err)
+		return
+	}
+	var undeclared []string
+	for _, id := range recorded {
+		if !slices.ContainsFunc(declared, func(app config.Application) bool { return app.ID == id }) {
+			undeclared = append(undeclared, id)
+		}
+	}
+	if len(undeclared) > 0 {
+		logger.WarnContext(ctx, "undeclared applications hold tenant purges back; delete their app_tenant_sync rows once they are retired", "applications", undeclared)
+	}
 }
 
 func managedWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {

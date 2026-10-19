@@ -31,17 +31,48 @@ GRANT SELECT ON app_tenant_sync TO console_app;
 -- organization or member is purged, nothing remains to send, so the purge
 -- waits until every application that ever received the tenant has been
 -- reconciled from a snapshot read after the deletion. The syncer inserts its
--- row under the shared lifecycle lock before its first remote write, so a row
--- exists, with synced_at NULL, whenever an application may hold the tenant. An application removed
--- from CONSOLE_APPS keeps blocking until an operator deletes its rows here.
--- A later product migration replacing this hook must keep this guard.
+-- row under the shared lifecycle lock before reading the snapshot, so a row
+-- exists, with synced_at NULL, whenever an application may hold the tenant.
+-- An application removed from CONSOLE_APPS keeps blocking until an operator
+-- deletes its rows here; the worker warns about it at startup.
+CREATE FUNCTION purge_awaits_app_sync(kind text, scope uuid, target uuid) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+    SELECT EXISTS(SELECT 1 FROM public.app_tenant_sync s JOIN public.resource_deletions d
+        ON d.resource_type=kind AND d.tenant_id=scope AND d.resource_id=target
+        WHERE s.tenant_id=scope AND (s.synced_at IS NULL OR s.synced_at <= d.deleted_at))
+$$;
+REVOKE ALL ON FUNCTION purge_awaits_app_sync(text,uuid,uuid) FROM PUBLIC;
+
+-- The hook rechecks inside the purge transaction, which the selection below
+-- cannot. A later product migration replacing this hook must keep this guard.
 CREATE OR REPLACE FUNCTION purge_product_resources(kind text, scope uuid, target uuid) RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 BEGIN
-    IF EXISTS(SELECT 1 FROM public.app_tenant_sync s JOIN public.resource_deletions d
-        ON d.resource_type=kind AND d.tenant_id=scope AND d.resource_id=target
-        WHERE s.tenant_id=scope AND (s.synced_at IS NULL OR s.synced_at <= d.deleted_at)) THEN
+    IF public.purge_awaits_app_sync(kind,scope,target) THEN
         RAISE EXCEPTION 'applications have not received the suspension yet' USING ERRCODE='P7520';
     END IF;
 END $$;
 REVOKE ALL ON FUNCTION purge_product_resources(text,uuid,uuid) FROM PUBLIC;
+
+-- Purges waiting for a sync are left out of the batch, so they can never fill
+-- it and starve purges that are ready.
+CREATE OR REPLACE FUNCTION pending_resource_purges() RETURNS TABLE(resource_type text,tenant_id uuid,resource_id uuid)
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT d.resource_type,d.tenant_id,d.resource_id FROM public.resource_deletions d
+    WHERE d.confirmed_at IS NOT NULL AND d.purge_after<=clock_timestamp()
+    AND (d.resource_type='tenant' OR NOT EXISTS(SELECT 1 FROM public.tenants t WHERE t.id=d.tenant_id AND t.deleted_at IS NOT NULL))
+    AND NOT public.purge_awaits_app_sync(d.resource_type,d.tenant_id,d.resource_id)
+    ORDER BY d.purge_after,d.tenant_id,d.resource_type,d.resource_id LIMIT 100
+$$;
+REVOKE ALL ON FUNCTION pending_resource_purges() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION pending_resource_purges() TO console_webhook;
+
+-- Counts the due purges left waiting, for the purge worker's log.
+CREATE FUNCTION deferred_resource_purges() RETURNS bigint
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+    SELECT count(*) FROM public.resource_deletions d
+    WHERE d.confirmed_at IS NOT NULL AND d.purge_after<=clock_timestamp()
+    AND public.purge_awaits_app_sync(d.resource_type,d.tenant_id,d.resource_id)
+$$;
+REVOKE ALL ON FUNCTION deferred_resource_purges() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION deferred_resource_purges() TO console_webhook;

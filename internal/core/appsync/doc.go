@@ -19,8 +19,10 @@
 // tenant never holds back the others; the pass then backs off from 2s to 60s,
 // honoring Retry-After, without checkpointing. A failure of the whole
 // application (no response, 429, incompatible contract, console database)
-// stops the pass at once; the next attempt of a full pass resumes at the tenant
-// it stopped at, so a rate-limited application still reaches every tenant. A
+// stops the pass at once; the next attempt of a full pass resumes at the first
+// tenant left unfinished. A 429 is first retried in place, up to five times
+// after its Retry-After, so a tenant larger than one rate-limit window still
+// completes. A
 // write refused with a conflict is retried once after the tenant's other
 // writes, which lets an email move between two members. Rejections are
 // recorded on the tenant and retried by the next full pass.
@@ -32,7 +34,8 @@
 // tenant without console hostnames keeps the suspension the application
 // already holds. Only one worker syncs an application at a time (AppLease):
 // writes are idempotent, but snapshots read at different times are not safe
-// to interleave, since an older one could undo a newer suspension. A lost
-// lease cancels the pass within a second, and a new holder waits the client
-// timeout plus two seconds before its first write.
+// to interleave, since an older one could undo a newer suspension. Each lease
+// check has its own one-second deadline, so a lost or hung lock connection
+// cancels the pass within LeaseLossDetection; a new holder waits the client
+// timeout plus LeaseLossDetection plus one second before its first write.
 package appsync

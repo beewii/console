@@ -234,6 +234,20 @@ func (s *AppSyncStore) AddHostname(ctx context.Context, appID, tenantID, hostnam
 	return tag.RowsAffected() == 1, nil
 }
 
+// RecordedAppIDs lists the applications that have sync records. A record of
+// an application no longer declared holds its tenants' purges back.
+func (s *AppSyncStore) RecordedAppIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT app_id FROM app_tenant_sync ORDER BY app_id`)
+	if err != nil {
+		return nil, fmt.Errorf("query recorded applications: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("scan recorded applications: %w", err)
+	}
+	return ids, nil
+}
+
 func (s *AppSyncStore) Cursor(ctx context.Context, appID string) (int64, bool, error) {
 	var position int64
 	err := s.pool.QueryRow(ctx, `SELECT position FROM app_sync_cursors WHERE app_id = $1`, appID).Scan(&position)

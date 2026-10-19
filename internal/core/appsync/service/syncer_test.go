@@ -277,14 +277,14 @@ func TestListFailureIsHandledLikeAWriteFailure(t *testing.T) {
 	snapshot := tenant("a")
 	snapshot.Organizations = []domain.Organization{{ID: "o1", Slug: "home", Name: "Home", Status: "active"}}
 	store := &fakeStore{cursor: 1, found: true}
-	writer := &fakeWriter{contract: "0.1.0-draft.2", listErr: &domain.RequestError{Code: "rate_limited", Status: http.StatusTooManyRequests, RetryAfter: 5 * time.Second}}
+	writer := &fakeWriter{contract: "0.1.0-draft.2", listErr: &domain.RequestError{Code: "http_503", Status: http.StatusServiceUnavailable, RetryAfter: 5 * time.Second}}
 	feed := &fakeFeed{pages: map[int64]domain.TouchedTenants{1: {TenantIDs: []string{"a"}, Next: 2}}}
 	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": snapshot}}, feed, store, writer)
 	_, err := syncer.incremental(context.Background())
-	if domain.CodeOf(err) != "rate_limited" || domain.RetryAfterOf(err) != 5*time.Second {
+	if domain.CodeOf(err) != "http_503" || domain.RetryAfterOf(err) != 5*time.Second {
 		t.Fatalf("error = %v", err)
 	}
-	if store.cursor != 1 || !slices.Equal(store.records, []record{{"a", "rate_limited"}}) {
+	if store.cursor != 1 || !slices.Equal(store.records, []record{{"a", "http_503"}}) {
 		t.Fatalf("cursor=%d records=%v", store.cursor, store.records)
 	}
 }
@@ -500,38 +500,70 @@ func TestGuardIsRecordedBeforeTheSnapshotIsRead(t *testing.T) {
 	}
 }
 
-type budgetWriter struct {
+type rateLimitedWriter struct {
 	fakeWriter
-	budget int
+	limitOn string
+	limited bool
 }
 
-func (b *budgetWriter) Put(ctx context.Context, app domain.App, write domain.Write) error {
-	b.mu.Lock()
-	if b.budget == 0 {
-		b.mu.Unlock()
+func (r *rateLimitedWriter) Put(ctx context.Context, app domain.App, write domain.Write) error {
+	r.mu.Lock()
+	if write.Path == r.limitOn && !r.limited {
+		r.limited = true
+		r.mu.Unlock()
 		return &domain.RequestError{Code: "rate_limited", Status: http.StatusTooManyRequests}
 	}
-	b.budget--
-	b.mu.Unlock()
-	return b.fakeWriter.Put(ctx, app, write)
+	r.mu.Unlock()
+	return r.fakeWriter.Put(ctx, app, write)
 }
 
-func TestRateLimitedFullPassResumesWhereItStopped(t *testing.T) {
+func TestRateLimitedRequestIsRetriedInPlace(t *testing.T) {
+	store := &fakeStore{}
+	writer := &rateLimitedWriter{fakeWriter: fakeWriter{contract: "0.1.0-draft.2"}, limitOn: "/v1/tenants/a/members/a-owner"}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, store, writer)
+	if err := syncer.reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(writer.puts, []string{"/v1/tenants/a", "/v1/tenants/a/domains/a.chat.example.com", "/v1/tenants/a/members/a-owner"}) {
+		t.Fatalf("puts = %v, want the rate-limited write retried without resending the prefix", writer.puts)
+	}
+	if !slices.Equal(store.records, []record{{"a", ""}}) {
+		t.Fatalf("records = %v", store.records)
+	}
+}
+
+type failOnceWriter struct {
+	fakeWriter
+	failures map[string]error
+}
+
+func (f *failOnceWriter) Put(ctx context.Context, app domain.App, write domain.Write) error {
+	f.mu.Lock()
+	err, ok := f.failures[write.Path]
+	delete(f.failures, write.Path)
+	f.mu.Unlock()
+	if ok {
+		return err
+	}
+	return f.fakeWriter.Put(ctx, app, write)
+}
+
+func TestApplicationWideFailureResumesAtTheFirstUnfinishedTenant(t *testing.T) {
 	snapshots := map[string]domain.TenantSnapshot{}
 	for _, id := range []string{"a", "b", "c", "d"} {
 		snapshots[id] = tenant(id)
 	}
 	store := &fakeStore{}
-	writer := &budgetWriter{fakeWriter: fakeWriter{contract: "0.1.0-draft.2"}, budget: 3 * 2}
+	writer := &failOnceWriter{fakeWriter: fakeWriter{contract: "0.1.0-draft.2"}, failures: map[string]error{
+		"/v1/tenants/b": &domain.RequestError{Code: "http_503", Status: http.StatusServiceUnavailable},
+		"/v1/tenants/c": &domain.RequestError{Code: "connection_failed"},
+	}}
 	feed := &fakeFeed{position: 5}
 	syncer := newTestSyncer(t, fakeDesired{snapshots: snapshots}, feed, store, writer)
-	if err := syncer.fullPass(context.Background()); domain.CodeOf(err) != "rate_limited" {
-		t.Fatalf("first attempt error = %v", err)
+	if err := syncer.fullPass(context.Background()); domain.CodeOf(err) != "connection_failed" || store.found {
+		t.Fatalf("first attempt error = %v, cursor saved = %v", err, store.found)
 	}
 	feed.position = 9
-	writer.mu.Lock()
-	writer.budget = 2 * 3
-	writer.mu.Unlock()
 	if err := syncer.fullPass(context.Background()); err != nil {
 		t.Fatalf("resumed attempt error = %v", err)
 	}
@@ -546,6 +578,29 @@ func TestRateLimitedFullPassResumesWhereItStopped(t *testing.T) {
 	}
 	if store.cursor != 5 {
 		t.Fatalf("cursor = %d, want the position captured when the pass started", store.cursor)
+	}
+}
+
+type hangingLease struct{}
+
+func (hangingLease) Check(ctx context.Context) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (hangingLease) Release() {}
+
+func TestHungLeaseCheckCancelsThePass(t *testing.T) {
+	syncer := newTestSyncer(t, fakeDesired{}, &fakeFeed{}, &fakeStore{}, &fakeWriter{contract: "0.1.0-draft.2"})
+	done := make(chan error, 1)
+	go func() { done <- syncer.runLeased(context.Background(), hangingLease{}) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("runLeased() = %v", err)
+		}
+	case <-time.After(LeaseLossDetection + 2*time.Second):
+		t.Fatal("a hung lease check did not cancel the pass")
 	}
 }
 

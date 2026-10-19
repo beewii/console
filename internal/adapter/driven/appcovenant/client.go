@@ -151,7 +151,7 @@ func (c *Client) List(ctx context.Context, app domain.App, collection domain.Col
 	seen := make(map[string]struct{})
 	for range maxListPages {
 		var page struct {
-			Items []struct {
+			Items *[]struct {
 				Key            map[string]string `json:"key"`
 				Representation map[string]any    `json:"representation"`
 			} `json:"items"`
@@ -160,7 +160,12 @@ func (c *Client) List(ctx context.Context, app domain.App, collection domain.Col
 		if err := c.get(ctx, app, collection.Path+"?"+query.Encode(), &page); err != nil {
 			return nil, err
 		}
-		for _, item := range page.Items {
+		// A page without items, such as {} or null, would read as a complete
+		// empty collection and hide every stale suspension.
+		if page.Items == nil {
+			return nil, &domain.RequestError{Code: "invalid_response"}
+		}
+		for _, item := range *page.Items {
 			id := item.Key[collection.KeyField]
 			if !canonicalUUID.MatchString(id) {
 				return nil, &domain.RequestError{Code: "invalid_response"}

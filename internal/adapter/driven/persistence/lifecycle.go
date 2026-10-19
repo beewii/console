@@ -103,8 +103,8 @@ func (s *LifecycleStore) transition(ctx context.Context, kind, tenant, id string
 
 // PurgeDue processes a bounded batch with one transaction per resource. A failed
 // product hook rolls back that scope and leaves it eligible for a later retry.
-// A purge still waiting for the applications to receive its suspension is
-// counted as deferred, not as a failure.
+// Purges still waiting for the applications to receive their suspension are
+// left out of the batch and counted as deferred, not as failures.
 func (s *LifecycleStore) PurgeDue(ctx context.Context) (purged, deferred int, err error) {
 	rows, err := s.pool.Query(ctx, `SELECT resource_type,tenant_id,resource_id FROM pending_resource_purges()`)
 	if err != nil {
@@ -130,13 +130,16 @@ func (s *LifecycleStore) PurgeDue(ctx context.Context) (purged, deferred int, er
 		var removed bool
 		err := s.pool.QueryRow(ctx, `SELECT purge_resource($1,$2,$3)`, k.kind, k.tenant, k.id).Scan(&removed)
 		switch {
+		// The hook caught a sync begun after the batch was selected.
 		case pgCode(err, "P7520"):
-			deferred++
 		case err != nil:
 			failures = append(failures, fmt.Errorf("purge %s: %w", k.kind, err))
 		case removed:
 			purged++
 		}
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT deferred_resource_purges()`).Scan(&deferred); err != nil {
+		failures = append(failures, fmt.Errorf("count deferred purges: %w", err))
 	}
 	return purged, deferred, errors.Join(failures...)
 }

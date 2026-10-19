@@ -363,6 +363,9 @@ func TestListRejectsInvalidPages(t *testing.T) {
 		"missing field":     `{"items":[{"key":{"member_id":"` + memberA + `"},"representation":{"status":"active"}}],"next_cursor":null}`,
 		"non-string field":  `{"items":[{"key":{"member_id":"` + memberA + `"},"representation":{"role":1,"status":"active"}}],"next_cursor":null}`,
 		"empty next cursor": `{"items":[],"next_cursor":""}`,
+		"empty object":      `{}`,
+		"null body":         `null`,
+		"null items":        `{"items":null,"next_cursor":null}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

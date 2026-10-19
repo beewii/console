@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"bytes"
+	"context"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/beewii/console/internal/config"
@@ -19,5 +23,24 @@ func TestDeclaredAppsKeepDeclarationOrderAndFields(t *testing.T) {
 	}
 	if !slices.Equal(apps, want) {
 		t.Fatalf("apps = %+v", apps)
+	}
+}
+
+type recordedApps []string
+
+func (r recordedApps) RecordedAppIDs(context.Context) ([]string, error) { return r, nil }
+
+func TestWarnUndeclaredAppsNamesOnlyRetiredApplications(t *testing.T) {
+	var output bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&output, nil))
+	declared := []config.Application{{ID: "xolo"}}
+	warnUndeclaredApps(context.Background(), recordedApps{"chat", "xolo"}, declared, logger)
+	if !strings.Contains(output.String(), "level=WARN") || !strings.Contains(output.String(), "applications=[chat]") {
+		t.Fatalf("log = %q", output.String())
+	}
+	output.Reset()
+	warnUndeclaredApps(context.Background(), recordedApps{"xolo"}, declared, logger)
+	if output.Len() != 0 {
+		t.Fatalf("log = %q, want nothing when every recorded application is declared", output.String())
 	}
 }

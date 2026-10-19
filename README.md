@@ -256,7 +256,8 @@ full pass. A tenant-level failure never holds back the other tenants of the
 pass; a failure of the whole application stops it, and the full pass then
 resumes where it stopped. Only one worker syncs an application at a time:
 another `worker` process waits on a PostgreSQL session lock and takes over
-when the first stops, after `CONSOLE_APPSYNC_TIMEOUT` plus two seconds. A slug change suspends the previous
+when the first stops, after `CONSOLE_APPSYNC_TIMEOUT` plus three seconds.
+A `429` is retried in place after its `Retry-After` before the pass stops. A slug change suspends the previous
 application hostnames, and deleting a suspended console domain leaves the
 application hostname suspended. Content errors without a response status, such as an invalid list
 page, are rejections too, so one tenant never blocks an application. The

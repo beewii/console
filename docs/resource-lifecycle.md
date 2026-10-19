@@ -144,11 +144,14 @@ In-flight HTTP notifications cannot be recalled; receivers reconcile via reads.
 With applications declared (`CONSOLE_APPS`), a purge also waits until every
 application that ever received the tenant has been reconciled from a snapshot
 read after the deletion, because only then has it received the suspension
-(migration `000018_app_sync`). Such a purge is deferred, not failed: the loop
-logs `resource purge waits for application sync` with a count and retries on
-every poll. The platform page shows which application is behind. After
-removing an application from `CONSOLE_APPS`, delete its rows from
-`app_tenant_sync` through the owner connection, or its tenants never purge.
+(migration `000018_app_sync`). Such a purge is deferred, not failed: it is
+left out of the purge batch, so it never delays purges that are ready, and the
+loop logs `resource purge waits for application sync` with a count on every
+poll. The platform page shows which application is behind. After removing an
+application from `CONSOLE_APPS`, delete its rows from `app_tenant_sync`
+through the owner connection, or its tenants never purge; the worker warns
+about such applications at startup. Rolling back `000018` refuses while any
+deletion still waits for an application.
 
 A blocked purge logs `resource purge failed`; successful batches log a count.
 Use the deletion metadata to detect overdue confirmed work. An operator may

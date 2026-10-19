@@ -55,7 +55,11 @@
 // A snapshot's ReadAt is read under the shared lifecycle lock before the
 // snapshot itself, so every deletion stamped earlier is in it. The purge hook
 // of migration 000018 raises P7520 while an application holding the tenant has
-// no successful sync newer than the deletion; PurgeDue counts it as deferred.
+// no successful sync newer than the deletion. pending_resource_purges leaves
+// such deletions out of the batch so they cannot starve ready ones, and
+// PurgeDue reports their count from deferred_resource_purges. The 000018 down
+// migration refuses while one is waiting. RecordedAppIDs lets the worker warn
+// about undeclared applications whose rows hold purges back.
 // Migration 000010 persists the feed UUID shared by replicas; rolling it back
 // and reapplying changes the source without deleting publication rows.
 // Conditional Ensure writes check the existing row timestamp under FOR UPDATE

@@ -121,10 +121,15 @@ Suspending in the console suspends in every application.
 - The syncer records the tenant (`BeginTenant`) under the lifecycle lock
   before reading its snapshot, so an interrupted sync, or a child deleted
   after the snapshot, still holds the purge back. Only one worker syncs an
-  application, through a PostgreSQL session lock checked every second; a new
-  holder waits the client timeout plus two seconds before writing.
-- A full pass stopped by an application-wide failure, such as `429`, resumes
-  at the tenant it stopped at. A write refused with `conflict` is retried once
+  application, through a PostgreSQL session lock checked every second with a
+  one-second deadline; a new holder waits the client timeout plus three
+  seconds before writing.
+- A `429` is retried in place after its `Retry-After`, up to five times. A full
+  pass stopped by an application-wide failure resumes at the first tenant left
+  unfinished.
+- Purges waiting for a sync are left out of the purge batch, the worker warns
+  about undeclared applications that still hold purges back, and rolling back
+  `000018` refuses while a suspension is undelivered. A write refused with `conflict` is retried once
   after the tenant's other writes.
 - The contract has no domain list, so `app_tenant_sync.hostnames` keeps every
   hostname sent: a slug change suspends the previous ones. Without a console

@@ -14,9 +14,17 @@ import (
 	authdomain "github.com/beewii/console/internal/core/auth/domain"
 )
 
-type fakeDirectory struct{ states []appsyncdomain.AppState }
+type fakeDirectory struct {
+	states   []appsyncdomain.AppState
+	deadline *time.Time
+}
 
-func (f fakeDirectory) Overview(context.Context) []appsyncdomain.AppState { return f.states }
+func (f fakeDirectory) Overview(ctx context.Context) []appsyncdomain.AppState {
+	if f.deadline != nil {
+		*f.deadline, _ = ctx.Deadline()
+	}
+	return f.states
+}
 
 func newApplicationsTestHandler(directory applicationDirectory, platformRole string) http.Handler {
 	auth, tenancy := defaultFakes()
@@ -133,5 +141,14 @@ func TestApplicationsPageIsBaseOriginOnly(t *testing.T) {
 	rec := request(t, newApplicationsTestHandler(directory, "admin:platform"), http.MethodGet, "http://demo.localhost:8080/platform/applications", nil, &http.Cookie{Name: developmentSessionCookieName, Value: "valid"})
 	if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "Secret app") {
 		t.Fatalf("status=%d", rec.Code)
+	}
+}
+
+func TestApplicationsPageBoundsReadsBelowWriteTimeout(t *testing.T) {
+	var deadline time.Time
+	start := time.Now()
+	rec := request(t, newApplicationsTestHandler(fakeDirectory{deadline: &deadline}, "admin:platform"), http.MethodGet, "http://app.localhost:8080/platform/applications", nil, &http.Cookie{Name: developmentSessionCookieName, Value: "valid"})
+	if rec.Code != http.StatusOK || deadline.Before(start.Add(applicationsReadBudget)) || deadline.After(time.Now().Add(applicationsReadBudget)) || applicationsReadBudget >= 30*time.Second {
+		t.Fatalf("status=%d deadline in %s", rec.Code, deadline.Sub(start))
 	}
 }

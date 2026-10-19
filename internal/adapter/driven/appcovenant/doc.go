@@ -11,6 +11,9 @@
 // declares its own ownership path. Ownership accepts two documents: a
 // {"families":{family:owner}} map, such as Xolo's /v1/xolo/ownership, and a
 // profile manifest whose resources each carry a type and an ownership, such as
-// the console's own /v1/manifest?profile=console-v1. This slice only reads;
+// the console's own /v1/manifest?profile=console-v1. A document carrying both
+// shapes is invalid. The minimal manifest has exactly three fields in the
+// contract; capabilities are read when an application adds them, as Xolo
+// does, and are otherwise empty. This slice only reads;
 // writes and their ETags come with outbound provisioning.
 package appcovenant

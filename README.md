@@ -234,8 +234,11 @@ and `_CA_FILE`. `/platform/applications` lists each application with its
 status (`reachable`, `unhealthy`, `incompatible` or `unreachable`, with a fixed
 code), contract version, capabilities, and write authority per resource
 family. They are read over mutual TLS 1.3 when the page loads, within
-`CONSOLE_APPSYNC_TIMEOUT` per application. Nothing is stored, and an
-unreachable application never hides the others.
+`CONSOLE_APPSYNC_TIMEOUT` per application and 20 seconds for the whole page,
+below the public server's 30-second write timeout. Nothing is stored, and an
+unreachable application never hides the others. The page belongs to the
+platform pages, so it exists only with local administration; otherwise
+`serve` logs that the declared applications are not listed.
 
 The shared layout mounts `@components.Scripts()` exactly once and serves the
 matching templUI bundle from `/components/`. Edit `.templ` and

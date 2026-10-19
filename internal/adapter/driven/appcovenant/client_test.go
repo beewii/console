@@ -158,12 +158,29 @@ func TestOwnershipDocuments(t *testing.T) {
 	}
 }
 
-func TestOwnershipRejectsEmptyDocument(t *testing.T) {
+func TestOwnershipRejectsInvalidDocuments(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty owner": `{"families":{"tenant":""}}`,
+		"both shapes": `{"families":{"tenant":"control_plane"},"resources":[{"type":"tenant","ownership":"local"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}), authority{})
+			if _, err := client.Ownership(context.Background(), app); code(err) != "invalid_response" {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestManifestAcceptsTheStrictContractDocument(t *testing.T) {
 	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"families":{"tenant":""}}`))
+		_, _ = w.Write([]byte(`{"name":"console","version":"1.0.0","contract_version":"0.1.0-draft.2"}`))
 	}), authority{})
-	if _, err := client.Ownership(context.Background(), app); code(err) != "invalid_response" {
-		t.Fatalf("error = %v", err)
+	manifest, err := client.Manifest(context.Background(), app)
+	if err != nil || manifest.ContractVersion != "0.1.0-draft.2" || manifest.Capabilities != nil {
+		t.Fatalf("manifest = %+v, error = %v", manifest, err)
 	}
 }
 

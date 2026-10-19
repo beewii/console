@@ -20,6 +20,8 @@
 // With local administration and declared applications, serve loads the
 // outbound App Covenant client certificate once and gives the platform pages
 // an appsync Directory; a certificate that cannot be loaded stops startup.
+// Without local administration there is no platform page to list them, and
+// serve logs that the declared applications are not listed.
 //
 // Every external dependency (config loading, serving, migrations, output
 // streams) is injected through Options so commands stay testable without a

@@ -91,3 +91,24 @@ func TestOverviewWithoutApplications(t *testing.T) {
 		t.Fatalf("states = %+v", states)
 	}
 }
+
+func TestOverviewHonorsAShorterCallerDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	states := NewDirectory([]domain.App{{ID: "slow"}}, fakeReader{block: map[string]bool{"slow": true}}, time.Hour).Overview(ctx)
+	if len(states) != 1 || states[0].Status != domain.StatusUnreachable || states[0].Code != "timeout" {
+		t.Fatalf("states = %+v", states)
+	}
+}
+
+func TestOverviewKeepsUnhealthyStatusWhenOwnershipFails(t *testing.T) {
+	reader := fakeReader{
+		manifests: map[string]domain.Manifest{"app": {ContractVersion: "0.1.0-draft.2"}},
+		health:    map[string]error{"app": &domain.RequestError{Code: "http_503"}},
+		ownerErr:  map[string]error{"app": &domain.RequestError{Code: "http_404"}},
+	}
+	states := NewDirectory([]domain.App{{ID: "app", HealthPath: "/health", OwnershipPath: "/ownership"}}, reader, time.Second).Overview(context.Background())
+	if states[0].Status != domain.StatusUnhealthy || states[0].Code != "http_503" || states[0].OwnershipCode != "http_404" {
+		t.Fatalf("state = %+v", states[0])
+	}
+}

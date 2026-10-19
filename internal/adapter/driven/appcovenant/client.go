@@ -88,6 +88,10 @@ func (c *Client) Ownership(ctx context.Context, app domain.App) (map[string]stri
 	if err := c.get(ctx, app, app.OwnershipPath, &body); err != nil {
 		return nil, err
 	}
+	// A document mixing both shapes has no defined precedence.
+	if len(body.Families) > 0 && len(body.Resources) > 0 {
+		return nil, &domain.RequestError{Code: "invalid_response"}
+	}
 	ownership := make(map[string]string, len(body.Families)+len(body.Resources))
 	for family, owner := range body.Families {
 		ownership[family] = owner

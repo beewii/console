@@ -85,6 +85,9 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 	tenancy := tenantservice.New(persistence.NewTenancyStore(publicPool))
 	var platform *platformservice.Service
 	var directory *appsyncservice.Directory
+	if len(cfg.Applications) > 0 && !cfg.LocalAdministration() {
+		logger.WarnContext(ctx, "declared applications are not listed: the platform pages require local administration", "applications", len(cfg.Applications))
+	}
 	if cfg.LocalAdministration() {
 		platform = platformservice.New(persistence.NewPlatformStore(publicPool), baseURL.Hostname())
 		if len(cfg.Applications) > 0 {

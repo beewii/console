@@ -113,8 +113,8 @@ func Plan(snapshot TenantSnapshot, app App, hosts Hosts) []Write {
 
 	host := TenantHostname(snapshot.Slug, app)
 	domainStatus := ResourceActive
-	if len(snapshot.DomainStatuses) > 0 && !slices.Contains(snapshot.DomainStatuses, ResourceActive) ||
-		len(snapshot.DomainStatuses) == 0 && hosts.CurrentSuspended {
+	if (len(snapshot.DomainStatuses) > 0 && !slices.Contains(snapshot.DomainStatuses, ResourceActive)) ||
+		(len(snapshot.DomainStatuses) == 0 && hosts.CurrentSuspended) {
 		domainStatus = ResourceSuspended
 	}
 	writes = append(writes, Write{Path: DomainPath(snapshot.ID, host), Body: map[string]string{"status": domainStatus}})
@@ -225,9 +225,6 @@ func Stale(snapshot TenantSnapshot, app App, held []Resource) []Write {
 // retrying it unchanged cannot help.
 var transportCodes = []string{"connection_failed", "timeout", "tls_failed"}
 
-// Transient reports whether a failed call may succeed unchanged later: no
-// response, a timeout, rate limiting, a server error, or a parent that the
-// application has not stored yet. Anything else is a rejection of the content.
 // AppWide reports whether a failure concerns the whole application rather
 // than one tenant: no response, rate limiting, an incompatible contract, or an
 // error of the console itself. A pass stops on it instead of trying every
@@ -240,9 +237,20 @@ func AppWide(err error) bool {
 	if !errors.As(err, &requestErr) {
 		return true
 	}
-	return requestErr.Status == 0 && slices.Contains(transportCodes, requestErr.Code) || requestErr.Status == http.StatusTooManyRequests
+	return (requestErr.Status == 0 && slices.Contains(transportCodes, requestErr.Code)) || requestErr.Status == http.StatusTooManyRequests
 }
 
+// Conflict reports a write refused because another resource of the
+// application still holds one of its unique values, such as an email moving
+// between two members. Another write of the same tenant may release it.
+func Conflict(err error) bool {
+	var requestErr *RequestError
+	return errors.As(err, &requestErr) && requestErr.Status == http.StatusConflict && requestErr.Code == "conflict"
+}
+
+// Transient reports whether a failed call may succeed unchanged later: no
+// response, a timeout, rate limiting, a server error, or a parent that the
+// application has not stored yet. Anything else is a rejection of the content.
 // An error from the console itself, such as its database, is transient.
 func Transient(err error) bool {
 	if errors.Is(err, ErrIncompatible) {

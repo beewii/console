@@ -19,15 +19,20 @@
 // tenant never holds back the others; the pass then backs off from 2s to 60s,
 // honoring Retry-After, without checkpointing. A failure of the whole
 // application (no response, 429, incompatible contract, console database)
-// stops the pass at once. Rejections are recorded on the tenant and retried by
-// the next full pass.
+// stops the pass at once; the next attempt of a full pass resumes at the tenant
+// it stopped at, so a rate-limited application still reaches every tenant. A
+// write refused with a conflict is retried once after the tenant's other
+// writes, which lets an email move between two members. Rejections are
+// recorded on the tenant and retried by the next full pass.
 //
-// Before its first remote write for a tenant, the Syncer records that the
-// application may hold it (BeginTenant), so the tenant's purges wait for a
-// successful sync. It also keeps every hostname it sent, because the contract
+// Before reading a tenant's snapshot, the Syncer records that the application
+// may hold it (BeginTenant), so the purges of the tenant and of its children
+// wait for a successful sync. It also keeps every hostname it sent, because the contract
 // has no domain list: a slug change suspends the previous hostnames, and a
 // tenant without console hostnames keeps the suspension the application
 // already holds. Only one worker syncs an application at a time (AppLease):
 // writes are idempotent, but snapshots read at different times are not safe
-// to interleave, since an older one could undo a newer suspension.
+// to interleave, since an older one could undo a newer suspension. A lost
+// lease cancels the pass within a second, and a new holder waits the client
+// timeout plus two seconds before its first write.
 package appsync

@@ -96,7 +96,8 @@ func appSyncWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) 
 	store := persistence.NewAppSyncStore(pool)
 	syncers := make([]*appsyncservice.Syncer, 0, len(cfg.Applications))
 	for _, app := range declaredApps(cfg.Applications) {
-		syncer, err := appsyncservice.NewSyncer(app, store, store, store, client, logger, cfg.AppSyncPollInterval, cfg.AppSyncFullInterval)
+		// A new lease holder waits for any request of the previous one to land.
+		syncer, err := appsyncservice.NewSyncer(app, store, store, store, client, logger, cfg.AppSyncPollInterval, cfg.AppSyncFullInterval, cfg.AppSyncTimeout+2*time.Second)
 		if err != nil {
 			return err
 		}

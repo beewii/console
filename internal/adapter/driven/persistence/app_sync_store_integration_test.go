@@ -111,9 +111,12 @@ func TestAppSyncStoreReadsTenantsAndRecordsOutcomes(t *testing.T) {
 	if err := store.RecordTenant(ctx, outcome(created.ID, synced.Add(time.Minute), time.Time{}, "last_owner")); err != nil {
 		t.Fatal(err)
 	}
-	records, err := appStore.TenantSyncs(ctx)
+	records, err := appStore.TenantSyncs(ctx, []string{created.ID})
 	if err != nil || len(records) != 1 {
 		t.Fatalf("records = %+v, %v", records, err)
+	}
+	if other, err := appStore.TenantSyncs(ctx, []string{"99999999-0000-0000-0000-000000000001"}); err != nil || len(other) != 0 {
+		t.Fatalf("records of another tenant = %+v, %v", other, err)
 	}
 	if got := records[0]; got.AppID != "chat" || got.ErrorCode != "last_owner" || !got.SyncedAt.Equal(synced) || !got.AttemptedAt.Equal(synced.Add(time.Minute)) {
 		t.Fatalf("record = %+v", got)
@@ -121,7 +124,7 @@ func TestAppSyncStoreReadsTenantsAndRecordsOutcomes(t *testing.T) {
 	if err := store.RecordTenant(ctx, outcome("99999999-0000-0000-0000-000000000000", synced, synced, "")); err != nil {
 		t.Fatalf("outcome of a purged tenant: %v", err)
 	}
-	if records, err := appStore.TenantSyncs(ctx); err != nil || len(records) != 1 {
+	if records, err := appStore.TenantSyncs(ctx, []string{created.ID}); err != nil || len(records) != 1 {
 		t.Fatalf("records after purged outcome = %+v, %v", records, err)
 	}
 	if err := appStore.RecordTenant(ctx, outcome(created.ID, synced, synced, "")); err == nil {
@@ -141,7 +144,7 @@ func TestAppSyncStoreReadsTenantsAndRecordsOutcomes(t *testing.T) {
 	}
 
 	cleanupTenantData(f.owner)
-	if records, err := appStore.TenantSyncs(ctx); err != nil || len(records) != 0 {
+	if records, err := appStore.TenantSyncs(ctx, []string{created.ID}); err != nil || len(records) != 0 {
 		t.Fatalf("sync records outlived their tenant: %+v, %v", records, err)
 	}
 }
@@ -232,13 +235,20 @@ func TestBeginTenantHoldsPurgeAndTracksHostnames(t *testing.T) {
 		{"renamed.chat.example.com", []string{"begun.chat.example.com"}},
 		{"renamed.chat.example.com", []string{"begun.chat.example.com", "renamed.chat.example.com"}},
 	} {
-		previous, found, err := store.BeginTenant(ctx, "chat", tenant.ID, time.Now(), step.host)
+		previous, found, err := store.BeginTenant(ctx, "chat", tenant.ID, time.Now())
 		if err != nil || !found || strings.Join(previous, ",") != strings.Join(step.want, ",") {
-			t.Fatalf("begin %s = %v %v %v, want %v", step.host, previous, found, err, step.want)
+			t.Fatalf("begin before %s = %v %v %v, want %v", step.host, previous, found, err, step.want)
+		}
+		if found, err := store.AddHostname(ctx, "chat", tenant.ID, step.host); err != nil || !found {
+			t.Fatalf("add %s found=%v err=%v", step.host, found, err)
 		}
 	}
-	if _, found, err := store.BeginTenant(ctx, "chat", "99999999-0000-0000-0000-000000000000", time.Now(), "x.chat.example.com"); err != nil || found {
+	const missing = "99999999-0000-0000-0000-000000000000"
+	if _, found, err := store.BeginTenant(ctx, "chat", missing, time.Now()); err != nil || found {
 		t.Fatalf("purged tenant found=%v err=%v", found, err)
+	}
+	if found, err := store.AddHostname(ctx, "chat", missing, "x.chat.example.com"); err != nil || found {
+		t.Fatalf("hostname of a purged tenant found=%v err=%v", found, err)
 	}
 
 	deletion, err := life.ScheduleDeletion(ctx, journalActor, "tenant", tenant.ID, tenant.ID, nil, time.Second)

@@ -33,6 +33,8 @@ type AppWriter interface {
 
 // DesiredState reads the console's own tenants.
 type DesiredState interface {
+	// TenantIDs lists every tenant in ascending order, so an interrupted
+	// full pass can resume after the tenants it already handled.
 	TenantIDs(context.Context) ([]string, error)
 	// Snapshot returns domain.ErrTenantNotFound for a purged tenant.
 	Snapshot(ctx context.Context, tenantID string) (domain.TenantSnapshot, error)
@@ -57,11 +59,14 @@ type AppLease interface {
 type SyncStore interface {
 	// AcquireApp waits until no other worker syncs the application.
 	AcquireApp(ctx context.Context, appID string) (AppLease, error)
-	// BeginTenant records, before any remote write, that the application may
-	// now hold the tenant, so that its purge waits for a successful sync. It
-	// adds hostname to the hostnames already sent and returns the earlier
-	// ones; found is false when the tenant has been purged meanwhile.
-	BeginTenant(ctx context.Context, appID, tenantID string, at time.Time, hostname string) (previous []string, found bool, err error)
+	// BeginTenant records, before the tenant's snapshot is read and before
+	// any remote write, that the application may hold the tenant, so that its
+	// purges and its children's wait for a successful sync. It returns the
+	// hostnames already sent; found is false when the tenant has been purged.
+	BeginTenant(ctx context.Context, appID, tenantID string, at time.Time) (sent []string, found bool, err error)
+	// AddHostname adds the hostname about to be sent; found is false when the
+	// tenant has been purged since BeginTenant.
+	AddHostname(ctx context.Context, appID, tenantID, hostname string) (found bool, err error)
 	Cursor(ctx context.Context, appID string) (position int64, found bool, err error)
 	SaveCursor(ctx context.Context, appID string, position int64) error
 	// RecordTenant stores an attempt. A SyncedAt other than zero marks it
@@ -69,7 +74,7 @@ type SyncStore interface {
 	RecordTenant(context.Context, domain.TenantSync) error
 }
 
-// SyncStatusReader reads every recorded per-tenant outcome.
+// SyncStatusReader reads the recorded outcomes of some tenants.
 type SyncStatusReader interface {
-	TenantSyncs(context.Context) ([]domain.TenantSync, error)
+	TenantSyncs(ctx context.Context, tenantIDs []string) ([]domain.TenantSync, error)
 }

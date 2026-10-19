@@ -115,7 +115,9 @@ func TestOverviewKeepsUnhealthyStatusWhenOwnershipFails(t *testing.T) {
 
 type fakeStatuses []domain.TenantSync
 
-func (f fakeStatuses) TenantSyncs(context.Context) ([]domain.TenantSync, error) { return f, nil }
+func (f fakeStatuses) TenantSyncs(context.Context, []string) ([]domain.TenantSync, error) {
+	return f, nil
+}
 
 func TestTenantStatusesFillPendingInDeclarationOrder(t *testing.T) {
 	at := time.Date(2026, 10, 9, 20, 0, 0, 0, time.UTC)

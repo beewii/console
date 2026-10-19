@@ -119,9 +119,13 @@ Suspending in the console suspends in every application.
   `response_too_large`, `invalid_request`, `invalid_destination`) are
   rejections, not transient: they no longer block an application's pass.
 - The syncer records the tenant (`BeginTenant`) under the lifecycle lock
-  before its first remote write, so an interrupted sync still holds the purge
-  back. Only one worker syncs an application, through a PostgreSQL session
-  lock.
+  before reading its snapshot, so an interrupted sync, or a child deleted
+  after the snapshot, still holds the purge back. Only one worker syncs an
+  application, through a PostgreSQL session lock checked every second; a new
+  holder waits the client timeout plus two seconds before writing.
+- A full pass stopped by an application-wide failure, such as `429`, resumes
+  at the tenant it stopped at. A write refused with `conflict` is retried once
+  after the tenant's other writes.
 - The contract has no domain list, so `app_tenant_sync.hostnames` keeps every
   hostname sent: a slug change suspends the previous ones. Without a console
   hostname, the application's current status is read and a suspension is

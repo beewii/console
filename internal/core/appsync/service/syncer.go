@@ -15,6 +15,9 @@ const (
 	changePageSize = 100
 	minBackoff     = 2 * time.Second
 	maxBackoff     = time.Minute
+	// leaseCheckInterval bounds how long a pass keeps writing after its lease
+	// is lost.
+	leaseCheckInterval = time.Second
 )
 
 // Syncer reconciles the console's tenants into one application. It runs a
@@ -31,46 +34,96 @@ type Syncer struct {
 	logger  *slog.Logger
 	poll    time.Duration
 	full    time.Duration
+	grace   time.Duration
 	now     func() time.Time
+	// pass is the full pass in progress, kept across an application-wide
+	// failure so that the retry resumes instead of starting over.
+	pass *fullPassState
 }
 
-func NewSyncer(app domain.App, desired driven.DesiredState, changes driven.ChangeFeed, store driven.SyncStore, client driven.AppWriter, logger *slog.Logger, poll, full time.Duration) (*Syncer, error) {
-	if desired == nil || changes == nil || store == nil || client == nil || poll <= 0 || full <= poll {
+type fullPassState struct {
+	position int64
+	from     string
+}
+
+// NewSyncer takes the grace a new lease holder waits before writing: at least
+// the client's request timeout, so that a request the previous holder sent
+// before losing the lease has landed.
+func NewSyncer(app domain.App, desired driven.DesiredState, changes driven.ChangeFeed, store driven.SyncStore, client driven.AppWriter, logger *slog.Logger, poll, full, grace time.Duration) (*Syncer, error) {
+	if desired == nil || changes == nil || store == nil || client == nil || poll <= 0 || full <= poll || grace < 0 {
 		return nil, errors.New("application syncer dependencies and intervals must be valid")
 	}
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Syncer{app: app, desired: desired, changes: changes, store: store, client: client, logger: logger.With("app", app.ID), poll: poll, full: full, now: time.Now}, nil
+	return &Syncer{app: app, desired: desired, changes: changes, store: store, client: client, logger: logger.With("app", app.ID), poll: poll, full: full, grace: grace, now: time.Now}, nil
 }
 
 // Run returns only when ctx is cancelled. It first waits for the
 // application's lease, so a single worker syncs each application: two workers
 // sending snapshots read at different times could let an older one undo a
-// newer suspension. Every failure, including one of the console's own
-// database, is logged and retried with backoff; a lost lease is acquired
-// again, followed by a full pass.
+// newer suspension. A pass stops within leaseCheckInterval of losing the
+// lease, and a new holder waits out the grace before its first write. Every
+// failure, including one of the console's own database, is logged and retried
+// with backoff; a lost lease is acquired again, followed by a full pass.
 func (s *Syncer) Run(ctx context.Context) error {
 	for {
 		lease, err := s.store.AcquireApp(ctx, s.app.ID)
-		if err == nil {
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			s.logger.ErrorContext(ctx, "acquire application sync lease failed", "error", err, "retry_in", minBackoff)
+		} else {
+			s.logger.InfoContext(ctx, "application sync lease acquired")
 			err = s.runLeased(ctx, lease)
 			lease.Release()
+			if ctx.Err() != nil {
+				return nil
+			}
+			s.logger.WarnContext(ctx, "application sync lease lost", "error", err, "retry_in", minBackoff)
 		}
-		if ctx.Err() != nil {
+		if !sleep(ctx, minBackoff) {
 			return nil
-		}
-		s.logger.ErrorContext(ctx, "application sync lease unavailable", "error", err, "retry_in", minBackoff)
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(minBackoff):
 		}
 	}
 }
 
+func sleep(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
 // runLeased syncs while the lease holds and returns the error that lost it.
-func (s *Syncer) runLeased(ctx context.Context, lease driven.AppLease) error {
+// A watcher checks the lease and cancels the pass's context once it fails,
+// which interrupts remote writes and outcome recording alike.
+func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error {
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	go func() {
+		ticker := time.NewTicker(leaseCheckInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := lease.Check(ctx); err != nil {
+					cancel(fmt.Errorf("check application sync lease: %w", err))
+					return
+				}
+			}
+		}
+	}()
+	if !sleep(ctx, s.grace) {
+		return context.Cause(ctx)
+	}
 	var lastFull time.Time
 	needFull := true
 	backoff := time.Duration(0)
@@ -79,11 +132,8 @@ func (s *Syncer) runLeased(ctx context.Context, lease driven.AppLease) error {
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return context.Cause(ctx)
 		case <-timer.C:
-		}
-		if err := lease.Check(ctx); err != nil {
-			return fmt.Errorf("check application sync lease: %w", err)
 		}
 		var err error
 		more := false
@@ -103,14 +153,15 @@ func (s *Syncer) runLeased(ctx context.Context, lease driven.AppLease) error {
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return context.Cause(ctx)
 			}
 			backoff = min(max(2*backoff, minBackoff), maxBackoff)
 			delay = max(backoff, min(domain.RetryAfterOf(err), maxBackoff))
-			if code := errorCode(err); code == "internal_error" {
-				s.logger.ErrorContext(ctx, "application sync failed", "error", err, "retry_in", delay)
+			var requestErr *domain.RequestError
+			if errors.As(err, &requestErr) || errors.Is(err, domain.ErrIncompatible) {
+				s.logger.WarnContext(ctx, "application sync failed", "code", domain.CodeOf(err), "retry_in", delay)
 			} else {
-				s.logger.WarnContext(ctx, "application sync failed", "code", code, "retry_in", delay)
+				s.logger.ErrorContext(ctx, "application sync failed", "error", err, "retry_in", delay)
 			}
 		} else {
 			backoff = 0
@@ -120,34 +171,48 @@ func (s *Syncer) runLeased(ctx context.Context, lease driven.AppLease) error {
 }
 
 // fullPass reconciles every tenant, then moves the cursor to the feed position
-// captured before reading, so changes made during the pass are read again.
+// captured when the pass started, so changes made during the pass are read
+// again. After an application-wide failure, such as rate limiting, the next
+// attempt resumes at the tenant that failed instead of spending the
+// application's budget on the tenants already handled.
 func (s *Syncer) fullPass(ctx context.Context) error {
 	if err := s.checkManifest(ctx); err != nil {
 		return err
 	}
-	position, err := s.changes.Position(ctx)
-	if err != nil {
-		return fmt.Errorf("read change position: %w", err)
+	if s.pass == nil {
+		position, err := s.changes.Position(ctx)
+		if err != nil {
+			return fmt.Errorf("read change position: %w", err)
+		}
+		s.pass = &fullPassState{position: position}
 	}
 	tenantIDs, err := s.desired.TenantIDs(ctx)
 	if err != nil {
 		return fmt.Errorf("list tenants: %w", err)
 	}
-	if err := s.reconcileAll(ctx, tenantIDs); err != nil {
+	pending := tenantIDs
+	for len(pending) > 0 && pending[0] < s.pass.from {
+		pending = pending[1:]
+	}
+	if stoppedAt, err := s.reconcileAll(ctx, pending); err != nil {
+		if stoppedAt != "" {
+			s.pass.from = stoppedAt
+		}
 		return err
 	}
-	if err := s.store.SaveCursor(ctx, s.app.ID, position); err != nil {
+	if err := s.store.SaveCursor(ctx, s.app.ID, s.pass.position); err != nil {
 		return fmt.Errorf("save sync cursor: %w", err)
 	}
+	s.pass = nil
 	s.logger.InfoContext(ctx, "application full sync completed", "tenants", len(tenantIDs))
 	return nil
 }
 
 // reconcileAll keeps going after a transient failure of one tenant, so that
 // one tenant never holds back the others' suspensions, and returns the first
-// one; the caller then keeps its cursor and retries every tenant. A failure
-// of the whole application stops at once.
-func (s *Syncer) reconcileAll(ctx context.Context, tenantIDs []string) error {
+// one; the caller then keeps its cursor. A failure of the whole application
+// stops at once and reports the tenant it stopped at.
+func (s *Syncer) reconcileAll(ctx context.Context, tenantIDs []string) (stoppedAt string, err error) {
 	var first error
 	for _, tenantID := range tenantIDs {
 		err := s.reconcile(ctx, tenantID)
@@ -155,13 +220,13 @@ func (s *Syncer) reconcileAll(ctx context.Context, tenantIDs []string) error {
 			continue
 		}
 		if ctx.Err() != nil || domain.AppWide(err) {
-			return err
+			return tenantID, err
 		}
 		if first == nil {
 			first = err
 		}
 	}
-	return first
+	return "", first
 }
 
 // incremental reconciles the tenants touched after the cursor and reports
@@ -183,7 +248,7 @@ func (s *Syncer) incremental(ctx context.Context) (bool, error) {
 			return false, err
 		}
 	}
-	if err := s.reconcileAll(ctx, page.TenantIDs); err != nil {
+	if _, err := s.reconcileAll(ctx, page.TenantIDs); err != nil {
 		return false, err
 	}
 	if page.Next != cursor {
@@ -206,14 +271,22 @@ func (s *Syncer) checkManifest(ctx context.Context) error {
 }
 
 // reconcile sends a whole tenant, then suspends what the application still
-// holds but the console removed. Before the first remote write it records that
-// the application may hold the tenant, which holds back the tenant's purges
-// until a sync succeeds. A rejected call, including a 401 or 403 of a
-// misconfigured certificate, is recorded and the tenant is skipped until the
-// next full pass, at most one full interval later; its purges keep waiting
-// until then. A transient failure is recorded and returned, so that the
-// cursor does not move past the tenant.
+// holds but the console removed. It records that the application may hold the
+// tenant before reading the snapshot, so a child deleted after the snapshot
+// cannot be purged before its suspension is sent. A rejected call, including
+// a 401 or 403 of a misconfigured certificate, is recorded and the tenant is
+// skipped until the next full pass, at most one full interval later; its
+// purges keep waiting until then. A transient failure is recorded and
+// returned, so that the cursor does not move past the tenant. A failed list
+// leaves the tenant's stale suspensions for the retry.
 func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
+	sent, found, err := s.store.BeginTenant(ctx, s.app.ID, tenantID, s.now())
+	if err != nil {
+		return fmt.Errorf("begin tenant sync: %w", err)
+	}
+	if !found {
+		return nil
+	}
 	snapshot, err := s.desired.Snapshot(ctx, tenantID)
 	if errors.Is(err, domain.ErrTenantNotFound) {
 		return nil
@@ -222,14 +295,13 @@ func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 		return fmt.Errorf("read tenant snapshot: %w", err)
 	}
 	host := domain.TenantHostname(snapshot.Slug, s.app)
-	previous, found, err := s.store.BeginTenant(ctx, s.app.ID, tenantID, s.now(), host)
-	if err != nil {
-		return fmt.Errorf("begin tenant sync: %w", err)
+	if found, err = s.store.AddHostname(ctx, s.app.ID, tenantID, host); err != nil {
+		return fmt.Errorf("record tenant hostname: %w", err)
 	}
 	if !found {
 		return nil
 	}
-	hosts := domain.Hosts{Previous: previous}
+	hosts := domain.Hosts{Previous: sent}
 	if len(snapshot.DomainStatuses) == 0 {
 		var status string
 		status, found, err = s.client.Status(ctx, s.app, domain.DomainPath(tenantID, host))
@@ -266,8 +338,30 @@ func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 	return nil
 }
 
+// put sends writes in order. A write refused with a conflict is retried once
+// after the others, because a later write of the same tenant may release the
+// value it needs, as when an email moves from one member to another. Once a
+// conflict is pending, a later failure reports the conflict, which most
+// likely caused it.
 func (s *Syncer) put(ctx context.Context, writes []domain.Write) error {
+	var deferred []domain.Write
+	var conflict error
 	for _, write := range writes {
+		err := s.client.Put(ctx, s.app, write)
+		switch {
+		case err == nil:
+		case domain.Conflict(err):
+			deferred = append(deferred, write)
+			if conflict == nil {
+				conflict = err
+			}
+		case conflict != nil && ctx.Err() == nil:
+			return conflict
+		default:
+			return err
+		}
+	}
+	for _, write := range deferred {
 		if err := s.client.Put(ctx, s.app, write); err != nil {
 			return err
 		}
@@ -298,15 +392,4 @@ func (s *Syncer) held(ctx context.Context, snapshot domain.TenantSnapshot) ([]do
 		}
 	}
 	return held, nil
-}
-
-func errorCode(err error) string {
-	if errors.Is(err, domain.ErrIncompatible) {
-		return "unsupported_contract"
-	}
-	var requestErr *domain.RequestError
-	if errors.As(err, &requestErr) {
-		return requestErr.Code
-	}
-	return "internal_error"
 }

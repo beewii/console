@@ -18,6 +18,7 @@ import (
 
 type fakeDesired struct {
 	snapshots map[string]domain.TenantSnapshot
+	calls     *[]string
 }
 
 func (f fakeDesired) TenantIDs(context.Context) ([]string, error) {
@@ -30,6 +31,9 @@ func (f fakeDesired) TenantIDs(context.Context) ([]string, error) {
 }
 
 func (f fakeDesired) Snapshot(_ context.Context, id string) (domain.TenantSnapshot, error) {
+	if f.calls != nil {
+		*f.calls = append(*f.calls, "snapshot:"+id)
+	}
 	snapshot, ok := f.snapshots[id]
 	if !ok {
 		return domain.TenantSnapshot{}, domain.ErrTenantNotFound
@@ -66,6 +70,7 @@ type fakeStore struct {
 	records  []record
 	outcomes []domain.TenantSync
 	begun    []string
+	calls    []string
 	hosts    map[string][]string
 	purged   map[string]bool
 	leases   int
@@ -93,21 +98,27 @@ func (f *fakeStore) AcquireApp(context.Context, string) (driven.AppLease, error)
 	return fakeLease{f}, nil
 }
 
-func (f *fakeStore) BeginTenant(_ context.Context, _, tenantID string, _ time.Time, hostname string) ([]string, bool, error) {
+func (f *fakeStore) BeginTenant(_ context.Context, _, tenantID string, _ time.Time) ([]string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.purged[tenantID] {
 		return nil, false, nil
 	}
 	f.begun = append(f.begun, tenantID)
-	previous := f.hosts[tenantID]
+	f.calls = append(f.calls, "begin:"+tenantID)
+	return slices.Clone(f.hosts[tenantID]), true, nil
+}
+
+func (f *fakeStore) AddHostname(_ context.Context, _, tenantID, hostname string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.hosts == nil {
 		f.hosts = map[string][]string{}
 	}
-	if !slices.Contains(previous, hostname) {
-		f.hosts[tenantID] = append(slices.Clone(previous), hostname)
+	if !slices.Contains(f.hosts[tenantID], hostname) {
+		f.hosts[tenantID] = append(f.hosts[tenantID], hostname)
 	}
-	return previous, true, nil
+	return true, nil
 }
 
 func (f *fakeStore) Cursor(context.Context, string) (int64, bool, error) {
@@ -179,9 +190,9 @@ func tenant(id string) domain.TenantSnapshot {
 		Members: []domain.Member{{ID: id + "-owner", Email: "owner@" + id + ".test", TenantRole: "owner", Status: "active"}}}
 }
 
-func newTestSyncer(t *testing.T, desired fakeDesired, feed *fakeFeed, store *fakeStore, writer *fakeWriter) *Syncer {
+func newTestSyncer(t *testing.T, desired fakeDesired, feed *fakeFeed, store *fakeStore, writer driven.AppWriter) *Syncer {
 	t.Helper()
-	syncer, err := NewSyncer(domain.App{ID: "chat", PublicURL: "https://chat.example.com"}, desired, feed, store, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour)
+	syncer, err := NewSyncer(domain.App{ID: "chat", PublicURL: "https://chat.example.com"}, desired, feed, store, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +352,7 @@ func TestRunStartsWithFullPassAndStopsOnCancel(t *testing.T) {
 }
 
 func TestNewSyncerValidatesIntervals(t *testing.T) {
-	if _, err := NewSyncer(domain.App{}, fakeDesired{}, &fakeFeed{}, &fakeStore{}, &fakeWriter{}, nil, time.Minute, time.Minute); err == nil {
+	if _, err := NewSyncer(domain.App{}, fakeDesired{}, &fakeFeed{}, &fakeStore{}, &fakeWriter{}, nil, time.Minute, time.Minute, 0); err == nil {
 		t.Fatal("full interval equal to poll accepted")
 	}
 }
@@ -387,7 +398,7 @@ func (f *failingRecords) RecordTenant(context.Context, domain.TenantSync) error 
 
 func TestRecordFailureKeepsTheOriginalCode(t *testing.T) {
 	writer := &fakeWriter{contract: "0.1.0-draft.2", fail: map[string]error{"/v1/tenants/a": &domain.RequestError{Code: "conflict", Status: http.StatusConflict}}}
-	syncer, err := NewSyncer(domain.App{ID: "chat", PublicURL: "https://chat.example.com"}, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, &failingRecords{}, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour)
+	syncer, err := NewSyncer(domain.App{ID: "chat", PublicURL: "https://chat.example.com"}, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, &failingRecords{}, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,5 +485,137 @@ func TestLostLeaseIsAcquiredAgain(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("Run() = %v", err)
+	}
+}
+
+func TestGuardIsRecordedBeforeTheSnapshotIsRead(t *testing.T) {
+	store := &fakeStore{}
+	desired := fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}, calls: &store.calls}
+	syncer := newTestSyncer(t, desired, &fakeFeed{}, store, &fakeWriter{contract: "0.1.0-draft.2"})
+	if err := syncer.reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(store.calls, []string{"begin:a", "snapshot:a"}) {
+		t.Fatalf("calls = %v", store.calls)
+	}
+}
+
+type budgetWriter struct {
+	fakeWriter
+	budget int
+}
+
+func (b *budgetWriter) Put(ctx context.Context, app domain.App, write domain.Write) error {
+	b.mu.Lock()
+	if b.budget == 0 {
+		b.mu.Unlock()
+		return &domain.RequestError{Code: "rate_limited", Status: http.StatusTooManyRequests}
+	}
+	b.budget--
+	b.mu.Unlock()
+	return b.fakeWriter.Put(ctx, app, write)
+}
+
+func TestRateLimitedFullPassResumesWhereItStopped(t *testing.T) {
+	snapshots := map[string]domain.TenantSnapshot{}
+	for _, id := range []string{"a", "b", "c", "d"} {
+		snapshots[id] = tenant(id)
+	}
+	store := &fakeStore{}
+	writer := &budgetWriter{fakeWriter: fakeWriter{contract: "0.1.0-draft.2"}, budget: 3 * 2}
+	feed := &fakeFeed{position: 5}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: snapshots}, feed, store, writer)
+	if err := syncer.fullPass(context.Background()); domain.CodeOf(err) != "rate_limited" {
+		t.Fatalf("first attempt error = %v", err)
+	}
+	feed.position = 9
+	writer.mu.Lock()
+	writer.budget = 2 * 3
+	writer.mu.Unlock()
+	if err := syncer.fullPass(context.Background()); err != nil {
+		t.Fatalf("resumed attempt error = %v", err)
+	}
+	var synced []string
+	for _, r := range store.records {
+		if r.code == "" {
+			synced = append(synced, r.tenant)
+		}
+	}
+	if !slices.Equal(synced, []string{"a", "b", "c", "d"}) {
+		t.Fatalf("synced = %v, records = %v", synced, store.records)
+	}
+	if store.cursor != 5 {
+		t.Fatalf("cursor = %d, want the position captured when the pass started", store.cursor)
+	}
+}
+
+type emailWriter struct {
+	fakeWriter
+	holder map[string]string
+}
+
+func (e *emailWriter) Put(ctx context.Context, app domain.App, write domain.Write) error {
+	e.mu.Lock()
+	email := write.Body["email"]
+	if email != "" {
+		if owner, held := e.holder[email]; held && owner != write.Path {
+			e.mu.Unlock()
+			return &domain.RequestError{Code: "conflict", Status: http.StatusConflict}
+		}
+		for held, owner := range e.holder {
+			if owner == write.Path {
+				delete(e.holder, held)
+			}
+		}
+		e.holder[email] = write.Path
+	}
+	e.mu.Unlock()
+	return e.fakeWriter.Put(ctx, app, write)
+}
+
+func TestEmailMovedBetweenMembersConverges(t *testing.T) {
+	snapshot := tenant("a")
+	snapshot.Members = append(snapshot.Members,
+		domain.Member{ID: "m1-new", Email: "x@a.test", TenantRole: "member", Status: "active"},
+		domain.Member{ID: "m2-old", Email: "y@a.test", TenantRole: "member", Status: "active"},
+	)
+	writer := &emailWriter{fakeWriter: fakeWriter{contract: "0.1.0-draft.2"}, holder: map[string]string{"x@a.test": "/v1/tenants/a/members/m2-old"}}
+	store := &fakeStore{}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": snapshot}}, &fakeFeed{}, store, writer)
+	if err := syncer.reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(store.records, []record{{"a", ""}}) || writer.holder["x@a.test"] != "/v1/tenants/a/members/m1-new" {
+		t.Fatalf("records = %v holder = %v", store.records, writer.holder)
+	}
+}
+
+type blockingWriter struct {
+	fakeWriter
+	cancelled chan struct{}
+}
+
+func (b *blockingWriter) Put(ctx context.Context, _ domain.App, _ domain.Write) error {
+	<-ctx.Done()
+	close(b.cancelled)
+	return &domain.RequestError{Code: "timeout"}
+}
+
+func TestLosingTheLeaseInterruptsAWriteInFlight(t *testing.T) {
+	store := &fakeStore{lost: 1}
+	writer := &blockingWriter{fakeWriter: fakeWriter{contract: "0.1.0-draft.2"}, cancelled: make(chan struct{})}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, store, writer)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = syncer.Run(ctx) }()
+	select {
+	case <-writer.cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the write in flight was not interrupted")
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.records) != 0 {
+		t.Fatalf("an interrupted pass recorded outcomes: %v", store.records)
 	}
 }

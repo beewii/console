@@ -49,8 +49,8 @@
 // page without applications. With declared applications, /platform also shows
 // each tenant's last sync outcome per application from the console's own
 // records (Synced HH:MM UTC, Pending or Error <code>); it never calls the
-// applications, and a failed read shows Unknown with a status notice instead
-// of failing the page.
+// applications, and a failed read hides the column behind a status notice
+// instead of failing the page.
 //
 // When Options.Teams is set, /o/{organizationSlug}/teams routes require the
 // manage_teams organization permission. Team and team-membership writes follow

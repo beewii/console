@@ -253,9 +253,10 @@ Identities are never sent, and logs carry identifiers and codes, never emails.
 Network errors, `429`, `5xx` and `parent_not_found` back off from 2 to 60
 seconds; other rejections are recorded on the tenant and retried by the next
 full pass. A tenant-level failure never holds back the other tenants of the
-pass; a failure of the whole application stops it. Only one worker syncs an
-application at a time: another `worker` process waits on a PostgreSQL session
-lock and takes over when the first stops. A slug change suspends the previous
+pass; a failure of the whole application stops it, and the full pass then
+resumes where it stopped. Only one worker syncs an application at a time:
+another `worker` process waits on a PostgreSQL session lock and takes over
+when the first stops, after `CONSOLE_APPSYNC_TIMEOUT` plus two seconds. A slug change suspends the previous
 application hostnames, and deleting a suspended console domain leaves the
 application hostname suspended. Content errors without a response status, such as an invalid list
 page, are rejections too, so one tenant never blocks an application. The

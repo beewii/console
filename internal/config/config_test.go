@@ -510,7 +510,7 @@ func TestLoadApplications(t *testing.T) {
 }
 
 func TestLoadWithoutApplicationsNeedsNoCertificates(t *testing.T) {
-	setEnvironment(t, map[string]string{"APPS": "", "APPSYNC_CLIENT_CERT_FILE": "", "APPSYNC_CLIENT_KEY_FILE": "", "APPSYNC_CA_FILE": ""})
+	setEnvironment(t, map[string]string{"APPS": "", "APPSYNC_CLIENT_CERT_FILE": "", "APPSYNC_CLIENT_KEY_FILE": "", "APPSYNC_CA_FILE": "", "APPSYNC_TIMEOUT": "2m"})
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)

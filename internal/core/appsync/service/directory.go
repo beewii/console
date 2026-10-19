@@ -29,7 +29,7 @@ func NewDirectory(apps []domain.App, reader driven.AppReader, statuses driven.Sy
 // declared application, in declaration order. It reads only the console's
 // own records, never the applications.
 func (d *Directory) TenantStatuses(ctx context.Context, tenantIDs []string) (map[string][]domain.TenantAppStatus, error) {
-	records, err := d.statuses.TenantSyncs(ctx)
+	records, err := d.statuses.TenantSyncs(ctx, tenantIDs)
 	if err != nil {
 		return nil, fmt.Errorf("read tenant sync status: %w", err)
 	}

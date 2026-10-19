@@ -132,6 +132,8 @@ func (s *AppSyncStore) lifecycleBarrier(ctx context.Context) (time.Time, error) 
 	if err := LockLifecycleWrites(ctx, tx); err != nil {
 		return time.Time{}, fmt.Errorf("wait for lifecycle writes: %w", err)
 	}
+	// The time must be read after the lock is granted: read before, a deletion
+	// still holding the exclusive lock could carry an earlier stamp.
 	var readAt time.Time
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&readAt); err != nil {
 		return time.Time{}, fmt.Errorf("read snapshot time: %w", err)
@@ -197,7 +199,7 @@ func (l appLease) Release() {
 // BeginTenant runs under the shared lifecycle lock, so a concurrent purge
 // either sees the row and waits for a successful sync, or has already removed
 // the tenant and nothing is inserted.
-func (s *AppSyncStore) BeginTenant(ctx context.Context, appID, tenantID string, at time.Time, hostname string) ([]string, bool, error) {
+func (s *AppSyncStore) BeginTenant(ctx context.Context, appID, tenantID string, at time.Time) ([]string, bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("begin tenant sync: %w", err)
@@ -206,22 +208,30 @@ func (s *AppSyncStore) BeginTenant(ctx context.Context, appID, tenantID string, 
 	if err := LockLifecycleWrites(ctx, tx); err != nil {
 		return nil, false, fmt.Errorf("wait for lifecycle writes: %w", err)
 	}
-	var previous []string
-	err = tx.QueryRow(ctx, `SELECT hostnames FROM app_tenant_sync WHERE app_id = $1 AND tenant_id = $2 FOR UPDATE`, appID, tenantID).Scan(&previous)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, fmt.Errorf("read sent hostnames: %w", err)
+	var sent []string
+	err = tx.QueryRow(ctx, `INSERT INTO app_tenant_sync (app_id, tenant_id, attempted_at)
+		SELECT $1, id, $3 FROM tenants WHERE id = $2
+		ON CONFLICT (app_id, tenant_id) DO UPDATE SET hostnames = app_tenant_sync.hostnames
+		RETURNING hostnames`, appID, tenantID, at).Scan(&sent)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO app_tenant_sync (app_id, tenant_id, attempted_at, hostnames)
-		SELECT $1, id, $3, ARRAY[$4::text] FROM tenants WHERE id = $2
-		ON CONFLICT (app_id, tenant_id) DO UPDATE SET hostnames = CASE WHEN $4::text = ANY(app_tenant_sync.hostnames)
-			THEN app_tenant_sync.hostnames ELSE app_tenant_sync.hostnames || $4::text END`, appID, tenantID, at, hostname)
 	if err != nil {
 		return nil, false, fmt.Errorf("record tenant sync start: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, false, fmt.Errorf("commit tenant sync start: %w", err)
 	}
-	return previous, tag.RowsAffected() == 1, nil
+	return sent, true, nil
+}
+
+func (s *AppSyncStore) AddHostname(ctx context.Context, appID, tenantID, hostname string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE app_tenant_sync SET hostnames = CASE WHEN $3::text = ANY(hostnames) THEN hostnames ELSE hostnames || $3::text END
+		WHERE app_id = $1 AND tenant_id = $2`, appID, tenantID, hostname)
+	if err != nil {
+		return false, fmt.Errorf("record tenant hostname: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 func (s *AppSyncStore) Cursor(ctx context.Context, appID string) (int64, bool, error) {
@@ -266,8 +276,9 @@ func (s *AppSyncStore) RecordTenant(ctx context.Context, outcome appsyncdomain.T
 	return nil
 }
 
-func (s *AppSyncStore) TenantSyncs(ctx context.Context) ([]appsyncdomain.TenantSync, error) {
-	rows, err := s.pool.Query(ctx, `SELECT app_id, tenant_id::text, attempted_at, synced_at, COALESCE(error_code, '') FROM app_tenant_sync ORDER BY tenant_id, app_id`)
+func (s *AppSyncStore) TenantSyncs(ctx context.Context, tenantIDs []string) ([]appsyncdomain.TenantSync, error) {
+	rows, err := s.pool.Query(ctx, `SELECT app_id, tenant_id::text, attempted_at, synced_at, COALESCE(error_code, '') FROM app_tenant_sync
+		WHERE tenant_id = ANY($1::uuid[]) ORDER BY tenant_id, app_id`, tenantIDs)
 	if err != nil {
 		return nil, fmt.Errorf("query tenant sync status: %w", err)
 	}

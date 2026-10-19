@@ -78,9 +78,12 @@ func CompatibleContract(version string) bool {
 	return parts[0]+"."+parts[1] == SupportedContract
 }
 
-// CodeOf returns the fixed code of a RequestError, or "request_failed" for
-// any other error.
+// CodeOf returns the fixed code of a RequestError, "unsupported_contract" for
+// ErrIncompatible, or "request_failed" for any other error.
 func CodeOf(err error) string {
+	if errors.Is(err, ErrIncompatible) {
+		return "unsupported_contract"
+	}
 	var requestErr *RequestError
 	if errors.As(err, &requestErr) && requestErr.Code != "" {
 		return requestErr.Code

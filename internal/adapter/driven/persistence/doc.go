@@ -47,9 +47,9 @@
 // which hold identifiers, times and codes only. The provisioner role writes
 // them; the application role only reads outcomes. An outcome for a tenant
 // purged meanwhile is dropped, and a purge removes a tenant's outcomes.
-// BeginTenant inserts or updates the tenant's row under the shared lifecycle
-// lock before any remote write and appends the hostname to those already
-// sent. AcquireApp holds a session advisory lock (space 1935761756, keyed by
+// BeginTenant inserts the tenant's row under the shared lifecycle lock before
+// the snapshot and any remote write, and returns the hostnames already sent;
+// AddHostname appends the one about to be sent. AcquireApp holds a session advisory lock (space 1935761756, keyed by
 // application ID) on a dedicated connection outside the pool, so a standby
 // worker waits without consuming the pool.
 // A snapshot's ReadAt is read under the shared lifecycle lock before the

@@ -457,6 +457,9 @@ func (c Config) Validate() error {
 // console base URL, which may be nil or invalid when BaseURL is rejected.
 func (c Config) validateApplications(baseURL *url.URL) []error {
 	var errs []error
+	if len(c.Applications) == 0 {
+		return errs
+	}
 	if c.AppSyncTimeout < time.Second || c.AppSyncTimeout > time.Minute {
 		errs = append(errs, errors.New("application sync timeout must be between one second and one minute"))
 	}
@@ -465,9 +468,6 @@ func (c Config) validateApplications(baseURL *url.URL) []error {
 	}
 	if c.AppSyncFullInterval < time.Minute || c.AppSyncFullInterval > 24*time.Hour || c.AppSyncFullInterval <= c.AppSyncPollInterval {
 		errs = append(errs, errors.New("application sync full interval must be between one minute and 24 hours and exceed the poll interval"))
-	}
-	if len(c.Applications) == 0 {
-		return errs
 	}
 	if len(c.Applications) > maxApplications {
 		errs = append(errs, fmt.Errorf("at most %d applications may be declared", maxApplications))

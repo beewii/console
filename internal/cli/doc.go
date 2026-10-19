@@ -12,6 +12,10 @@
 // subscriptions are control-plane owned it also runs HTTPS webhook delivery
 // using a separate database identity, with coordinated cancellation. Local
 // subscription ownership refuses residual subscriptions at worker startup.
+// With applications declared, in either mode, the worker also runs one appsync
+// loop per application with the provisioner identity and the outbound App
+// Covenant client; serve gives the directory the application identity to read
+// the recorded outcomes.
 // provision export captures a feed cursor before a consistent resource snapshot,
 // writing personal data only to a new 0600 NDJSON file with a completion digest.
 // provision detach requires explicit webhook discard and owner credentials;

@@ -36,7 +36,11 @@ templ platformMain(state platformState) {
 			} else {
 				<div class="mt-4 overflow-x-auto">
 					<table class="w-full border-collapse text-left text-sm">
-						<thead><tr class="border-b border-zinc-300"><th scope="col" class="py-3 pr-4 font-medium">Tenant</th><th scope="col" class="py-3 pr-4 font-medium">Domain</th><th scope="col" class="py-3 pr-4 font-medium">Access email</th><th scope="col" class="py-3 font-medium">Actions</th></tr></thead>
+						<thead><tr class="border-b border-zinc-300"><th scope="col" class="py-3 pr-4 font-medium">Tenant</th><th scope="col" class="py-3 pr-4 font-medium">Domain</th><th scope="col" class="py-3 pr-4 font-medium">Access email</th>
+							if state.Applications {
+								<th scope="col" class="py-3 pr-4 font-medium">Applications</th>
+							}
+							<th scope="col" class="py-3 font-medium">Actions</th></tr></thead>
 						<tbody>
 							for _, tenant := range state.Tenants {
 								<tr class="border-b border-zinc-200 align-top">
@@ -49,6 +53,19 @@ templ platformMain(state platformState) {
 										}
 									</td>
 									<td class="py-4 pr-4">{ tenant.InitialEmailStatus }</td>
+									if state.Applications {
+										<td class="py-4 pr-4">
+											if statuses, ok := state.TenantApps[tenant.ID]; ok {
+												<ul>
+													for _, status := range statuses {
+														<li>{ status.AppName }: { tenantAppLabel(status) }</li>
+													}
+												</ul>
+											} else {
+												<span class="text-zinc-500">Unknown</span>
+											}
+										</td>
+									}
 									<td class="py-4"><div class="flex flex-wrap gap-2">
 										if state.TenantsWritable && string(tenant.Status) != "deleted" {
 											<form method="post" action={ "/platform/tenants/" + tenant.ID + "/status" } hx-boost="false"><input type="hidden" name="status" value={ oppositePlatformStatus(tenant.Status) }/>@button.Button(button.Props{Type:button.TypeSubmit, Variant:button.VariantOutline, Size:button.SizeSm}) { { platformStatusAction(tenant.Status) } }</form>

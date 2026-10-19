@@ -1,0 +1,270 @@
+package domain
+
+import (
+	"errors"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+var (
+	// ErrHistoryExpired means the change feed no longer holds the position
+	// after which a reader asked; only a full pass can recover.
+	ErrHistoryExpired = errors.New("change history expired")
+	// ErrTenantNotFound means the tenant was purged; nothing remains to send.
+	ErrTenantNotFound = errors.New("tenant not found")
+	// ErrIncompatible means the application speaks another contract.
+	ErrIncompatible = errors.New("application contract is incompatible")
+)
+
+// Statuses sent to applications. A deleted resource is sent as suspended:
+// the console never removes anything from an application (decision D1).
+const (
+	ResourceActive    = "active"
+	ResourceSuspended = "suspended"
+)
+
+// TenantSnapshot is the desired state of one tenant, read in one transaction.
+// Statuses are active, suspended or deleted.
+type TenantSnapshot struct {
+	ID, Slug, Name, Status string
+	// DomainStatuses holds the status of each console hostname of the tenant.
+	DomainStatuses  []string
+	Organizations   []Organization
+	Members         []Member
+	Memberships     []Membership
+	Teams           []Team
+	TeamMemberships []TeamMembership
+}
+
+type Organization struct{ ID, Slug, Name, Status string }
+
+type Member struct{ ID, Email, DisplayName, TenantRole, Status string }
+
+type Membership struct{ OrganizationID, MemberID, Role, Status string }
+
+type Team struct{ OrganizationID, ID, Slug, Name, Status string }
+
+type TeamMembership struct{ OrganizationID, TeamID, MemberID, Status string }
+
+// Write is one idempotent PUT below the application's provisioning origin.
+type Write struct {
+	Path string
+	Body map[string]string
+}
+
+// TenantHostname is the tenant's host in an application: the tenant slug as a
+// label below the application's public hostname.
+func TenantHostname(slug string, app App) string {
+	public, err := url.Parse(app.PublicURL)
+	if err != nil {
+		return ""
+	}
+	return slug + "." + strings.ToLower(public.Hostname())
+}
+
+func tenantPath(tenantID string) string { return "/v1/tenants/" + tenantID }
+
+func organizationPath(tenantID, organizationID string) string {
+	return tenantPath(tenantID) + "/organizations/" + organizationID
+}
+
+func teamPath(tenantID, organizationID, teamID string) string {
+	return organizationPath(tenantID, organizationID) + "/teams/" + teamID
+}
+
+// Plan returns the writes that make app match snapshot, parents first. Active
+// owners are written before every other member and membership, so that a
+// promotion always lands before the demotion or suspension it allows; the
+// applications refuse to lose their last owner. Teams and team memberships
+// come last, once their organization memberships exist.
+//
+// The application gets one domain, TenantHostname. It is suspended when the
+// tenant has console hostnames and none of them is active, so suspending the
+// console domain suspends the tenant's host everywhere. Identities are never
+// sent: members are linked by verified email (decision D5).
+func Plan(snapshot TenantSnapshot, app App) []Write {
+	tenant := tenantPath(snapshot.ID)
+	writes := []Write{{Path: tenant, Body: map[string]string{"slug": snapshot.Slug, "name": snapshot.Name, "status": sent(snapshot.Status)}}}
+
+	domainStatus := ResourceActive
+	if len(snapshot.DomainStatuses) > 0 && !slices.Contains(snapshot.DomainStatuses, ResourceActive) {
+		domainStatus = ResourceSuspended
+	}
+	writes = append(writes, Write{Path: tenant + "/domains/" + TenantHostname(snapshot.Slug, app), Body: map[string]string{"status": domainStatus}})
+
+	for _, organization := range snapshot.Organizations {
+		writes = append(writes, Write{Path: organizationPath(snapshot.ID, organization.ID), Body: map[string]string{"slug": organization.Slug, "name": organization.Name, "status": sent(organization.Status)}})
+	}
+
+	members := slices.Clone(snapshot.Members)
+	sort.SliceStable(members, func(i, j int) bool {
+		return activeOwner(members[i].TenantRole, members[i].Status) && !activeOwner(members[j].TenantRole, members[j].Status)
+	})
+	for _, member := range members {
+		body := map[string]string{"email": member.Email, "tenant_role": member.TenantRole, "status": sent(member.Status)}
+		if member.DisplayName != "" {
+			body["display_name"] = member.DisplayName
+		}
+		writes = append(writes, Write{Path: tenant + "/members/" + member.ID, Body: body})
+	}
+
+	memberships := slices.Clone(snapshot.Memberships)
+	sort.SliceStable(memberships, func(i, j int) bool {
+		return activeOwner(memberships[i].Role, memberships[i].Status) && !activeOwner(memberships[j].Role, memberships[j].Status)
+	})
+	for _, membership := range memberships {
+		writes = append(writes, Write{Path: organizationPath(snapshot.ID, membership.OrganizationID) + "/members/" + membership.MemberID, Body: map[string]string{"role": membership.Role, "status": sent(membership.Status)}})
+	}
+
+	for _, team := range snapshot.Teams {
+		writes = append(writes, Write{Path: teamPath(snapshot.ID, team.OrganizationID, team.ID), Body: map[string]string{"slug": team.Slug, "name": team.Name, "status": sent(team.Status)}})
+	}
+	for _, membership := range snapshot.TeamMemberships {
+		writes = append(writes, Write{Path: teamPath(snapshot.ID, membership.OrganizationID, membership.TeamID) + "/members/" + membership.MemberID, Body: map[string]string{"status": sent(membership.Status)}})
+	}
+	return writes
+}
+
+func sent(status string) string {
+	if status == ResourceActive {
+		return ResourceActive
+	}
+	return ResourceSuspended
+}
+
+func activeOwner(role, status string) bool { return role == "owner" && status == ResourceActive }
+
+// Collection is a child list of an application. The console deletes
+// organization memberships, teams and team memberships as rows, so a snapshot
+// cannot show them; the syncer lists these collections to find what an
+// application still holds. KeyField names the item key that completes a unit
+// path. Fields are the contract's PUT fields; an application's extension
+// fields are never read, so they are never written back.
+type Collection struct {
+	Path, KeyField string
+	Fields         []string
+}
+
+// MembershipCollection lists the memberships of one organization.
+func MembershipCollection(tenantID, organizationID string) Collection {
+	return Collection{Path: organizationPath(tenantID, organizationID) + "/members", KeyField: "member_id", Fields: []string{"role", "status"}}
+}
+
+// TeamCollection lists the teams of one organization.
+func TeamCollection(tenantID, organizationID string) Collection {
+	return Collection{Path: organizationPath(tenantID, organizationID) + "/teams", KeyField: "team_id", Fields: []string{"slug", "name", "status"}}
+}
+
+// TeamMembershipCollection lists the members of one team.
+func TeamMembershipCollection(tenantID, organizationID, teamID string) Collection {
+	return Collection{Path: teamPath(tenantID, organizationID, teamID) + "/members", KeyField: "member_id", Fields: []string{"status"}}
+}
+
+// Resource is one item an application holds: its unit path, the key that
+// completes it, and its representation.
+type Resource struct {
+	Path, ID       string
+	Representation map[string]string
+}
+
+// Stale returns a suspension for every active resource an application holds
+// that Plan no longer declares, such as a membership removed in the console.
+// The representation is sent back unchanged except for its status.
+func Stale(snapshot TenantSnapshot, app App, held []Resource) []Write {
+	declared := make(map[string]struct{})
+	for _, write := range Plan(snapshot, app) {
+		declared[write.Path] = struct{}{}
+	}
+	var writes []Write
+	for _, resource := range held {
+		if _, ok := declared[resource.Path]; ok || resource.Representation["status"] != ResourceActive {
+			continue
+		}
+		body := maps.Clone(resource.Representation)
+		body["status"] = ResourceSuspended
+		writes = append(writes, Write{Path: resource.Path, Body: body})
+	}
+	return writes
+}
+
+// Transient reports whether a failed call may succeed unchanged later: no
+// response, a timeout, rate limiting, a server error, or a parent that the
+// application has not stored yet. Anything else is a rejection of the content.
+func Transient(err error) bool {
+	if errors.Is(err, ErrIncompatible) {
+		return true
+	}
+	var requestErr *RequestError
+	if !errors.As(err, &requestErr) {
+		return true
+	}
+	switch {
+	case requestErr.Status == 0, requestErr.Status == http.StatusRequestTimeout, requestErr.Status == http.StatusTooManyRequests,
+		requestErr.Status >= 500, requestErr.Code == "parent_not_found":
+		return true
+	}
+	return false
+}
+
+// RetryAfterOf returns the delay an application asked for, or zero.
+func RetryAfterOf(err error) time.Duration {
+	var requestErr *RequestError
+	if errors.As(err, &requestErr) {
+		return requestErr.RetryAfter
+	}
+	return 0
+}
+
+// TenantSync is the last outcome of reconciling one tenant into one
+// application. SyncedAt is zero until a reconciliation fully succeeds;
+// ErrorCode is empty after one.
+type TenantSync struct {
+	AppID, TenantID string
+	AttemptedAt     time.Time
+	SyncedAt        time.Time
+	ErrorCode       string
+}
+
+type SyncState string
+
+const (
+	SyncPending SyncState = "pending"
+	SyncSynced  SyncState = "synced"
+	SyncError   SyncState = "error"
+)
+
+// TenantAppStatus is what the platform page shows for one tenant in one
+// application.
+type TenantAppStatus struct {
+	AppID, AppName string
+	State          SyncState
+	SyncedAt       time.Time
+	ErrorCode      string
+}
+
+// StatusOf turns a recorded outcome into a displayed status; a missing record
+// is pending.
+func StatusOf(app App, record TenantSync, found bool) TenantAppStatus {
+	status := TenantAppStatus{AppID: app.ID, AppName: app.Name, State: SyncPending}
+	switch {
+	case !found:
+	case record.ErrorCode != "":
+		status.State, status.ErrorCode, status.SyncedAt = SyncError, record.ErrorCode, record.SyncedAt
+	case !record.SyncedAt.IsZero():
+		status.State, status.SyncedAt = SyncSynced, record.SyncedAt
+	}
+	return status
+}
+
+// TouchedTenants is one page of the console change feed reduced to the
+// tenants it touched, in first-touch order.
+type TouchedTenants struct {
+	TenantIDs []string
+	Next      int64
+	HasMore   bool
+}

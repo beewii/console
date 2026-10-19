@@ -9,6 +9,9 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -277,5 +280,108 @@ func TestNewRejectsUnusableFiles(t *testing.T) {
 	}
 	if _, err := New(keyFile, keyFile, caFile, time.Second); err == nil {
 		t.Error("invalid client certificate accepted")
+	}
+}
+
+var _ driven.AppWriter = (*Client)(nil)
+
+func TestPutSendsJSONAndReportsStatus(t *testing.T) {
+	type seen struct {
+		method, path, contentType, body string
+	}
+	requests := make(chan seen, 2)
+	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		requests <- seen{r.Method, r.URL.Path, r.Header.Get("Content-Type"), string(raw)}
+		if strings.HasSuffix(r.URL.Path, "/busy") {
+			w.Header().Set("Retry-After", "7")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"code":"rate_limited"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"slug":"acme"}`))
+	}), authority{})
+	if err := client.Put(context.Background(), app, domain.Write{Path: "/v1/tenants/t1", Body: map[string]string{"slug": "acme", "status": "active"}}); err != nil {
+		t.Fatalf("Put() error = %v", err)
+	}
+	got := <-requests
+	if got.method != http.MethodPut || got.path != "/v1/tenants/t1" || got.contentType != "application/json" || got.body != `{"slug":"acme","status":"active"}` {
+		t.Fatalf("request = %+v", got)
+	}
+	err := client.Put(context.Background(), app, domain.Write{Path: "/v1/busy", Body: map[string]string{}})
+	var requestErr *domain.RequestError
+	if !errors.As(err, &requestErr) || requestErr.Code != "rate_limited" || requestErr.Status != http.StatusTooManyRequests || requestErr.RetryAfter != 7*time.Second {
+		t.Fatalf("error = %#v", err)
+	}
+}
+
+func TestRetryAfter(t *testing.T) {
+	for value, want := range map[string]time.Duration{"": 0, "3": 3 * time.Second, "-1": 0, "Wed, 21 Oct 2015 07:28:00 GMT": 0, "99999": time.Hour} {
+		if got := retryAfter(value); got != want {
+			t.Errorf("retryAfter(%q) = %s, want %s", value, got, want)
+		}
+	}
+}
+
+const (
+	memberA = "00000000-0000-0000-0000-00000000000a"
+	memberB = "00000000-0000-0000-0000-00000000000b"
+)
+
+func TestListFollowsCursorsAndKeepsContractFields(t *testing.T) {
+	queries := make(chan string, 4)
+	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries <- r.URL.RawQuery
+		if r.URL.Query().Get("cursor") == "" {
+			_, _ = w.Write([]byte(`{"items":[{"key":{"tenant_id":"t","organization_id":"o","member_id":"` + memberA + `"},"representation":{"role":"owner","status":"active","x_extension":"kept out"},"etag":"W/\"1\""}],"next_cursor":"page2"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[{"key":{"member_id":"` + memberB + `"},"representation":{"role":"member","status":"suspended"},"etag":"W/\"2\""}],"next_cursor":null}`))
+	}), authority{})
+	collection := domain.MembershipCollection("t", "o")
+	resources, err := client.List(context.Background(), app, collection)
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if first, second := <-queries, <-queries; first != "limit=100" || second != "cursor=page2&limit=100" {
+		t.Fatalf("queries = %q, %q", first, second)
+	}
+	if len(resources) != 2 || resources[0].Path != collection.Path+"/"+memberA || resources[0].ID != memberA || resources[1].Representation["status"] != "suspended" {
+		t.Fatalf("resources = %+v", resources)
+	}
+	if _, ok := resources[0].Representation["x_extension"]; ok || len(resources[0].Representation) != 2 {
+		t.Fatalf("representation = %v, want contract fields only", resources[0].Representation)
+	}
+}
+
+func TestListRejectsInvalidPages(t *testing.T) {
+	for name, body := range map[string]string{
+		"path in key":       `{"items":[{"key":{"member_id":"../../tenants/x"},"representation":{"role":"owner","status":"active"}}],"next_cursor":null}`,
+		"uppercase key":     `{"items":[{"key":{"member_id":"00000000-0000-0000-0000-00000000000A"},"representation":{"role":"owner","status":"active"}}],"next_cursor":null}`,
+		"missing field":     `{"items":[{"key":{"member_id":"` + memberA + `"},"representation":{"status":"active"}}],"next_cursor":null}`,
+		"non-string field":  `{"items":[{"key":{"member_id":"` + memberA + `"},"representation":{"role":1,"status":"active"}}],"next_cursor":null}`,
+		"empty next cursor": `{"items":[],"next_cursor":""}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}), authority{})
+			if _, err := client.List(context.Background(), app, domain.MembershipCollection("t", "o")); code(err) != "invalid_response" {
+				t.Fatalf("code = %q (%v)", code(err), err)
+			}
+		})
+	}
+}
+
+func TestListStopsAnEndlessTraversal(t *testing.T) {
+	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		items := make([]string, listPageSize)
+		for i := range items {
+			items[i] = fmt.Sprintf(`{"key":{"member_id":"00000000-0000-0000-0000-%012x"},"representation":{"role":"member","status":"active"}}`, i)
+		}
+		_, _ = w.Write([]byte(`{"items":[` + strings.Join(items, ",") + `],"next_cursor":"again"}`))
+	}), authority{})
+	if _, err := client.List(context.Background(), app, domain.MembershipCollection("t", "o")); code(err) != "response_too_large" {
+		t.Fatalf("code = %q (%v)", code(err), err)
 	}
 }

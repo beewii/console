@@ -1,6 +1,7 @@
 package appcovenant
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -12,7 +13,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +23,15 @@ import (
 	"github.com/beewii/console/internal/core/appsync/domain"
 )
 
-const maxResponseBytes = 1 << 20
+const (
+	maxResponseBytes = 1 << 20
+	listPageSize     = 100
+	// maxListItems bounds one collection traversal, so an application cannot
+	// keep the syncer paging forever.
+	maxListItems = 10000
+)
+
+var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type Client struct {
 	http *http.Client
@@ -118,15 +129,79 @@ func (c *Client) Ownership(ctx context.Context, app domain.App) (map[string]stri
 	return ownership, nil
 }
 
-// get reads path below the application's provisioning origin into out, or
-// discards the body when out is nil.
+// Put sends one idempotent write. The application's response body is read and
+// discarded.
+func (c *Client) Put(ctx context.Context, app domain.App, write domain.Write) error {
+	body, err := json.Marshal(write.Body)
+	if err != nil {
+		return &domain.RequestError{Code: "invalid_request"}
+	}
+	return c.do(ctx, http.MethodPut, app, write.Path, body, nil)
+}
+
+// List follows a collection's cursors to its end. Each item must carry a
+// canonical UUID under the collection's key field and a string value for each
+// of its fields; anything else is invalid_response.
+func (c *Client) List(ctx context.Context, app domain.App, collection domain.Collection) ([]domain.Resource, error) {
+	var resources []domain.Resource
+	query := url.Values{"limit": {strconv.Itoa(listPageSize)}}
+	for {
+		var page struct {
+			Items []struct {
+				Key            map[string]string `json:"key"`
+				Representation map[string]any    `json:"representation"`
+			} `json:"items"`
+			NextCursor *string `json:"next_cursor"`
+		}
+		if err := c.get(ctx, app, collection.Path+"?"+query.Encode(), &page); err != nil {
+			return nil, err
+		}
+		for _, item := range page.Items {
+			id := item.Key[collection.KeyField]
+			if !canonicalUUID.MatchString(id) {
+				return nil, &domain.RequestError{Code: "invalid_response"}
+			}
+			representation := make(map[string]string, len(collection.Fields))
+			for _, field := range collection.Fields {
+				value, ok := item.Representation[field].(string)
+				if !ok {
+					return nil, &domain.RequestError{Code: "invalid_response"}
+				}
+				representation[field] = value
+			}
+			resources = append(resources, domain.Resource{Path: collection.Path + "/" + id, ID: id, Representation: representation})
+		}
+		if len(resources) > maxListItems {
+			return nil, &domain.RequestError{Code: "response_too_large"}
+		}
+		if page.NextCursor == nil {
+			return resources, nil
+		}
+		if *page.NextCursor == "" {
+			return nil, &domain.RequestError{Code: "invalid_response"}
+		}
+		query.Set("cursor", *page.NextCursor)
+	}
+}
+
 func (c *Client) get(ctx context.Context, app domain.App, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(app.ProvisioningURL, "/")+path, nil)
+	return c.do(ctx, http.MethodGet, app, path, nil, out)
+}
+
+// do sends a request below the application's provisioning origin and decodes
+// the response into out, or discards it when out is nil.
+func (c *Client) do(ctx context.Context, method string, app domain.App, path string, payload []byte, out any) error {
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(app.ProvisioningURL, "/")+path, bytes.NewReader(payload))
 	if err != nil || req.URL.Scheme != "https" {
 		return &domain.RequestError{Code: "invalid_destination"}
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-Request-ID", requestID())
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	} else {
+		req.Body, req.ContentLength = http.NoBody, 0
+	}
 	res, err := c.http.Do(req)
 	if err != nil {
 		return &domain.RequestError{Code: transportCode(err)}
@@ -140,7 +215,7 @@ func (c *Client) get(ctx context.Context, app domain.App, path string, out any) 
 		return &domain.RequestError{Code: "response_too_large"}
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return &domain.RequestError{Code: statusCode(res.StatusCode, body)}
+		return &domain.RequestError{Code: statusCode(res.StatusCode, body), Status: res.StatusCode, RetryAfter: retryAfter(res.Header.Get("Retry-After"))}
 	}
 	if out != nil && json.Unmarshal(body, out) != nil {
 		return &domain.RequestError{Code: "invalid_response"}
@@ -160,6 +235,15 @@ func statusCode(status int, body []byte) string {
 		return envelope.Error.Code
 	}
 	return "http_" + strconv.Itoa(status)
+}
+
+// retryAfter reads a delay in seconds; an HTTP date or garbage gives zero.
+func retryAfter(value string) time.Duration {
+	seconds, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || seconds < 0 {
+		return 0
+	}
+	return time.Duration(min(seconds, 3600)) * time.Second
 }
 
 func isIdentifier(value string) bool {

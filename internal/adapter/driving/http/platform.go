@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 )
 
@@ -18,6 +19,11 @@ type platformManager interface {
 type platformState struct {
 	Tenants                                  []platformdomain.Tenant
 	Create, TenantsWritable, DomainsWritable bool
+	// Applications is set when applications are declared. TenantApps then
+	// holds each tenant's sync status per application, or nil when it could
+	// not be read.
+	Applications bool
+	TenantApps   map[string][]appsyncdomain.TenantAppStatus
 }
 
 func oppositePlatformStatus(status platformdomain.Status) string {
@@ -57,6 +63,17 @@ func (h *handler) platformOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := platformState{Tenants: items, Create: h.localBootstrap(), TenantsWritable: h.localResource("tenant"), DomainsWritable: h.localResource("tenant_domain")}
+	if h.applications != nil {
+		tenantIDs := make([]string, 0, len(items))
+		for _, tenant := range items {
+			tenantIDs = append(tenantIDs, tenant.ID)
+		}
+		statuses, err := h.applications.TenantStatuses(r.Context(), tenantIDs)
+		if err != nil {
+			h.logger.WarnContext(r.Context(), "read tenant application status", "error", err)
+		}
+		state.Applications, state.TenantApps = true, statuses
+	}
 	h.renderPageOrFragment(w, r, http.StatusOK, platformPage(state), platformMain(state))
 }
 

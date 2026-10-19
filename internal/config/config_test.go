@@ -504,8 +504,8 @@ func TestLoadApplications(t *testing.T) {
 	if !slices.Equal(cfg.Applications, want) {
 		t.Fatalf("applications = %+v", cfg.Applications)
 	}
-	if cfg.AppSyncTimeout != 10*time.Second {
-		t.Errorf("application sync timeout default = %s", cfg.AppSyncTimeout)
+	if cfg.AppSyncTimeout != 10*time.Second || cfg.AppSyncPollInterval != 2*time.Second || cfg.AppSyncFullInterval != 5*time.Minute {
+		t.Errorf("application sync defaults = %s %s %s", cfg.AppSyncTimeout, cfg.AppSyncPollInterval, cfg.AppSyncFullInterval)
 	}
 }
 
@@ -531,6 +531,11 @@ func TestLoadRejectsInvalidApplications(t *testing.T) {
 		"missing CA":                   {"APPSYNC_CA_FILE": ""},
 		"short timeout":                {"APPSYNC_TIMEOUT": "999ms"},
 		"long timeout":                 {"APPSYNC_TIMEOUT": "61s"},
+		"short poll":                   {"APPSYNC_POLL_INTERVAL": "99ms"},
+		"long poll":                    {"APPSYNC_POLL_INTERVAL": "61s"},
+		"short full pass":              {"APPSYNC_FULL_INTERVAL": "59s"},
+		"long full pass":               {"APPSYNC_FULL_INTERVAL": "25h"},
+		"full pass not above poll":     {"APPSYNC_POLL_INTERVAL": "1m", "APPSYNC_FULL_INTERVAL": "1m"},
 		"name control character":       {"APP_CHAT_NAME": "Chat\napp"},
 		"missing provisioning URL":     {"APP_CHAT_PROVISIONING_URL": ""},
 		"http provisioning URL":        {"APP_CHAT_PROVISIONING_URL": "http://localhost:18443"},

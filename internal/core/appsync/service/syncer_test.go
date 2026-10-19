@@ -1,0 +1,295 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/beewii/console/internal/core/appsync/domain"
+)
+
+type fakeDesired struct {
+	snapshots map[string]domain.TenantSnapshot
+}
+
+func (f fakeDesired) TenantIDs(context.Context) ([]string, error) {
+	ids := make([]string, 0, len(f.snapshots))
+	for id := range f.snapshots {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+func (f fakeDesired) Snapshot(_ context.Context, id string) (domain.TenantSnapshot, error) {
+	snapshot, ok := f.snapshots[id]
+	if !ok {
+		return domain.TenantSnapshot{}, domain.ErrTenantNotFound
+	}
+	return snapshot, nil
+}
+
+type fakeFeed struct {
+	position int64
+	pages    map[int64]domain.TouchedTenants
+	expired  bool
+}
+
+func (f *fakeFeed) Position(context.Context) (int64, error) { return f.position, nil }
+
+func (f *fakeFeed) TouchedTenants(_ context.Context, after int64, _ int) (domain.TouchedTenants, error) {
+	if f.expired {
+		return domain.TouchedTenants{}, domain.ErrHistoryExpired
+	}
+	if page, ok := f.pages[after]; ok {
+		return page, nil
+	}
+	return domain.TouchedTenants{Next: after}, nil
+}
+
+type record struct {
+	tenant, code string
+}
+
+type fakeStore struct {
+	mu      sync.Mutex
+	cursor  int64
+	found   bool
+	records []record
+}
+
+func (f *fakeStore) Cursor(context.Context, string) (int64, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cursor, f.found, nil
+}
+
+func (f *fakeStore) SaveCursor(_ context.Context, _ string, position int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cursor, f.found = position, true
+	return nil
+}
+
+func (f *fakeStore) RecordTenant(_ context.Context, _, tenantID string, _ time.Time, code string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.records = append(f.records, record{tenantID, code})
+	return nil
+}
+
+type fakeWriter struct {
+	mu       sync.Mutex
+	contract string
+	fail     map[string]error
+	held     map[string][]domain.Resource
+	listErr  error
+	puts     []string
+	bodies   map[string]map[string]string
+}
+
+func (f *fakeWriter) Manifest(context.Context, domain.App) (domain.Manifest, error) {
+	return domain.Manifest{Name: "x", ContractVersion: f.contract}, nil
+}
+
+func (f *fakeWriter) Put(_ context.Context, _ domain.App, write domain.Write) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.puts = append(f.puts, write.Path)
+	if f.bodies == nil {
+		f.bodies = map[string]map[string]string{}
+	}
+	f.bodies[write.Path] = write.Body
+	for suffix, err := range f.fail {
+		if strings.HasSuffix(write.Path, suffix) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *fakeWriter) List(_ context.Context, _ domain.App, collection domain.Collection) ([]domain.Resource, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.held[collection.Path], nil
+}
+
+func tenant(id string) domain.TenantSnapshot {
+	return domain.TenantSnapshot{ID: id, Slug: id, Name: id, Status: "active",
+		Members: []domain.Member{{ID: id + "-owner", Email: "owner@" + id + ".test", TenantRole: "owner", Status: "active"}}}
+}
+
+func newTestSyncer(t *testing.T, desired fakeDesired, feed *fakeFeed, store *fakeStore, writer *fakeWriter) *Syncer {
+	t.Helper()
+	syncer, err := NewSyncer(domain.App{ID: "chat", PublicURL: "https://chat.example.com"}, desired, feed, store, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return syncer
+}
+
+func TestFullPassReconcilesEveryTenantThenCheckpoints(t *testing.T) {
+	store, writer := &fakeStore{}, &fakeWriter{contract: "0.1.0-draft.2"}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a"), "b": tenant("b")}}, &fakeFeed{position: 42}, store, writer)
+	if err := syncer.fullPass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !store.found || store.cursor != 42 {
+		t.Errorf("cursor = %d found=%v, want 42", store.cursor, store.found)
+	}
+	if !slices.Equal(store.records, []record{{"a", ""}, {"b", ""}}) {
+		t.Errorf("records = %v", store.records)
+	}
+	if len(writer.puts) != 6 || writer.puts[0] != "/v1/tenants/a" {
+		t.Errorf("puts = %v", writer.puts)
+	}
+}
+
+func TestIncompatibleContractWritesNothing(t *testing.T) {
+	store, writer := &fakeStore{}, &fakeWriter{contract: "0.2.0"}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, store, writer)
+	if err := syncer.fullPass(context.Background()); !errors.Is(err, domain.ErrIncompatible) {
+		t.Fatalf("error = %v", err)
+	}
+	if len(writer.puts) != 0 || store.found {
+		t.Fatalf("puts=%v cursor saved=%v", writer.puts, store.found)
+	}
+}
+
+func TestIncrementalReconcilesTouchedTenants(t *testing.T) {
+	store, writer := &fakeStore{cursor: 10, found: true}, &fakeWriter{contract: "0.1.0-draft.2"}
+	feed := &fakeFeed{pages: map[int64]domain.TouchedTenants{10: {TenantIDs: []string{"b", "gone"}, Next: 15, HasMore: true}}}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a"), "b": tenant("b")}}, feed, store, writer)
+	more, err := syncer.incremental(context.Background())
+	if err != nil || !more {
+		t.Fatalf("more=%v err=%v", more, err)
+	}
+	if store.cursor != 15 || !slices.Equal(store.records, []record{{"b", ""}}) {
+		t.Fatalf("cursor=%d records=%v", store.cursor, store.records)
+	}
+	if more, err := syncer.incremental(context.Background()); err != nil || more || len(writer.puts) != 3 {
+		t.Fatalf("idle page: more=%v err=%v puts=%v", more, err, writer.puts)
+	}
+}
+
+func TestRemovedResourcesAreSuspendedAfterThePlan(t *testing.T) {
+	snapshot := tenant("a")
+	snapshot.Organizations = []domain.Organization{{ID: "o1", Slug: "home", Name: "Home", Status: "active"}}
+	snapshot.Memberships = []domain.Membership{{OrganizationID: "o1", MemberID: "a-owner", Role: "owner", Status: "active"}}
+	org := "/v1/tenants/a/organizations/o1"
+	writer := &fakeWriter{contract: "0.1.0-draft.2", held: map[string][]domain.Resource{
+		org + "/members": {
+			{Path: org + "/members/a-owner", ID: "a-owner", Representation: map[string]string{"role": "owner", "status": "active"}},
+			{Path: org + "/members/removed", ID: "removed", Representation: map[string]string{"role": "admin", "status": "active"}},
+		},
+		org + "/teams":              {{Path: org + "/teams/gone", ID: "gone", Representation: map[string]string{"slug": "ops", "name": "Ops", "status": "active"}}},
+		org + "/teams/gone/members": {{Path: org + "/teams/gone/members/removed", ID: "removed", Representation: map[string]string{"status": "active"}}},
+	}}
+	store := &fakeStore{}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": snapshot}}, &fakeFeed{}, store, writer)
+	if err := syncer.reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	stale := writer.puts[len(writer.puts)-3:]
+	if !slices.Equal(stale, []string{org + "/members/removed", org + "/teams/gone", org + "/teams/gone/members/removed"}) {
+		t.Fatalf("puts = %v", writer.puts)
+	}
+	if body := writer.bodies[org+"/members/removed"]; body["role"] != "admin" || body["status"] != "suspended" {
+		t.Errorf("removed membership body = %v", body)
+	}
+	if !slices.Equal(store.records, []record{{"a", ""}}) {
+		t.Errorf("records = %v", store.records)
+	}
+}
+
+func TestListFailureIsHandledLikeAWriteFailure(t *testing.T) {
+	snapshot := tenant("a")
+	snapshot.Organizations = []domain.Organization{{ID: "o1", Slug: "home", Name: "Home", Status: "active"}}
+	store := &fakeStore{cursor: 1, found: true}
+	writer := &fakeWriter{contract: "0.1.0-draft.2", listErr: &domain.RequestError{Code: "rate_limited", Status: http.StatusTooManyRequests, RetryAfter: 5 * time.Second}}
+	feed := &fakeFeed{pages: map[int64]domain.TouchedTenants{1: {TenantIDs: []string{"a"}, Next: 2}}}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": snapshot}}, feed, store, writer)
+	_, err := syncer.incremental(context.Background())
+	if domain.CodeOf(err) != "rate_limited" || domain.RetryAfterOf(err) != 5*time.Second {
+		t.Fatalf("error = %v", err)
+	}
+	if store.cursor != 1 || !slices.Equal(store.records, []record{{"a", "rate_limited"}}) {
+		t.Fatalf("cursor=%d records=%v", store.cursor, store.records)
+	}
+}
+
+func TestRejectedWriteIsRecordedAndCursorAdvances(t *testing.T) {
+	store := &fakeStore{cursor: 1, found: true}
+	writer := &fakeWriter{contract: "0.1.0-draft.2", fail: map[string]error{"/members/a-owner": &domain.RequestError{Code: "conflict", Status: http.StatusConflict}}}
+	feed := &fakeFeed{pages: map[int64]domain.TouchedTenants{1: {TenantIDs: []string{"a", "b"}, Next: 2}}}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a"), "b": tenant("b")}}, feed, store, writer)
+	if _, err := syncer.incremental(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if store.cursor != 2 || !slices.Equal(store.records, []record{{"a", "conflict"}, {"b", ""}}) {
+		t.Fatalf("cursor=%d records=%v", store.cursor, store.records)
+	}
+}
+
+func TestTransientWriteStopsWithoutCheckpoint(t *testing.T) {
+	store := &fakeStore{cursor: 1, found: true}
+	writer := &fakeWriter{contract: "0.1.0-draft.2", fail: map[string]error{"/v1/tenants/a": &domain.RequestError{Code: "connection_failed"}}}
+	feed := &fakeFeed{pages: map[int64]domain.TouchedTenants{1: {TenantIDs: []string{"a", "b"}, Next: 2}}}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a"), "b": tenant("b")}}, feed, store, writer)
+	if _, err := syncer.incremental(context.Background()); domain.CodeOf(err) != "connection_failed" {
+		t.Fatalf("error = %v", err)
+	}
+	if store.cursor != 1 || !slices.Equal(store.records, []record{{"a", "connection_failed"}}) {
+		t.Fatalf("cursor=%d records=%v", store.cursor, store.records)
+	}
+}
+
+func TestMissingCursorOrExpiredHistoryNeedsFullPass(t *testing.T) {
+	syncer := newTestSyncer(t, fakeDesired{}, &fakeFeed{}, &fakeStore{}, &fakeWriter{})
+	if _, err := syncer.incremental(context.Background()); !errors.Is(err, domain.ErrHistoryExpired) {
+		t.Fatalf("missing cursor error = %v", err)
+	}
+	syncer = newTestSyncer(t, fakeDesired{}, &fakeFeed{expired: true}, &fakeStore{found: true}, &fakeWriter{})
+	if _, err := syncer.incremental(context.Background()); !errors.Is(err, domain.ErrHistoryExpired) {
+		t.Fatalf("expired error = %v", err)
+	}
+}
+
+func TestRunStartsWithFullPassAndStopsOnCancel(t *testing.T) {
+	store, writer := &fakeStore{}, &fakeWriter{contract: "0.1.0-draft.2"}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{position: 7}, store, writer)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- syncer.Run(ctx) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		store.mu.Lock()
+		synced := store.found && store.cursor == 7
+		store.mu.Unlock()
+		if synced {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("full pass did not complete")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run() = %v", err)
+	}
+}
+
+func TestNewSyncerValidatesIntervals(t *testing.T) {
+	if _, err := NewSyncer(domain.App{}, fakeDesired{}, &fakeFeed{}, &fakeStore{}, &fakeWriter{}, nil, time.Minute, time.Minute); err == nil {
+		t.Fatal("full interval equal to poll accepted")
+	}
+}

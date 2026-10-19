@@ -96,7 +96,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 				return err
 			}
 			defer client.Close()
-			directory = appsyncservice.NewDirectory(declaredApps(cfg.Applications), client, cfg.AppSyncTimeout)
+			directory = appsyncservice.NewDirectory(declaredApps(cfg.Applications), client, persistence.NewAppSyncStore(publicPool), cfg.AppSyncTimeout)
 		}
 	}
 	trustedProxies, err := cfg.TrustedProxyPrefixes()

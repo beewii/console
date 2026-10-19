@@ -18,6 +18,20 @@ const applicationsReadBudget = 20 * time.Second
 
 type applicationDirectory interface {
 	Overview(context.Context) []appsyncdomain.AppState
+	TenantStatuses(context.Context, []string) (map[string][]appsyncdomain.TenantAppStatus, error)
+}
+
+// tenantAppLabel renders one tenant's status in one application, with the
+// sync time in UTC.
+func tenantAppLabel(status appsyncdomain.TenantAppStatus) string {
+	switch status.State {
+	case appsyncdomain.SyncSynced:
+		return "Synced " + status.SyncedAt.UTC().Format("15:04") + " UTC"
+	case appsyncdomain.SyncError:
+		return "Error " + status.ErrorCode
+	default:
+		return "Pending"
+	}
 }
 
 func applicationStatusVariant(status appsyncdomain.Status) badge.Variant {

@@ -40,6 +40,13 @@
 // Rollout stops old writers; rollback discards URI audit and all publication.
 // ChangeStore refreshes the horizon in a separate committed transaction, then
 // reads the floor, horizon and rows in one read-only repeatable-read snapshot.
+// AppSyncStore reads whole-tenant snapshots, teams included, under the
+// tenant's RLS context in one repeatable-read, read-only transaction, reduces
+// change pages to touched tenants, and keeps per-application cursors and
+// per-tenant outcomes in the RLS-free bookkeeping tables of migration 000018,
+// which hold identifiers, times and codes only. The provisioner role writes
+// them; the application role only reads outcomes. An outcome for a tenant
+// purged meanwhile is dropped, and a purge removes a tenant's outcomes.
 // Migration 000010 persists the feed UUID shared by replicas; rolling it back
 // and reapplying changes the source without deleting publication rows.
 // Conditional Ensure writes check the existing row timestamp under FOR UPDATE

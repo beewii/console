@@ -1,0 +1,205 @@
+package persistence
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
+	appsyncdriven "github.com/beewii/console/internal/core/appsync/port/driven"
+	tenancydomain "github.com/beewii/console/internal/core/tenancy/domain"
+)
+
+// AppSyncStore backs outbound application synchronization. The worker uses it
+// with the provisioner role; the platform page reads sync status with the
+// application role, which may only call TenantSyncs.
+type AppSyncStore struct {
+	pool    *pgxpool.Pool
+	changes *ChangeStore
+}
+
+var (
+	_ appsyncdriven.DesiredState     = (*AppSyncStore)(nil)
+	_ appsyncdriven.ChangeFeed       = (*AppSyncStore)(nil)
+	_ appsyncdriven.SyncStore        = (*AppSyncStore)(nil)
+	_ appsyncdriven.SyncStatusReader = (*AppSyncStore)(nil)
+)
+
+func NewAppSyncStore(pool *pgxpool.Pool) *AppSyncStore {
+	return &AppSyncStore{pool: pool, changes: NewChangeStore(pool)}
+}
+
+func (s *AppSyncStore) TenantIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id::text FROM tenants ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("query tenant IDs: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("scan tenant IDs: %w", err)
+	}
+	return ids, nil
+}
+
+const lifecycleStatusSQL = `CASE WHEN deleted_at IS NOT NULL THEN 'deleted' WHEN disabled_at IS NULL THEN 'active' ELSE 'suspended' END`
+
+// collect reads every row of query into a slice, scanning each with scan.
+func collect[T any](ctx context.Context, tx pgx.Tx, query, tenantID string, scan func(pgx.CollectableRow) (T, error)) ([]T, error) {
+	rows, err := tx.Query(ctx, query, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scan)
+}
+
+// Snapshot reads a whole tenant in one repeatable-read, read-only transaction
+// under the tenant's RLS context.
+func (s *AppSyncStore) Snapshot(ctx context.Context, tenantID string) (appsyncdomain.TenantSnapshot, error) {
+	snapshot := appsyncdomain.TenantSnapshot{ID: tenantID}
+	err := withTenantTx(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT slug, name, `+lifecycleStatusSQL+` FROM tenants WHERE id = $1`, tenantID).Scan(&snapshot.Slug, &snapshot.Name, &snapshot.Status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return appsyncdomain.ErrTenantNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read tenant: %w", err)
+		}
+		if snapshot.DomainStatuses, err = collect(ctx, tx, `SELECT `+statusExpression+` FROM tenant_domains WHERE tenant_id = $1 ORDER BY hostname`, tenantID, pgx.RowTo[string]); err != nil {
+			return fmt.Errorf("read tenant domains: %w", err)
+		}
+		if snapshot.Organizations, err = collect(ctx, tx, `SELECT id::text, slug, name, `+lifecycleStatusSQL+` FROM organizations WHERE tenant_id = $1 ORDER BY id`, tenantID,
+			func(row pgx.CollectableRow) (appsyncdomain.Organization, error) {
+				var item appsyncdomain.Organization
+				return item, row.Scan(&item.ID, &item.Slug, &item.Name, &item.Status)
+			}); err != nil {
+			return fmt.Errorf("read organizations: %w", err)
+		}
+		if snapshot.Members, err = collect(ctx, tx, `SELECT id::text, email, COALESCE(display_name, ''), tenant_role, `+lifecycleStatusSQL+` FROM users WHERE tenant_id = $1 ORDER BY id`, tenantID,
+			func(row pgx.CollectableRow) (appsyncdomain.Member, error) {
+				var item appsyncdomain.Member
+				return item, row.Scan(&item.ID, &item.Email, &item.DisplayName, &item.TenantRole, &item.Status)
+			}); err != nil {
+			return fmt.Errorf("read members: %w", err)
+		}
+		if snapshot.Memberships, err = collect(ctx, tx, `SELECT organization_id::text, user_id::text, role, `+statusExpression+` FROM organization_memberships WHERE tenant_id = $1 ORDER BY organization_id, user_id`, tenantID,
+			func(row pgx.CollectableRow) (appsyncdomain.Membership, error) {
+				var item appsyncdomain.Membership
+				return item, row.Scan(&item.OrganizationID, &item.MemberID, &item.Role, &item.Status)
+			}); err != nil {
+			return fmt.Errorf("read memberships: %w", err)
+		}
+		if snapshot.Teams, err = collect(ctx, tx, `SELECT organization_id::text, id::text, slug, name, `+statusExpression+` FROM teams WHERE tenant_id = $1 ORDER BY organization_id, id`, tenantID,
+			func(row pgx.CollectableRow) (appsyncdomain.Team, error) {
+				var item appsyncdomain.Team
+				return item, row.Scan(&item.OrganizationID, &item.ID, &item.Slug, &item.Name, &item.Status)
+			}); err != nil {
+			return fmt.Errorf("read teams: %w", err)
+		}
+		if snapshot.TeamMemberships, err = collect(ctx, tx, `SELECT organization_id::text, team_id::text, user_id::text, `+statusExpression+` FROM team_memberships WHERE tenant_id = $1 ORDER BY organization_id, team_id, user_id`, tenantID,
+			func(row pgx.CollectableRow) (appsyncdomain.TeamMembership, error) {
+				var item appsyncdomain.TeamMembership
+				return item, row.Scan(&item.OrganizationID, &item.TeamID, &item.MemberID, &item.Status)
+			}); err != nil {
+			return fmt.Errorf("read team memberships: %w", err)
+		}
+		return nil
+	})
+	if errors.Is(err, appsyncdomain.ErrTenantNotFound) {
+		return appsyncdomain.TenantSnapshot{}, appsyncdomain.ErrTenantNotFound
+	}
+	if err != nil {
+		return appsyncdomain.TenantSnapshot{}, fmt.Errorf("read tenant snapshot: %w", err)
+	}
+	return snapshot, nil
+}
+
+func (s *AppSyncStore) Position(ctx context.Context) (int64, error) {
+	return s.changes.CaptureChangePosition(ctx)
+}
+
+func (s *AppSyncStore) TouchedTenants(ctx context.Context, after int64, limit int) (appsyncdomain.TouchedTenants, error) {
+	page, err := s.changes.ReadChanges(ctx, after, limit)
+	if errors.Is(err, tenancydomain.ErrChangeHistoryExpired) || errors.Is(err, tenancydomain.ErrInvalidChangePosition) {
+		return appsyncdomain.TouchedTenants{}, appsyncdomain.ErrHistoryExpired
+	}
+	if err != nil {
+		return appsyncdomain.TouchedTenants{}, err
+	}
+	touched := appsyncdomain.TouchedTenants{Next: page.NextSequence, HasMore: page.HasMore}
+	seen := make(map[string]struct{}, len(page.Items))
+	for _, change := range page.Items {
+		tenantID := change.Key["tenant_id"]
+		if _, ok := seen[tenantID]; ok || tenantID == "" {
+			continue
+		}
+		seen[tenantID] = struct{}{}
+		touched.TenantIDs = append(touched.TenantIDs, tenantID)
+	}
+	return touched, nil
+}
+
+func (s *AppSyncStore) Cursor(ctx context.Context, appID string) (int64, bool, error) {
+	var position int64
+	err := s.pool.QueryRow(ctx, `SELECT position FROM app_sync_cursors WHERE app_id = $1`, appID).Scan(&position)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("read sync cursor: %w", err)
+	}
+	return position, true, nil
+}
+
+func (s *AppSyncStore) SaveCursor(ctx context.Context, appID string, position int64) error {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO app_sync_cursors (app_id, position, updated_at) VALUES ($1, $2, now())
+		ON CONFLICT (app_id) DO UPDATE SET position = EXCLUDED.position, updated_at = EXCLUDED.updated_at`, appID, position); err != nil {
+		return fmt.Errorf("save sync cursor: %w", err)
+	}
+	return nil
+}
+
+// RecordTenant keeps the last successful sync time across later failures. A
+// tenant purged since its snapshot was read has no row left to reference, so
+// its outcome is dropped.
+func (s *AppSyncStore) RecordTenant(ctx context.Context, appID, tenantID string, at time.Time, errorCode string) error {
+	var code, synced any
+	if errorCode != "" {
+		code = errorCode
+	} else {
+		synced = at
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO app_tenant_sync (app_id, tenant_id, attempted_at, synced_at, error_code)
+		SELECT $1, id, $3, $4, $5 FROM tenants WHERE id = $2
+		ON CONFLICT (app_id, tenant_id) DO UPDATE SET attempted_at = EXCLUDED.attempted_at,
+			synced_at = COALESCE(EXCLUDED.synced_at, app_tenant_sync.synced_at), error_code = EXCLUDED.error_code`,
+		appID, tenantID, at, synced, code); err != nil {
+		return fmt.Errorf("record tenant sync: %w", err)
+	}
+	return nil
+}
+
+func (s *AppSyncStore) TenantSyncs(ctx context.Context) ([]appsyncdomain.TenantSync, error) {
+	rows, err := s.pool.Query(ctx, `SELECT app_id, tenant_id::text, attempted_at, synced_at, COALESCE(error_code, '') FROM app_tenant_sync ORDER BY tenant_id, app_id`)
+	if err != nil {
+		return nil, fmt.Errorf("query tenant sync status: %w", err)
+	}
+	records, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (appsyncdomain.TenantSync, error) {
+		var item appsyncdomain.TenantSync
+		var synced *time.Time
+		if err := row.Scan(&item.AppID, &item.TenantID, &item.AttemptedAt, &synced, &item.ErrorCode); err != nil {
+			return item, err
+		}
+		if synced != nil {
+			item.SyncedAt = *synced
+		}
+		return item, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("scan tenant sync status: %w", err)
+	}
+	return records, nil
+}

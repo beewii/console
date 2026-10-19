@@ -240,6 +240,21 @@ unreachable application never hides the others. The page belongs to the
 platform pages, so it exists only with local administration; otherwise
 `serve` logs that the declared applications are not listed.
 
+The worker reconciles every console tenant into each declared application, in
+both deployment modes, with the provisioner role: the tenant, one domain
+`<slug>.<application public host>`, its organizations, members, organization
+memberships, teams and team memberships, as idempotent PUTs over mutual TLS.
+It runs a full pass at start and every `CONSOLE_APPSYNC_FULL_INTERVAL`, and
+between passes follows the change publication feed from a cursor stored per
+application (migration `000018_app_sync`). Suspension and deletion are always
+sent as `status: suspended`; a membership, team or team membership removed in
+the console is found in the application's lists and suspended there.
+Identities are never sent, and logs carry identifiers and codes, never emails.
+Network errors, `429`, `5xx` and `parent_not_found` back off from 2 to 60
+seconds; other rejections are recorded on the tenant and retried by the next
+full pass. The platform page shows each tenant's last outcome per
+application: `Synced HH:MM UTC`, `Pending`, or `Error <code>`.
+
 The shared layout mounts `@components.Scripts()` exactly once and serves the
 matching templUI bundle from `/components/`. Edit `.templ` and
 `assets/css/globals.css`, then use repository generation targets; do not edit
@@ -306,6 +321,10 @@ Important variables:
 | `CONSOLE_WORKER_MAX_ATTEMPTS` | `5` |
 | `CONSOLE_ACCESS_EMAIL_RETENTION` | `720h` |
 | `CONSOLE_ORPHAN_PRINCIPAL_RETENTION` | `720h` |
+| `CONSOLE_APPS` | empty; declared application IDs, see `.env.dist` |
+| `CONSOLE_APPSYNC_TIMEOUT` | `10s`; one second through one minute |
+| `CONSOLE_APPSYNC_POLL_INTERVAL` | `2s`; 100ms through one minute |
+| `CONSOLE_APPSYNC_FULL_INTERVAL` | `5m`; one minute through 24 hours, above the poll interval |
 
 Provider variables are listed in `.env.dist`. Empty complete credential sets
 disable providers; partial sets fail startup. Production requires HTTPS for

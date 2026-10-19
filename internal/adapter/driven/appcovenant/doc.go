@@ -5,15 +5,22 @@
 // X-Request-ID. Failures surface as appsync RequestError values with fixed
 // codes: the application's own error code from the {"error":{"code"}}
 // envelope, http_<status>, timeout, tls_failed, connection_failed or
-// invalid_response. Errors never carry URLs, response bodies or credentials.
+// invalid_response, plus the HTTP status and a Retry-After delay in seconds.
+// Errors never carry URLs, response bodies or credentials.
+//
+// Put sends unconditional JSON writes: every write is a whole idempotent
+// representation, so no ETag or If-Match is needed and response ETags are
+// ignored. List follows a child collection's cursors with the default page
+// size and stops after 10,000 items. It accepts only canonical UUID keys,
+// because they become path segments, and keeps only the contract fields the
+// caller names, so extension fields are never written back.
 //
 // The minimal manifest does not advertise ownership, so each application
 // declares its own ownership path. Ownership accepts two documents: a
 // {"families":{family:owner}} map, such as Xolo's /v1/xolo/ownership, and a
 // profile manifest whose resources each carry a type and an ownership, such as
 // the console's own /v1/manifest?profile=console-v1. A document carrying both
-// shapes, or repeating a resource type, is invalid. The minimal manifest has exactly three fields in the
-// contract; capabilities are read when an application adds them, as Xolo
-// does, and are otherwise empty. This slice only reads;
-// writes and their ETags come with outbound provisioning.
+// shapes, or repeating a resource type, is invalid. The minimal manifest has
+// exactly three fields in the contract; capabilities are read when an
+// application adds them, as Xolo does, and are otherwise empty.
 package appcovenant

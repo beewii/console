@@ -1,6 +1,6 @@
 # Roadmap: the control plane by functional slice
 
-Status: plan, 2026-10-19. Slices 0 and 1 are implemented.
+Status: plan, 2026-10-19. Slices 0 to 2 are implemented.
 
 This plan brings the control-plane capabilities of [Vision](vision.md) into the
 console. `../demo/console-demo` (`docs/demo.md`, slices 2, 3, 6, 8 and 10) is
@@ -104,6 +104,13 @@ Suspending in the console suspends in every application.
 - Check: create a tenant, then `GET /v1/tenants/{id}` on each application with
   the console certificate returns it; suspend its domain, each returns
   `suspended`. Logs contain no email.
+- Differences from the plan: the console deletes organization memberships,
+  teams and team memberships as rows, which a snapshot cannot show. After the
+  planned writes, the worker lists these collections in the application and
+  suspends every active item the console no longer declares, so a removal in
+  the console is a suspension everywhere (D1) without storing what was sent.
+  The migration is `000018_app_sync`; `RecordTenant` drops the outcome of a
+  tenant purged during its reconciliation.
 
 ## Slice 3: launcher and settings links (1.5 days)
 
@@ -176,6 +183,9 @@ Outcome: proof of the out-of-band argument without a demo stack.
 1. The console reads the application list dynamically (`CONSOLE_APP_<ID>_*`);
    every field keeps a default and a validation rule. Documented in
    `README.md` and `internal/config/doc.go` (slice 1).
-2. The provisioner role also runs outbound sync and observation.
+2. The provisioner role also runs outbound sync and observation. Documented
+   in `README.md` and `internal/cli/doc.go` (slice 2).
 3. `app_tenant_sync`, `app_sync_cursors` and the observation tables carry no
    RLS, like `tenants`, because they hold identifiers and codes only.
+   Documented in migration `000018_app_sync` and
+   `internal/adapter/driven/persistence/doc.go` (slice 2).

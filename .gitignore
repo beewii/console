@@ -1,4 +1,5 @@
 .env
+.conclave*
 .tmp/
 bin/
 node_modules/

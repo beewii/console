@@ -1,0 +1,104 @@
+package httpadapter
+
+import (
+	"github.com/templui/templui/v2/components/alert"
+	"github.com/templui/templui/v2/components/button"
+	"github.com/templui/templui/v2/components/card"
+	"github.com/templui/templui/v2/components/icon"
+)
+
+templ signInPage(state signInState) {
+	@layout("Sign in") {
+		@signInMain(state)
+	}
+}
+templ signInMain(state signInState) {
+	<title>Sign in</title>
+	<main id="main-content" class="flex min-h-screen items-center justify-center bg-zinc-50 px-5 py-10 text-zinc-950">
+		<div class="w-full max-w-sm">
+			@card.Card() {
+				@card.Header() {
+					@card.Title() { Sign in }
+					if len(state.Providers) == 0 {
+						@card.Description() { No identity provider is configured. }
+					} else {
+						@card.Description() { Choose an identity provider to continue. }
+					}
+				}
+				@card.Content() {
+					if state.Error != "" {
+						@alert.Alert(alert.Props{Variant: alert.VariantDestructive, Class: "mb-4"}) {
+							@icon.CircleAlert()
+							@alert.Description() { { state.Error } }
+						}
+					}
+					if len(state.Providers) == 0 {
+						<p class="text-sm leading-6 text-zinc-600">Configure one complete GitHub, Google, or OpenID Connect credential set.</p>
+					} else {
+						<div class="grid gap-3">
+							for _, provider := range state.Providers {
+								<form method="post" action={ "/sign-in/" + provider.ID } hx-boost="false">
+									@button.Button(button.Props{Type: button.TypeSubmit, Class: "w-full"}) { Continue with { provider.Name } }
+								</form>
+							}
+						</div>
+					}
+				}
+			}
+		</div>
+	</main>
+}
+
+templ tenantsPage(state tenantsState) {
+	@layout("Choose a tenant") {
+		@tenantsMain(state)
+	}
+}
+
+templ tenantsMain(state tenantsState) {
+	<title>Choose a tenant</title>
+	<main id="main-content" class="mx-auto max-w-3xl px-5 py-12 text-zinc-950 sm:px-8">
+		<div class="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200 pb-5">
+			<h1 class="text-2xl font-semibold">Choose a tenant</h1>
+			if state.PlatformAdmin {
+				<a class="text-sm font-medium underline underline-offset-4" href="/platform">Platform console</a>
+			}
+		</div>
+		if len(state.Tenants) == 0 {
+			<p class="mt-8 text-zinc-600">No active tenant account is available.</p>
+		} else {
+			<ul class="mt-6 divide-y divide-zinc-200 border-y border-zinc-200">
+				for _, tenant := range state.Tenants {
+					<li class="flex flex-wrap items-center justify-between gap-4 py-4">
+						<div>
+							<p class="font-medium">{ tenant.TenantName }</p>
+							<p class="mt-1 text-sm text-zinc-600">{ tenant.TenantSlug }</p>
+						</div>
+						<form method="post" action={ "/tenants/" + tenant.TenantID + "/select" } hx-boost="false">
+							@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm}) { Open }
+						</form>
+					</li>
+				}
+			</ul>
+		}
+		<form class="mt-8" method="post" action="/sign-out" hx-boost="false">
+			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) { Sign out }
+		</form>
+	</main>
+}
+
+templ authFailurePage(message, returnURL string) {
+	@layout("Sign-in failed") {
+		@authFailureMain(message, returnURL)
+	}
+}
+templ authFailureMain(message, returnURL string) {
+	<title>Sign-in failed</title>
+	<main id="main-content" class="mx-auto max-w-xl px-5 py-16 text-zinc-950 sm:px-8">
+		<h1 class="text-2xl font-semibold">Sign-in could not be completed</h1>
+		<p class="mt-3 leading-7 text-zinc-600">{ message }</p>
+		if returnURL != "" {
+			<p class="mt-8"><a href={ returnURL } class="font-medium underline underline-offset-4 focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">Return to sign-in</a></p>
+		}
+	</main>
+}

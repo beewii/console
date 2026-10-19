@@ -1,0 +1,79 @@
+version: 2
+
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    labels:
+      - dependencies
+    open-pull-requests-limit: 10
+    groups:
+      indirect-minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "github.com/a-h/templ"
+          - "github.com/caarlos0/env/v11"
+          - "github.com/coreos/go-oidc/v3"
+          - "github.com/golang-migrate/migrate/v4"
+          - "github.com/jackc/pgx/v5"
+          - "github.com/markbates/goth"
+          - "github.com/spf13/cobra"
+          - "github.com/templui/templui/v2"
+          - "golang.org/x/oauth2"
+    ignore:
+      - dependency-name: "github.com/a-h/templ"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "github.com/caarlos0/env/v11"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "github.com/coreos/go-oidc/v3"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "github.com/golang-migrate/migrate/v4"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "github.com/jackc/pgx/v5"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "github.com/markbates/goth"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "github.com/spf13/cobra"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "github.com/templui/templui/v2"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "golang.org/x/oauth2"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    labels:
+      - dependencies
+    open-pull-requests-limit: 10
+    groups:
+      all-minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+        patterns:
+          - "*"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels:
+      - dependencies
+    open-pull-requests-limit: 10
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    labels:
+      - dependencies
+    open-pull-requests-limit: 10

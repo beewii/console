@@ -9,7 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	core "github.com/kvitrvn/go-saas/internal/core/webhook"
+	core "github.com/beewii/console/internal/core/webhook"
 )
 
 type WebhookStore struct{ pool *pgxpool.Pool }

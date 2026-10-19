@@ -4,23 +4,23 @@
 -- applying migrations 000004 and 000011. See the deployment section of README.md.
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'go_saas_app') THEN
-        CREATE ROLE go_saas_app LOGIN PASSWORD 'go_saas_app' NOBYPASSRLS;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'console_app') THEN
+        CREATE ROLE console_app LOGIN PASSWORD 'console_app' NOBYPASSRLS;
     ELSE
-        ALTER ROLE go_saas_app LOGIN PASSWORD 'go_saas_app' NOBYPASSRLS;
+        ALTER ROLE console_app LOGIN PASSWORD 'console_app' NOBYPASSRLS;
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'go_saas_provisioner') THEN
-        CREATE ROLE go_saas_provisioner LOGIN PASSWORD 'go_saas_provisioner' NOBYPASSRLS;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'console_provisioner') THEN
+        CREATE ROLE console_provisioner LOGIN PASSWORD 'console_provisioner' NOBYPASSRLS;
     ELSE
-        ALTER ROLE go_saas_provisioner LOGIN PASSWORD 'go_saas_provisioner' NOBYPASSRLS;
+        ALTER ROLE console_provisioner LOGIN PASSWORD 'console_provisioner' NOBYPASSRLS;
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'go_saas_webhook') THEN
-        CREATE ROLE go_saas_webhook LOGIN PASSWORD 'go_saas_webhook' NOBYPASSRLS;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'console_webhook') THEN
+        CREATE ROLE console_webhook LOGIN PASSWORD 'console_webhook' NOBYPASSRLS;
     ELSE
-        ALTER ROLE go_saas_webhook LOGIN PASSWORD 'go_saas_webhook' NOBYPASSRLS;
+        ALTER ROLE console_webhook LOGIN PASSWORD 'console_webhook' NOBYPASSRLS;
     END IF;
-    ALTER ROLE go_saas NOBYPASSRLS;
+    ALTER ROLE console NOBYPASSRLS;
 END $$;
 
-SELECT format('GRANT CONNECT ON DATABASE %I TO go_saas_app, go_saas_provisioner, go_saas_webhook', current_database()) \gexec
-GRANT USAGE ON SCHEMA public TO go_saas_app, go_saas_provisioner, go_saas_webhook;
+SELECT format('GRANT CONNECT ON DATABASE %I TO console_app, console_provisioner, console_webhook', current_database()) \gexec
+GRANT USAGE ON SCHEMA public TO console_app, console_provisioner, console_webhook;

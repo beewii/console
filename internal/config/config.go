@@ -12,10 +12,10 @@ import (
 
 	"github.com/caarlos0/env/v11"
 
-	tenantdomain "github.com/kvitrvn/go-saas/internal/core/tenancy/domain"
+	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
-const Prefix = "GO_SAAS_"
+const Prefix = "CONSOLE_"
 
 type Environment string
 
@@ -36,7 +36,7 @@ type Config struct {
 	PurgePollInterval time.Duration     `env:"PURGE_POLL_INTERVAL" envDefault:"1m"`
 	ResourceOwnership map[string]string `env:"RESOURCE_OWNERSHIP" envDefault:""`
 
-	WebhookDatabaseURL         string        `env:"WEBHOOK_DATABASE_URL" envDefault:"postgres://go_saas_webhook:go_saas_webhook@localhost:5432/go_saas?sslmode=disable"`
+	WebhookDatabaseURL         string        `env:"WEBHOOK_DATABASE_URL" envDefault:"postgres://console_webhook:console_webhook@localhost:5432/console?sslmode=disable"`
 	WebhookCAFile              string        `env:"WEBHOOK_CA_FILE" envDefault:""`
 	WebhookPollInterval        time.Duration `env:"WEBHOOK_POLL_INTERVAL" envDefault:"1s"`
 	WebhookTimeout             time.Duration `env:"WEBHOOK_TIMEOUT" envDefault:"10s"`
@@ -50,9 +50,9 @@ type Config struct {
 	Environment             Environment    `env:"ENVIRONMENT" envDefault:"development"`
 	DeploymentMode          DeploymentMode `env:"DEPLOYMENT_MODE" envDefault:"standalone"`
 	HTTPAddress             string         `env:"HTTP_ADDRESS" envDefault:":8080"`
-	DatabaseURL             string         `env:"DATABASE_URL" envDefault:"postgres://go_saas_app:go_saas_app@localhost:5432/go_saas?sslmode=disable"`
-	DatabaseMigrationURL    string         `env:"DATABASE_MIGRATION_URL" envDefault:"postgres://go_saas:go_saas@localhost:5432/go_saas?sslmode=disable"`
-	ProvisioningDatabaseURL string         `env:"PROVISIONING_DATABASE_URL" envDefault:"postgres://go_saas_provisioner:go_saas_provisioner@localhost:5432/go_saas?sslmode=disable"`
+	DatabaseURL             string         `env:"DATABASE_URL" envDefault:"postgres://console_app:console_app@localhost:5432/console?sslmode=disable"`
+	DatabaseMigrationURL    string         `env:"DATABASE_MIGRATION_URL" envDefault:"postgres://console:console@localhost:5432/console?sslmode=disable"`
+	ProvisioningDatabaseURL string         `env:"PROVISIONING_DATABASE_URL" envDefault:"postgres://console_provisioner:console_provisioner@localhost:5432/console?sslmode=disable"`
 	DatabaseMaxConns        int32          `env:"DATABASE_MAX_CONNS" envDefault:"0"`
 	Automigrate             bool           `env:"DATABASE_AUTO_MIGRATE" envDefault:"true"`
 	LogLevel                slog.Level     `env:"LOG_LEVEL" envDefault:"info"`

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5"
-	"github.com/kvitrvn/go-saas/internal/core/auth/domain"
+	"github.com/beewii/console/internal/core/auth/domain"
 	"time"
 )
 

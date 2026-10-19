@@ -32,7 +32,7 @@ does not use this bootstrap behavior.
 
 ## Host and session rules
 
-`GO_SAAS_BASE_URL`, such as `https://monapp.fr`, is both the shared application
+`CONSOLE_BASE_URL`, such as `https://monapp.fr`, is both the shared application
 origin and the only production OIDC callback origin. Active rows in
 `tenant_domains` identify additional tenant hosts. Unknown, malformed,
 suspended-domain, and suspended-tenant hosts return the same 404.
@@ -78,8 +78,8 @@ organization rows.
 
 ## Deployment ownership
 
-`GO_SAAS_DEPLOYMENT_MODE` supplies ownership defaults: standalone is local,
-managed is control-plane owned. `GO_SAAS_RESOURCE_OWNERSHIP` overrides each
+`CONSOLE_DEPLOYMENT_MODE` supplies ownership defaults: standalone is local,
+managed is control-plane owned. `CONSOLE_RESOURCE_OWNERSHIP` overrides each
 resource type. Standalone can open the mTLS listener for reads before adoption;
 managed and any explicit control-plane ownership require it. Public mutations
 accept only local ownership, provisioning mutations only control-plane ownership.
@@ -108,7 +108,7 @@ owner signs in with the verified invited email, creates organizations in
 Organization roles can be assigned before first login.
 
 The email is informational and contains only a link to
-`GO_SAAS_BASE_URL/sign-in`; there is no invitation token. `first_login_at`
+`CONSOLE_BASE_URL/sign-in`; there is no invitation token. `first_login_at`
 distinguishes invited from accepted accounts.
 
 ## Migration boundary

@@ -1,7 +1,7 @@
 {
-  "display_name": "Go SaaS",
-  "module_path": "github.com/kvitrvn/go-saas",
-  "binary_slug": "go-saas",
-  "env_prefix": "GO_SAAS_",
-  "postgres_identifier": "go_saas"
+  "display_name": "Console",
+  "module_path": "github.com/beewii/console",
+  "binary_slug": "console",
+  "env_prefix": "CONSOLE_",
+  "postgres_identifier": "console"
 }

@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	httpadapter "github.com/kvitrvn/go-saas/internal/adapter/driving/http"
-	authservice "github.com/kvitrvn/go-saas/internal/core/auth/service"
-	platformservice "github.com/kvitrvn/go-saas/internal/core/platform/service"
-	tenantdomain "github.com/kvitrvn/go-saas/internal/core/tenancy/domain"
-	tenantservice "github.com/kvitrvn/go-saas/internal/core/tenancy/service"
+	httpadapter "github.com/beewii/console/internal/adapter/driving/http"
+	authservice "github.com/beewii/console/internal/core/auth/service"
+	platformservice "github.com/beewii/console/internal/core/platform/service"
+	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
+	tenantservice "github.com/beewii/console/internal/core/tenancy/service"
 )
 
 func TestAdminHTTPCreatesTenantAndAccountWithCache(t *testing.T) {

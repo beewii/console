@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/kvitrvn/go-saas/internal/core/tenancy/domain"
-	core "github.com/kvitrvn/go-saas/internal/core/webhook"
+	"github.com/beewii/console/internal/core/tenancy/domain"
+	core "github.com/beewii/console/internal/core/webhook"
 )
 
 type webhookSubscriptions interface {

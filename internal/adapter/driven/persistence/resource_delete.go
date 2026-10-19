@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/kvitrvn/go-saas/internal/core/tenancy/domain"
+	"github.com/beewii/console/internal/core/tenancy/domain"
 )
 
 func lockDomain(ctx context.Context, tx pgx.Tx, hostname string) error {

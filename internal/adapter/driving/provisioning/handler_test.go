@@ -13,9 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	authdomain "github.com/kvitrvn/go-saas/internal/core/auth/domain"
-	tenantdomain "github.com/kvitrvn/go-saas/internal/core/tenancy/domain"
-	tenancyservice "github.com/kvitrvn/go-saas/internal/core/tenancy/service"
+	authdomain "github.com/beewii/console/internal/core/auth/domain"
+	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
+	tenancyservice "github.com/beewii/console/internal/core/tenancy/service"
 )
 
 const (

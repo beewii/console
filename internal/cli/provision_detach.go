@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/kvitrvn/go-saas/internal/adapter/driven/persistence"
-	"github.com/kvitrvn/go-saas/internal/config"
+	"github.com/beewii/console/internal/adapter/driven/persistence"
+	"github.com/beewii/console/internal/config"
 	"github.com/spf13/cobra"
 )
 

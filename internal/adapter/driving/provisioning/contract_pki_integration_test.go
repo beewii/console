@@ -34,11 +34,11 @@ func writeContractFixtures(t *testing.T) string {
 		}
 		return block.Bytes
 	}
-	ca, err := x509.ParseCertificate(readPEM(os.Getenv("GO_SAAS_PROVISIONING_CLIENT_CA_FILE")))
+	ca, err := x509.ParseCertificate(readPEM(os.Getenv("CONSOLE_PROVISIONING_CLIENT_CA_FILE")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := x509.ParsePKCS8PrivateKey(readPEM(os.Getenv("GO_SAAS_TEST_CA_KEY")))
+	key, err := x509.ParsePKCS8PrivateKey(readPEM(os.Getenv("CONSOLE_TEST_CA_KEY")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,12 +46,12 @@ func writeContractFixtures(t *testing.T) string {
 	if !ok {
 		t.Fatal("invalid test CA key")
 	}
-	primary, _ := url.Parse("spiffe://go-saas/contract-test")
-	rate, _ := url.Parse("spiffe://go-saas/contract-rate")
-	wrong, _ := url.Parse("spiffe://go-saas/rejected")
+	primary, _ := url.Parse("spiffe://console/contract-test")
+	rate, _ := url.Parse("spiffe://console/contract-rate")
+	wrong, _ := url.Parse("spiffe://console/rejected")
 	// Keep all private material under the shell-owned directory so signal
 	// cleanup still removes it when the test process cannot run its cleanups.
-	dir, err := os.MkdirTemp(filepath.Dir(os.Getenv("GO_SAAS_TEST_CA_KEY")), "harness-pki-")
+	dir, err := os.MkdirTemp(filepath.Dir(os.Getenv("CONSOLE_TEST_CA_KEY")), "harness-pki-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,11 +113,11 @@ func writeContractFixtures(t *testing.T) string {
 			rejected[variant] = pair
 		}
 	}
-	limit, err := strconv.Atoi(os.Getenv("GO_SAAS_PROVISIONING_RATE_LIMIT_PER_URI"))
+	limit, err := strconv.Atoi(os.Getenv("CONSOLE_PROVISIONING_RATE_LIMIT_PER_URI"))
 	if err != nil || limit < 1 || limit >= 10000 {
 		t.Fatal("invalid fixture rate limit")
 	}
-	window, err := time.ParseDuration(os.Getenv("GO_SAAS_PROVISIONING_RATE_LIMIT_WINDOW"))
+	window, err := time.ParseDuration(os.Getenv("CONSOLE_PROVISIONING_RATE_LIMIT_WINDOW"))
 	if err != nil || window < time.Second || window > time.Minute {
 		t.Fatal("invalid fixture rate window")
 	}

@@ -2,7 +2,7 @@
 
 ## Project and source routing
 
-This repository is a minimal, product-neutral, server-first Go SaaS foundation. It uses Go 1.27.1, PostgreSQL, Cobra, templ, HTMX, and Tailwind CSS.
+This repository is a minimal, product-neutral, server-first Console foundation. It uses Go 1.27.1, PostgreSQL, Cobra, templ, HTMX, and Tailwind CSS.
 
 - Read `README.md` for setup, commands, structure, and runtime behavior.
 - Before changing a package, read its `doc.go`; package documentation is normative.
@@ -14,7 +14,7 @@ This repository is a minimal, product-neutral, server-first Go SaaS foundation. 
 - Make the simplest cohesive change that satisfies the task. Do not create single-use abstractions or speculative error handling for impossible cases. Do not add placeholder users, tenants, roles, generic repositories, job abstractions, or production dependencies not justified by the task.
 - Keep core packages dependent on the standard library and packages from the same bounded context only. Move code to an adapter instead of weakening this boundary to make a change compile.
 - Keep CLI dependencies injected through `cli.Options`; do not introduce hidden globals.
-- Read configuration only from `GO_SAAS_*` variables. Give each field a default and an explicit validation rule.
+- Read configuration only from `CONSOLE_*` variables. Give each field a default and an explicit validation rule.
 - Change the database only through numbered up/down migration pairs embedded from `internal/adapter/driven/persistence/migrations`.
 - Keep HTTP server-rendered and keep every existing middleware protection active for every route.
 - Write idiomatic Go: define narrow interfaces at the consumer, propagate `context.Context`, wrap errors with `%w`, add focused tests, and comment only non-obvious logic.
@@ -48,4 +48,4 @@ Keep detailed formatting policy in the repository tooling and CI rather than dup
 
 ## Review checklist
 
-Review changes for bypassed HTTP protections, drift from the `GO_SAAS_*` prefix, unsafe or incomplete migrations, manual generated-file edits, unjustified dependencies, and accidental product-domain scaffolding. Confirm tests cover the behavior and relevant failure boundaries.
+Review changes for bypassed HTTP protections, drift from the `CONSOLE_*` prefix, unsafe or incomplete migrations, manual generated-file edits, unjustified dependencies, and accidental product-domain scaffolding. Confirm tests cover the behavior and relevant failure boundaries.

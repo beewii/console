@@ -35,14 +35,14 @@ DELETE FROM session_handoffs;
 -- not fail when an operator has already dropped them.
 DO $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'go_saas_app') THEN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'console_app') THEN
         REVOKE ALL ON tenants, tenant_domains, organizations, organization_memberships,
-            users, external_identities, sessions, auth_requests, session_handoffs FROM go_saas_app;
-        REVOKE EXECUTE ON FUNCTION resolve_active_tenant_by_hostname(text) FROM go_saas_app;
+            users, external_identities, sessions, auth_requests, session_handoffs FROM console_app;
+        REVOKE EXECUTE ON FUNCTION resolve_active_tenant_by_hostname(text) FROM console_app;
     END IF;
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'go_saas_provisioner') THEN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'console_provisioner') THEN
         REVOKE ALL ON tenants, tenant_domains, organizations, organization_memberships,
-            users, external_identities, sessions, auth_requests, session_handoffs FROM go_saas_provisioner;
+            users, external_identities, sessions, auth_requests, session_handoffs FROM console_provisioner;
     END IF;
 END $$;
 

@@ -23,17 +23,17 @@ import (
 )
 
 func TestManagedContractAdoptionRestartsPreserveState(t *testing.T) {
-	binary := os.Getenv("GO_SAAS_TEST_APP_BINARY")
+	binary := os.Getenv("CONSOLE_TEST_APP_BINARY")
 	if binary == "" {
 		t.Skip("run make test-contract for the managed fixture")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	pair, err := tls.LoadX509KeyPair(os.Getenv("GO_SAAS_TEST_CLIENT_CERT"), os.Getenv("GO_SAAS_TEST_CLIENT_KEY"))
+	pair, err := tls.LoadX509KeyPair(os.Getenv("CONSOLE_TEST_CLIENT_CERT"), os.Getenv("CONSOLE_TEST_CLIENT_KEY"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	pem, err := os.ReadFile(os.Getenv("GO_SAAS_PROVISIONING_CLIENT_CA_FILE"))
+	pem, err := os.ReadFile(os.Getenv("CONSOLE_PROVISIONING_CLIENT_CA_FILE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,11 +46,11 @@ func TestManagedContractAdoptionRestartsPreserveState(t *testing.T) {
 	env := func(mode string) []string {
 		result := []string{}
 		for _, value := range os.Environ() {
-			if !strings.HasPrefix(value, "GO_SAAS_DEPLOYMENT_MODE=") && !strings.HasPrefix(value, "GO_SAAS_RESOURCE_OWNERSHIP=") {
+			if !strings.HasPrefix(value, "CONSOLE_DEPLOYMENT_MODE=") && !strings.HasPrefix(value, "CONSOLE_RESOURCE_OWNERSHIP=") {
 				result = append(result, value)
 			}
 		}
-		return append(result, "GO_SAAS_DEPLOYMENT_MODE="+mode, "GO_SAAS_RESOURCE_OWNERSHIP=")
+		return append(result, "CONSOLE_DEPLOYMENT_MODE="+mode, "CONSOLE_RESOURCE_OWNERSHIP=")
 	}
 	start := func(mode string) (string, func()) {
 		t.Helper()
@@ -189,7 +189,7 @@ func TestManagedContractAdoptionRestartsPreserveState(t *testing.T) {
 	if adoptedETag != etag {
 		t.Fatal("adoption changed unchanged tenant version")
 	}
-	db, err := sql.Open("pgx", os.Getenv("GO_SAAS_TEST_DATABASE_URL"))
+	db, err := sql.Open("pgx", os.Getenv("CONSOLE_TEST_DATABASE_URL"))
 	if err != nil {
 		t.Fatal(err)
 	}

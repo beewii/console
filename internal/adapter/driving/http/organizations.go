@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 
-	tenantdomain "github.com/kvitrvn/go-saas/internal/core/tenancy/domain"
+	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
 func (h *handler) home(w http.ResponseWriter, r *http.Request) {

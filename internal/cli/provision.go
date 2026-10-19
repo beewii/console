@@ -11,12 +11,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/kvitrvn/go-saas/internal/adapter/driven/persistence"
-	"github.com/kvitrvn/go-saas/internal/config"
-	authdomain "github.com/kvitrvn/go-saas/internal/core/auth/domain"
-	authservice "github.com/kvitrvn/go-saas/internal/core/auth/service"
-	tenantdomain "github.com/kvitrvn/go-saas/internal/core/tenancy/domain"
-	tenantservice "github.com/kvitrvn/go-saas/internal/core/tenancy/service"
+	"github.com/beewii/console/internal/adapter/driven/persistence"
+	"github.com/beewii/console/internal/config"
+	authdomain "github.com/beewii/console/internal/core/auth/domain"
+	authservice "github.com/beewii/console/internal/core/auth/service"
+	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
+	tenantservice "github.com/beewii/console/internal/core/tenancy/service"
 )
 
 type ProvisionRequest struct {

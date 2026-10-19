@@ -115,7 +115,7 @@ it is not an authenticity signature. See [adoption](provisioning-adoption.md).
       `sslmode=verify-full`, and HSTS at the reverse proxy.
 - [ ] Authentication rate limits identify real clients at the trusted edge;
       forwarding headers are accepted only from explicitly trusted proxies.
-- [ ] Identity provider tokens stay out of the database. The foundation stores
+- [ ] Identity provider tokens stay out of the database. The console stores
       only the derived `external_identities` row; anything that persists an access
       or ID token adds a new category of secret to protect and to delete.
 - [ ] The identity provider appears in the processor inventory: it holds the

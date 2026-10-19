@@ -157,12 +157,12 @@ before the control plane sends its acknowledgement.
 
 A product migration replaces `purge_product_resources(kind, scope, target)` to
 delete its own descendants in dependency order within the caller's transaction.
-The foundation implementation has nothing to remove. Keep the fixed search path
+The built-in implementation has nothing to remove. Keep the fixed search path
 and revoke PUBLIC execution. Never make external calls or commit from this hook.
 Unknown product foreign keys make purge fail closed. Tests exercise a real
 product FK, prove rollback, replace the hook and retry successfully. Product
-migrations must restore their previous hook on rollback; refuse foundation
-rollback until dependent product migrations have been removed.
+migrations must restore their previous hook on rollback; refuse rolling back
+console migrations until dependent product migrations have been removed.
 
 ## Logs, backups and rollback
 

@@ -102,7 +102,7 @@ Use the shared PUT/GET/list transport and publish effective changes through
 `persistence.RecordResourceEvent` in the same transaction as the product write.
 The core owns its own use case, port and fact vocabulary; it never imports the
 provisioning adapter or another core context. Keep examples in tests, not in the
-production foundation. Participate in the shared lifecycle write barrier and
+production code. Participate in the shared lifecycle write barrier and
 reject writes to deleted owners through `persistence.RequireLiveResource`.
 Provide product export coverage and the migration-owned transactional purge hook
 as described in [Resource lifecycle](resource-lifecycle.md).

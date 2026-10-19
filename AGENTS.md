@@ -2,8 +2,9 @@
 
 ## Project and source routing
 
-This repository is a minimal, product-neutral, server-first Console foundation. It uses Go 1.27.1, PostgreSQL, Cobra, templ, HTMX, and Tailwind CSS.
+This repository is the Beewii console, the server-first, out-of-band control plane for the Beewii applications that implement App Covenant. It uses Go 1.27.1, PostgreSQL, Cobra, templ, HTMX, and Tailwind CSS.
 
+- Read `docs/vision.md` before any feature work: it states the intent, invariants, and non-goals every change must respect. `docs/roadmap.md` holds the planned slices.
 - Read `README.md` for setup, commands, structure, and runtime behavior.
 - Before changing a package, read its `doc.go`; package documentation is normative.
 - Use `docs/adding-a-vertical-slice.md` for product slices, `docs/authentication.md` before touching authentication or an identity provider, `docs/security-privacy-checklist.md` before introducing personal data, and `docs/background-jobs.md` before adding deferred work. `docs/recipes.md` records other extension decisions.
@@ -13,6 +14,7 @@ This repository is a minimal, product-neutral, server-first Console foundation. 
 - Read a file before modifying it; never edit blind. Do not add documentation comments to code that is outside the task.
 - Make the simplest cohesive change that satisfies the task. Do not create single-use abstractions or speculative error handling for impossible cases. Do not add placeholder users, tenants, roles, generic repositories, job abstractions, or production dependencies not justified by the task.
 - Keep core packages dependent on the standard library and packages from the same bounded context only. Move code to an adapter instead of weakening this boundary to make a change compile.
+- Never put the console on an application's data path. Send applications identifiers, names, slugs, roles, and statuses only, through App Covenant; keep application-specific behavior in configuration and adapters, never in core.
 - Keep CLI dependencies injected through `cli.Options`; do not introduce hidden globals.
 - Read configuration only from `CONSOLE_*` variables. Give each field a default and an explicit validation rule.
 - Change the database only through numbered up/down migration pairs embedded from `internal/adapter/driven/persistence/migrations`.
@@ -48,4 +50,4 @@ Keep detailed formatting policy in the repository tooling and CI rather than dup
 
 ## Review checklist
 
-Review changes for bypassed HTTP protections, drift from the `CONSOLE_*` prefix, unsafe or incomplete migrations, manual generated-file edits, unjustified dependencies, and accidental product-domain scaffolding. Confirm tests cover the behavior and relevant failure boundaries.
+Review changes for bypassed HTTP protections, drift from the `CONSOLE_*` prefix, unsafe or incomplete migrations, manual generated-file edits, unjustified dependencies, data-path or application-content leakage into the console, and application-specific code in core. Confirm tests cover the behavior and relevant failure boundaries.

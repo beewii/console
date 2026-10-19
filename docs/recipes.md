@@ -5,7 +5,7 @@ choose according to its users, risk, and operating model.
 
 ## Authentication
 
-Sign-in, sessions, and identity mapping are already decided: the foundation
+Sign-in, sessions, and identity mapping are already decided: the console
 supports direct GitHub, Google, and generic OpenID Connect providers, described
 in [Authentication](authentication.md). What is left open:
 
@@ -30,7 +30,7 @@ in [Authentication](authentication.md). What is left open:
 
 ## Extend tenancy
 
-The foundation defines a tenant as the customer/isolation boundary and an
+The console defines a tenant as the customer/isolation boundary and an
 organization as a workspace. Accounts belong to tenants and memberships grant
 organization entry. Extend that model deliberately:
 
@@ -61,14 +61,14 @@ slice that must send a message.
 Add a worker only when the first durable business effect must be deferred. Then
 choose its engine in the application: keep PostgreSQL as the source of truth
 with an outbox when task creation must be atomic with a business transaction,
-and do not add a generic jobs API to the foundation.
+and do not add a generic jobs API to the console.
 
 See [Compose background jobs](background-jobs.md) for Asynq and PostgreSQL
 recipes, idempotency, incident recovery, and the worker lifecycle.
 
 ## Observability
 
-The foundation already provides `slog` logs, request IDs, and two health checks.
+The console already provides `slog` logs, request IDs, and two health checks.
 Before adding a platform:
 
 1. define the operational questions it must answer;

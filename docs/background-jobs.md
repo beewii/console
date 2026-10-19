@@ -1,6 +1,6 @@
 # Compose background jobs
 
-The foundation does not choose a job engine. Asynq, a PostgreSQL queue, and
+The console does not choose a job engine. Asynq, a PostgreSQL queue, and
 `LISTEN/NOTIFY` provide different guarantees and should not be hidden behind a
 universal API. Each application adds its first worker and the appropriate
 adapter when a business effect genuinely needs to be deferred.
@@ -85,7 +85,7 @@ business rule.
 The decision depends on volume, expected latency, operational expertise, and
 product guarantees. Make it in the application's composition code: do not add a
 universal `JOB_BACKEND` variable, compile several unused engines, or create a
-generic `jobs` package in the foundation.
+generic `jobs` package in the console.
 
 ### Asynq with a PostgreSQL outbox
 
@@ -195,7 +195,7 @@ Before release, test at least these scenarios:
 To add the first job, start from the application handler and its replay safety,
 define the local business port, write the intent inside the transaction, and
 only then select and compose the adapter. Add migrations, configuration, and
-dependencies for that one engine to the application. The foundation remains
+dependencies for that one engine to the application. The console remains
 minimal, and the domain stays unchanged if the engine evolves.
 
 ## Included access-email worker

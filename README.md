@@ -1,9 +1,17 @@
-# Minimal Console
+# Beewii Console
 
-A server-first Go foundation for tenant-aware SaaS products. It provides a
-Cobra CLI, PostgreSQL row-level security, tenant and organization provisioning,
-direct OAuth/OpenID Connect authentication, templ and HTMX pages, Tailwind CSS,
-HTTP safety middleware, and one explicit CI pipeline.
+The Beewii console is the out-of-band control plane of the Beewii
+applications. People administer tenants, organizations, teams, members and
+rights in one place. The console then configures every application that
+implements App Covenant through idempotent PUTs over mTLS and observes it
+through its event feed. It is never on an application's data path: when the
+console is down, applications keep serving their users. See [Vision](docs/vision.md)
+for the intent and [Roadmap](docs/roadmap.md) for the planned slices.
+
+It is a server-first Go application with a Cobra CLI, PostgreSQL row-level
+security, tenant and organization provisioning, direct OAuth/OpenID Connect
+authentication, templ and HTMX pages, Tailwind CSS, HTTP safety middleware,
+and one explicit CI pipeline.
 
 A tenant is the customer, configuration, and isolation boundary. An
 organization is a workspace inside one tenant. Accounts, organizations, and
@@ -18,6 +26,9 @@ Scheduled resource deletion requires retention and an explicit export receipt
 before the worker purges data; see [Resource lifecycle](docs/resource-lifecycle.md).
 
 ## Use this repository as a template
+
+This template tooling predates the product identity and is removed by slice 0
+of the [Roadmap](docs/roadmap.md).
 
 Run `make rename` from a clean worktree. The command previews and rewrites the
 display name, Go module, binary and command slug, `CONSOLE_` prefix, PostgreSQL
@@ -705,7 +716,7 @@ a maintenance operation and prefer a forward fix after production writes.
 See [Security maintenance](docs/security-maintenance.md), the
 [security and GDPR checklist](docs/security-privacy-checklist.md), and
 [Add a vertical slice](docs/adding-a-vertical-slice.md) before extending the
-foundation.
+console.
 
 
 ## Managed webhooks

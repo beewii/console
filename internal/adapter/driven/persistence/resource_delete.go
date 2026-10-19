@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/beewii/console/internal/core/tenancy/domain"
+	"github.com/jackc/pgx/v5"
 )
 
 func lockDomain(ctx context.Context, tx pgx.Tx, hostname string) error {

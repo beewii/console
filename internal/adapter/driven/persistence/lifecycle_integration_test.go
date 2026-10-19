@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/beewii/console/internal/adapter/driven/persistence/migrations"
 	auth "github.com/beewii/console/internal/core/auth/domain"
 	platform "github.com/beewii/console/internal/core/platform/domain"
 	"github.com/beewii/console/internal/core/tenancy/domain"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestResourceLifecycleRetentionExportAndPurge(t *testing.T) {

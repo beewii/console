@@ -25,17 +25,6 @@ tenant-specific identity provider or background-job abstraction is included.
 Scheduled resource deletion requires retention and an explicit export receipt
 before the worker purges data; see [Resource lifecycle](docs/resource-lifecycle.md).
 
-## Use this repository as a template
-
-This template tooling predates the product identity and is removed by slice 0
-of the [Roadmap](docs/roadmap.md).
-
-Run `make rename` from a clean worktree. The command previews and rewrites the
-display name, Go module, binary and command slug, `CONSOLE_` prefix, PostgreSQL
-database and role names, local URLs, and documentation. It does not rename the
-repository root or generated/dependency files. Review the resulting diff and
-run `make setup && make verify`.
-
 ## Local development
 
 Requirements are Go 1.27.1, Node.js 24, Docker with Compose, Bash, and Make.
@@ -108,7 +97,6 @@ Common Make targets:
 
 ```sh
 make tools
-make rename
 make up
 make roles
 make down
@@ -239,7 +227,7 @@ generated templ or compiled CSS.
 
 ## Database roles and configuration
 
-Fixed template role names are rewritten by `make rename`:
+The database role names are fixed:
 
 - `console` owns and runs migrations;
 - `console_app` runs the public data plane and is `NOBYPASSRLS`;

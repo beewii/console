@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/beewii/console/internal/core/auth/domain"
+	"github.com/jackc/pgx/v5"
 )
 
 func (s *SessionStore) RevokePrincipalSessions(ctx context.Context, claims domain.LogoutClaims) error {

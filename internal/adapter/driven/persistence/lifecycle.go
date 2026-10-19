@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/beewii/console/internal/core/tenancy/domain"
 	"github.com/beewii/console/internal/core/tenancy/service"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type LifecycleStore struct{ pool *pgxpool.Pool }

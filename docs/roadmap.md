@@ -1,6 +1,6 @@
 # Roadmap: the control plane by functional slice
 
-Status: plan, 2026-10-19. No slice is implemented yet.
+Status: plan, 2026-10-19. Slice 0 is implemented.
 
 This plan brings the control-plane capabilities of [Vision](vision.md) into the
 console. `../demo/console-demo` (`docs/demo.md`, slices 2, 3, 6, 8 and 10) is

@@ -5,8 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/jackc/pgx/v5"
 	"github.com/beewii/console/internal/core/auth/domain"
+	"github.com/jackc/pgx/v5"
 	"time"
 )
 

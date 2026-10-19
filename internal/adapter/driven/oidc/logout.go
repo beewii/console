@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	coreoidc "github.com/coreos/go-oidc/v3/oidc"
 	"github.com/beewii/console/internal/core/auth/domain"
+	coreoidc "github.com/coreos/go-oidc/v3/oidc"
 )
 
 const logoutEvent = "http://schemas.openid.net/event/backchannel-logout"

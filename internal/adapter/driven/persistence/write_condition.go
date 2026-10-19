@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/beewii/console/internal/core/tenancy/domain"
+	"github.com/jackc/pgx/v5"
 )
 
 // The caller acquires scope locks first. FOR UPDATE also serializes with local

@@ -18,11 +18,7 @@ LDFLAGS := -s -w \
 	-X main.commit=$(COMMIT) \
 	-X main.date=$(BUILD_DATE)
 
-.PHONY: setup tools dev up down roles run-with-env generate assets fmt vet lint architecture vuln test test-integration test-contract build build-server docker-build verify rename
-
-rename:
-	@test -z "$(strip $(MODULE))" || { echo "make rename no longer accepts MODULE; run it without arguments"; exit 1; }
-	./scripts/rename.sh
+.PHONY: setup tools dev up down roles run-with-env generate assets fmt vet lint architecture vuln test test-integration test-contract build build-server docker-build verify
 
 setup: .env
 	$(GO) mod download

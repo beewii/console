@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -27,7 +28,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/beewii/console/internal/adapter/driven/persistence"
 	"github.com/beewii/console/internal/config"
@@ -298,6 +299,33 @@ func TestApplicationsKeepServingWhileTheConsoleIsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// observed reports whether the observer has read past the tenant's last
+	// sync, completed after since and after the last observation restart.
+	observed := func(since time.Time) bool {
+		var ready bool
+		err := provisioner.QueryRow(ctx, `SELECT s.completed_at > greatest(c.restarted_at, $2) AND c.observed_until > s.completed_at
+			FROM app_tenant_sync s JOIN app_event_cursors c USING (app_id) WHERE s.app_id = 'covered' AND s.tenant_id = $1`, tenantID, since).Scan(&ready)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("read observation progress: %v", err)
+		}
+		return ready
+	}
+	external := func() *time.Time {
+		var at *time.Time
+		err := provisioner.QueryRow(ctx, `SELECT external_at FROM app_tenant_observation WHERE app_id = 'covered' AND tenant_id = $1`, tenantID).Scan(&at)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("read observation: %v", err)
+		}
+		return at
+	}
+	databaseNow := func() time.Time {
+		var now time.Time
+		if err := provisioner.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+			t.Fatal(err)
+		}
+		return now
+	}
+
 	// The worker provisions the tenant.
 	stop := startWorker(t, cfg)
 	eventually(t, "the application holds the tenant and its owner", func() bool {
@@ -307,18 +335,13 @@ func TestApplicationsKeepServingWhileTheConsoleIsDown(t *testing.T) {
 	})
 	// Stopping before the observer has read the events of these writes would
 	// leave them to a restart that no longer knows their request IDs.
-	eventually(t, "the console observes its sync", func() bool {
-		var ready bool
-		_ = provisioner.QueryRow(ctx, `SELECT s.completed_at > c.restarted_at AND c.observed_until > s.completed_at
-			FROM app_tenant_sync s JOIN app_event_cursors c USING (app_id) WHERE s.app_id = 'covered' AND s.tenant_id = $1`, tenantID).Scan(&ready)
-		return ready
-	})
+	eventually(t, "the console observes its sync", func() bool { return observed(time.Time{}) })
 	stop()
 
 	// With the console's worker down, a member added in the console stays
 	// pending, and the application keeps serving the state it already has.
+	// stop has returned, so no write of the console can still be in flight.
 	addMember(pendingID, "pending@resilient.test")
-	time.Sleep(500 * time.Millisecond)
 	if _, provisioned := application.unit(tenantPath + "/members/" + pendingID); provisioned {
 		t.Fatal("a member reached the application while the worker was stopped")
 	}
@@ -333,9 +356,11 @@ func TestApplicationsKeepServingWhileTheConsoleIsDown(t *testing.T) {
 		member, ok := application.unit(tenantPath + "/members/" + pendingID)
 		return ok && member["email"] == "pending@resilient.test" && member["status"] == "active"
 	})
+	eventually(t, "the console observes the restart's sync", func() bool { return observed(time.Time{}) })
 
 	// With the restart's full pass done, a later member can only arrive
 	// through the change feed, the full interval being an hour.
+	before := databaseNow()
 	addMember(laterID, "later@resilient.test")
 	eventually(t, "a later member arrives through the change feed", func() bool {
 		_, ok := application.unit(tenantPath + "/members/" + laterID)
@@ -343,20 +368,15 @@ func TestApplicationsKeepServingWhileTheConsoleIsDown(t *testing.T) {
 	})
 
 	// The console observed its own writes without taking them for drift.
-	readExternal := func(pool *pgxpool.Pool) (observed bool, external *time.Time) {
-		_ = pool.QueryRow(ctx, `SELECT true, external_at FROM app_tenant_observation WHERE app_id = 'covered' AND tenant_id = $1`, tenantID).Scan(&observed, &external)
-		return observed, external
-	}
-	eventually(t, "the console observes the tenant", func() bool { observed, _ := readExternal(provisioner); return observed })
-	if _, external := readExternal(provisioner); external != nil {
-		t.Fatalf("the console's own writes were taken for drift at %v", external)
+	eventually(t, "the console observes the later member's sync", func() bool { return observed(before) })
+	if at := external(); at != nil {
+		t.Fatalf("the console's own writes were taken for drift at %v", at)
 	}
 
 	// A change made in the application is taken for drift and reconciled.
 	application.change(tenantPath+"/members/"+laterID, map[string]string{"email": "changed@elsewhere.test", "tenant_role": "member", "status": "active"}, "fedcba9876543210fedcba9876543210")
 	eventually(t, "the external change is flagged and reconciled", func() bool {
 		member, _ := application.unit(tenantPath + "/members/" + laterID)
-		_, external := readExternal(provisioner)
-		return external != nil && member["email"] == "later@resilient.test"
+		return external() != nil && member["email"] == "later@resilient.test"
 	})
 }

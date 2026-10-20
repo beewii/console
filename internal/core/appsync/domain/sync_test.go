@@ -244,3 +244,21 @@ func TestStatusOf(t *testing.T) {
 		t.Errorf("attempted only = %+v", s)
 	}
 }
+
+func TestStaleLeavesTheChildrenOfAnOrganizationThatIsNotActive(t *testing.T) {
+	snapshot := TenantSnapshot{ID: "t1", Slug: "acme", Status: "active", Organizations: []Organization{
+		{ID: "live", Status: "active"}, {ID: "paused", Status: "suspended"},
+	}}
+	base := "/v1/tenants/t1/organizations/"
+	active := map[string]string{"role": "owner", "status": "active"}
+	held := []Resource{
+		{Path: base + "purged", ID: "purged", Representation: map[string]string{"slug": "old", "name": "Old", "status": "active"}},
+		{Path: base + "purged/members/last-owner", ID: "last-owner", Representation: active},
+		{Path: base + "paused/members/removed", ID: "removed", Representation: active},
+		{Path: base + "live/members/removed", ID: "removed", Representation: active},
+	}
+	want := []string{base + "purged", base + "live/members/removed"}
+	if got := paths(Stale(snapshot, testApp, held)); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("paths = %v\nwant    %v", got, want)
+	}
+}

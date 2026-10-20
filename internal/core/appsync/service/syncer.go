@@ -408,11 +408,13 @@ func (s *Syncer) consoleFailure(ctx context.Context, tenantID string, err error)
 // release the value it needs, as when an email moves from one member to
 // another; a conflict left after the rounds is reported. While a write is
 // rejected or in conflict, a parent_not_found is most likely its child and is
-// skipped. Any other transient or application-wide failure is returned at
-// once, so the tenant is retried.
+// set aside; once every conflict is resolved and nothing was rejected, the
+// set-aside writes are sent again, so the tenant is only recorded as synced
+// when they arrive. Any other transient or application-wide failure is
+// returned at once, so the tenant is retried.
 func (s *Syncer) put(ctx context.Context, writes []domain.Write) error {
 	var rejected error
-	var deferred []domain.Write
+	var deferred, orphans []domain.Write
 	conflicts := map[string]error{}
 	send := func(write domain.Write) error {
 		err := s.retry(ctx, func() error { return s.client.Put(ctx, s.app, write) })
@@ -431,6 +433,7 @@ func (s *Syncer) put(ctx context.Context, writes []domain.Write) error {
 				s.logger.WarnContext(ctx, "application rejected another tenant write", "code", domain.CodeOf(err))
 			}
 		case (rejected != nil || len(conflicts) > 0) && domain.ParentMissing(err) && ctx.Err() == nil:
+			orphans = append(orphans, write)
 		default:
 			return err
 		}
@@ -462,7 +465,13 @@ func (s *Syncer) put(ctx context.Context, writes []domain.Write) error {
 			return err
 		}
 	}
-	return nil
+	for _, write := range orphans {
+		// Nothing is pending any more, so a failure is returned as it is.
+		if err := send(write); err != nil {
+			return err
+		}
+	}
+	return rejected
 }
 
 // retry repeats one request after a 429, waiting the delay the application

@@ -14,7 +14,9 @@
 // lists the tenant's organizations and members and the child collections of
 // every organization either side has, and suspends every active item the
 // console no longer declares (domain.Stale), even when a write of the plan was
-// rejected; a list whose parent is missing holds nothing. Organizations and
+// rejected; a list whose parent is missing holds nothing. Children of an
+// organization the console does not declare active are left alone: they grant
+// no access, and suspending a last owner membership is always refused. Organizations and
 // members are never removed before their deleted status has been sent. A
 // console failure before any write is recorded as console_error. The Syncer follows the change feed between
 // full passes and only checkpoints after every touched tenant was handled.
@@ -29,8 +31,8 @@
 // rate-limit window still completes. A rejected write never stops the
 // tenant's other writes; a write refused with a conflict is retried after them,
 // in rounds while one makes progress, which lets an email move between
-// members, and a parent_not_found that follows a rejection is taken as its
-// consequence. The first rejection is recorded on the tenant and retried by
+// members, and a parent_not_found that follows a rejection is set aside and
+// sent again once every conflict is resolved. The first rejection is recorded on the tenant and retried by
 // the next full pass. An owner transfer combined
 // with an email move between the same two members can still be refused by an
 // application's last-owner rule; it shows as an error on the platform page and

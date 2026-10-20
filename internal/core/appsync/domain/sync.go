@@ -227,15 +227,32 @@ type Resource struct {
 // that Plan no longer declares, such as a membership removed in the console or
 // an organization or member of a purged tenant whose UUID was provisioned
 // again. The representation is sent back unchanged except for its status.
+//
+// Children of an organization are suspended only while the console declares
+// that organization active. Below a suspended, deleted or purged organization
+// they grant no access, and the applications refuse to suspend its last owner
+// membership whatever the organization's status: trying would be rejected on
+// every pass and hold the tenant's purges back forever. Should the
+// organization become active again, the next sync suspends them.
 func Stale(snapshot TenantSnapshot, app App, held []Resource) []Write {
 	declared := make(map[string]struct{})
 	for _, write := range Plan(snapshot, app, Hosts{}) {
 		declared[write.Path] = struct{}{}
 	}
+	activeOrganizations := make(map[string]bool, len(snapshot.Organizations))
+	for _, organization := range snapshot.Organizations {
+		activeOrganizations[organization.ID] = organization.Status == ResourceActive
+	}
+	organizations := tenantPath(snapshot.ID) + "/organizations/"
 	var writes []Write
 	for _, resource := range held {
 		if _, ok := declared[resource.Path]; ok || resource.Representation["status"] != ResourceActive {
 			continue
+		}
+		if rest, ok := strings.CutPrefix(resource.Path, organizations); ok {
+			if organizationID, _, child := strings.Cut(rest, "/"); child && !activeOrganizations[organizationID] {
+				continue
+			}
 		}
 		body := maps.Clone(resource.Representation)
 		body["status"] = ResourceSuspended

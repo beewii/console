@@ -902,10 +902,15 @@ func TestReusedTenantUUIDSuspendsThePreviousIncarnation(t *testing.T) {
 	if err := syncer.reconcile(context.Background(), "a"); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{old, tenantPath + "/members/ghost", old + "/members/ghost"} {
+	for _, path := range []string{old, tenantPath + "/members/ghost"} {
 		if writer.bodies[path]["status"] != "suspended" {
 			t.Errorf("%s = %v, want suspended", path, writer.bodies[path])
 		}
+	}
+	// The old organization is suspended, so its memberships grant nothing; its
+	// last owner membership could not be suspended anyway.
+	if _, written := writer.bodies[old+"/members/ghost"]; written {
+		t.Errorf("membership below the retired organization was written: %v", writer.bodies[old+"/members/ghost"])
 	}
 	if body := writer.bodies[tenantPath+"/members/ghost"]; body["email"] != "ghost@a.test" || body["display_name"] != "Ghost" {
 		t.Errorf("ghost body = %v, want its representation kept", body)
@@ -973,6 +978,44 @@ func TestRejectedWriteDoesNotStopTheRestOfThePlan(t *testing.T) {
 		t.Fatalf("a later suspension was not sent: puts = %v", writer.puts)
 	}
 	if !slices.Equal(store.records, []record{{"a", "invalid_representation"}}) {
+		t.Fatalf("records = %v", store.records)
+	}
+}
+
+type releasingWriter struct {
+	emailWriter
+}
+
+// Put refuses a membership while its member is not stored, as an application
+// refuses a child whose parent write failed.
+func (r *releasingWriter) Put(ctx context.Context, app domain.App, write domain.Write) error {
+	r.mu.Lock()
+	_, memberStored := r.bodies["/v1/tenants/a/members/newcomer"]
+	r.mu.Unlock()
+	if strings.HasSuffix(write.Path, "/members/newcomer") && strings.Contains(write.Path, "/organizations/") && !memberStored {
+		return &domain.RequestError{Code: "parent_not_found", Status: http.StatusNotFound}
+	}
+	return r.emailWriter.Put(ctx, app, write)
+}
+
+func TestChildSetAsideDuringAConflictIsSentOnceItResolves(t *testing.T) {
+	snapshot := tenant("a")
+	snapshot.Organizations = []domain.Organization{{ID: "o1", Slug: "home", Name: "Home", Status: "active"}}
+	snapshot.Members = append(snapshot.Members,
+		domain.Member{ID: "newcomer", Email: "x@a.test", TenantRole: "member", Status: "active"},
+		domain.Member{ID: "previous", Email: "y@a.test", TenantRole: "member", Status: "active"},
+	)
+	snapshot.Memberships = []domain.Membership{{OrganizationID: "o1", MemberID: "newcomer", Role: "member", Status: "active"}}
+	writer := &releasingWriter{emailWriter{fakeWriter: fakeWriter{contract: "0.1.0-draft.2"}, holder: map[string]string{"x@a.test": "/v1/tenants/a/members/previous"}}}
+	store := &fakeStore{}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": snapshot}}, &fakeFeed{}, store, writer)
+	if err := syncer.reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if writer.bodies["/v1/tenants/a/organizations/o1/members/newcomer"]["status"] != "active" {
+		t.Fatalf("membership set aside was never sent: puts = %v", writer.puts)
+	}
+	if !slices.Equal(store.records, []record{{"a", ""}}) {
 		t.Fatalf("records = %v", store.records)
 	}
 }

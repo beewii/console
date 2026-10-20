@@ -132,8 +132,11 @@ Suspending in the console suspends in every application.
   `000018` refuses while a suspension is undelivered.
 - A rejected write never stops the tenant's other writes. A write refused with
   `conflict` is retried after them, in rounds while a round makes progress; a
-  `parent_not_found` that follows a rejection is taken as its consequence. The
-  first rejection is recorded and stale suspensions are still sent.
+  `parent_not_found` that follows a rejection is set aside and sent again once
+  the conflicts are resolved. The first rejection is recorded and stale
+  suspensions are still sent, except below an organization the console does
+  not declare active: applications refuse to suspend its last owner
+  membership, and its children grant no access.
 - A deleted tenant's application hostnames are suspended before its purge, so
   a purged UUID provisioned again under another slug finds its old host
   suspended.

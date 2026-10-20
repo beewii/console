@@ -434,6 +434,12 @@ func TestAppSyncStoreAppliesEventPagesAtomically(t *testing.T) {
 	if cursor, found, err := store.EventCursor(ctx, "chat"); err != nil || !found || cursor != "c1" {
 		t.Fatalf("event cursor = %q %v %v", cursor, found, err)
 	}
+	if until, err := appStore.ObservedUntil(ctx); err != nil || until["chat"].IsZero() {
+		t.Fatalf("observed until = %v %v", until, err)
+	}
+	if _, _, err := appStore.EventCursor(ctx, "chat"); err == nil {
+		t.Fatal("application role read the opaque event cursor")
+	}
 	observations, err := appStore.TenantObservations(ctx, []string{tenant.ID, unknown})
 	if err != nil || len(observations) != 1 {
 		t.Fatalf("observations = %+v, %v", observations, err)

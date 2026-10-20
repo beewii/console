@@ -211,8 +211,12 @@ state.
   after a restart the events of earlier writes read as external once. The
   observer runs under the syncer's lease and applies each page with its
   checkpoint in one transaction. `app_tenant_observation` also keeps
-  `observed_at` and `external_at`, in database time. The launcher badge shows
-  `ready` once synced and observed, and the link still opens once synced.
+  `observed_at` and `external_at`, in database time. A tenant counts as
+  observed once one of its events is read back or the observer has read the
+  feed past its last successful sync, so tenants synced before observation
+  started, and syncs that changed nothing, are ready too; the feed's end is
+  captured before a lease's first write. The launcher badge shows `ready` once
+  synced and observed, and the link still opens once synced.
   Drift does not yet take each family's write authority into account; that
   comes with restricting writes to the families an application declares
   `control_plane`.

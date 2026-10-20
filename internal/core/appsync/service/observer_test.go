@@ -99,3 +99,57 @@ func TestSentRequestsForgetExpiredIDs(t *testing.T) {
 		t.Fatal("expired ID still remembered")
 	}
 }
+
+func TestSentRequestsKeepTheRecentGenerationAtTheCap(t *testing.T) {
+	sent := newSentRequests()
+	first := sent.issue()
+	for range maxSentRequests {
+		sent.issue()
+	}
+	if !sent.has(first) {
+		t.Fatal("an ID of the previous generation was forgotten")
+	}
+	last := ""
+	for range maxSentRequests {
+		last = sent.issue()
+	}
+	if sent.has(first) || !sent.has(last) {
+		t.Fatal("generations did not rotate")
+	}
+	if len(sent.current)+len(sent.previous) > 2*maxSentRequests {
+		t.Fatalf("remembered %d IDs", len(sent.current)+len(sent.previous))
+	}
+}
+
+type orderedWriter struct {
+	fakeWriter
+	putsAtCursor chan int
+}
+
+func (o *orderedWriter) EventCursor(ctx context.Context, app domain.App) (string, error) {
+	o.mu.Lock()
+	puts := len(o.puts)
+	o.mu.Unlock()
+	select {
+	case o.putsAtCursor <- puts:
+	default:
+	}
+	return o.fakeWriter.EventCursor(ctx, app)
+}
+
+func TestEventCursorIsCapturedBeforeTheFirstWrite(t *testing.T) {
+	store := &fakeStore{}
+	writer := &orderedWriter{fakeWriter: fakeWriter{contract: "0.1.0-draft.2", feedEnd: "c0"}, putsAtCursor: make(chan int, 1)}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{position: 1}, store, writer)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = syncer.Run(ctx) }()
+	select {
+	case puts := <-writer.putsAtCursor:
+		if puts != 0 {
+			t.Fatalf("the cursor was captured after %d writes", puts)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the event cursor was never captured")
+	}
+}

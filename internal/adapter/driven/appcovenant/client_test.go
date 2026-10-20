@@ -422,7 +422,9 @@ func TestEventCursorAndPages(t *testing.T) {
 			queries <- r.URL.RawQuery
 			_, _ = w.Write([]byte(`{"items":[` +
 				`{"specversion":"1.0","id":"e1","source":"https://x.test","type":"member.updated.v1","time":"2026-10-20T10:00:00.123456Z","sequence":"7","requestid":"0123456789abcdef0123456789abcdef","data":{"resource_type":"member","key":{"tenant_id":"` + memberA + `","member_id":"` + memberB + `"},"etag":"W/\"1\""}},` +
-				`{"type":"tenant.updated.v1","time":"2026-10-20T10:00:01Z","requestid":"x","data":{"key":{"tenant_id":"../x"}}}` +
+				`{"type":"tenant.updated.v1","time":"2026-10-20T10:00:01Z","requestid":"x","data":{"key":{"tenant_id":"../x"}}},` +
+				`{"type":"tenant.updated.v1","time":"yesterday","data":{"key":{"tenant_id":"` + memberA + `"}}},` +
+				`{"type":"tenant.updated.v1","time":"2026-10-20T10:00:02Z","data":{"key":{"tenant_id":7}}}` +
 				`],"next_cursor":"c1","has_more":true}`))
 		}
 	}), authority{})
@@ -431,7 +433,9 @@ func TestEventCursorAndPages(t *testing.T) {
 		t.Fatalf("cursor = %q, %v", cursor, err)
 	}
 	page, err := client.Events(context.Background(), app, cursor)
-	if err != nil || page.Next != "c1" || !page.HasMore || len(page.Events) != 2 {
+	// The event with an undecodable time is skipped; a non-string tenant
+	// keeps no tenant.
+	if err != nil || page.Next != "c1" || !page.HasMore || len(page.Events) != 3 || page.Events[2].TenantID != "" {
 		t.Fatalf("page = %+v, %v", page, err)
 	}
 	if query := <-queries; query != "cursor=c0&limit=100" {

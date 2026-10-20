@@ -374,3 +374,26 @@ func (s *AppSyncStore) TenantObservations(ctx context.Context, tenantIDs []strin
 	}
 	return observations, nil
 }
+
+// ObservedUntil reads when each application's observer last checkpointed its
+// feed, in database time like the sync records.
+func (s *AppSyncStore) ObservedUntil(ctx context.Context) (map[string]time.Time, error) {
+	rows, err := s.pool.Query(ctx, `SELECT app_id, updated_at FROM app_event_cursors`)
+	if err != nil {
+		return nil, fmt.Errorf("query observation progress: %w", err)
+	}
+	defer rows.Close()
+	until := map[string]time.Time{}
+	for rows.Next() {
+		var appID string
+		var at time.Time
+		if err := rows.Scan(&appID, &at); err != nil {
+			return nil, fmt.Errorf("scan observation progress: %w", err)
+		}
+		until[appID] = at
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read observation progress: %w", err)
+	}
+	return until, nil
+}

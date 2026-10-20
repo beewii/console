@@ -59,8 +59,10 @@
 // ApplyEvents records a page's observations and moves the event cursor of
 // migration 000019 in one transaction, with database times so that drift
 // compares with snapshot times; observations of tenants the console does not
-// have are dropped. Like 000018, these tables hold identifiers, times and
-// event types only and carry no row-level security.
+// have are dropped. ObservedUntil reads each cursor's checkpoint time, which
+// the application role may read without the opaque cursor. Like 000018, these
+// tables hold identifiers, times and event types only and carry no row-level
+// security.
 // A snapshot's ReadAt is read under the shared lifecycle lock before the
 // snapshot itself, so every deletion stamped earlier is in it. The purge hook
 // of migration 000018 raises P7520 while an application holding the tenant has

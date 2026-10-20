@@ -291,8 +291,11 @@ type and time and when it was observed, never an event's content. Every write
 carries a request ID the console issued, which the application stamps on the
 resulting event; an event with another request ID is a change the console did
 not make. The tenant then shows `Drift` and is reconciled at once, and the drift
-ends when that succeeds. A tenant is ready in an application once it has been
-synced there and observed at least once; the launcher shows `ready` only then.
+ends when that succeeds. Request IDs live in the worker's memory, so after a
+restart or a lease moving to another worker the events of earlier writes read
+as external once. A tenant is ready in an application once it has been synced
+there and observed: one of its events was read back, or the observer has read
+the feed past its last successful sync. The launcher shows `ready` only then.
 An expired cursor resumes from the current end of the feed: observation
 misses those events, but full passes still reconcile every tenant.
 

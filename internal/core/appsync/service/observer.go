@@ -2,8 +2,6 @@ package service
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"sync"
@@ -16,53 +14,48 @@ const (
 	// sentRequestTTL keeps a write's request ID long enough for its event to
 	// be read back, even behind a backlog.
 	sentRequestTTL = time.Hour
-	// maxSentRequests bounds the memory of request IDs; past it, expired IDs
-	// are dropped, then all of them if needed. A forgotten ID makes its event
-	// read as external, which only costs a reconciliation.
-	maxSentRequests = 100000
+	// maxSentRequests bounds each of the two generations of request IDs.
+	maxSentRequests = 50000
 	// externalBuffer bounds the tenants waiting for a reconciliation after an
 	// external change; a full buffer drops them for the next full pass.
 	externalBuffer = 1000
 )
 
-// sentRequests remembers the request IDs of recent writes. A restart forgets
-// them, so events of earlier writes read as external once.
+// sentRequests remembers the request IDs of recent writes in two
+// generations: a full current generation becomes the previous one, so the
+// most recent IDs are always kept. Only an ID two generations old is
+// forgotten, and its event then reads as external, which costs one
+// reconciliation. A restart, or a lease that moves to another worker, starts
+// empty, with the same effect once for the earlier writes.
 type sentRequests struct {
-	mu  sync.Mutex
-	ids map[string]time.Time
-	now func() time.Time
+	mu                sync.Mutex
+	current, previous map[string]time.Time
+	now               func() time.Time
 }
 
 func newSentRequests() *sentRequests {
-	return &sentRequests{ids: map[string]time.Time{}, now: time.Now}
+	return &sentRequests{current: map[string]time.Time{}, previous: map[string]time.Time{}, now: time.Now}
 }
 
-// issue returns a new random request ID, 32 lowercase hexadecimal characters
-// as the contract requires, and remembers it.
+// issue returns a new request ID and remembers it.
 func (r *sentRequests) issue() string {
-	var raw [16]byte
-	_, _ = rand.Read(raw[:])
-	id := hex.EncodeToString(raw[:])
+	id := domain.NewRequestID()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.ids) >= maxSentRequests {
-		for known, at := range r.ids {
-			if r.now().Sub(at) > sentRequestTTL {
-				delete(r.ids, known)
-			}
-		}
-		if len(r.ids) >= maxSentRequests {
-			clear(r.ids)
-		}
+	if len(r.current) >= maxSentRequests {
+		r.previous, r.current = r.current, make(map[string]time.Time, maxSentRequests)
 	}
-	r.ids[id] = r.now()
+	r.current[id] = r.now()
 	return id
 }
 
 func (r *sentRequests) has(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	at, ok := r.ids[id]
+	at, ok := r.current[id]
+	if !ok {
+		at, ok = r.previous[id]
+	}
 	return ok && r.now().Sub(at) <= sentRequestTTL
 }
 
@@ -134,6 +127,18 @@ func (s *Syncer) observeOnce(ctx context.Context) (time.Duration, error) {
 		return 0, nil
 	}
 	return s.poll, nil
+}
+
+// startObservation captures the end of the feed unless a cursor is stored.
+func (s *Syncer) startObservation(ctx context.Context) error {
+	_, found, err := s.store.EventCursor(ctx, s.app.ID)
+	if err != nil {
+		return fmt.Errorf("read event cursor: %w", err)
+	}
+	if found {
+		return nil
+	}
+	return s.restartObservation(ctx)
 }
 
 // restartObservation captures the current end of the feed as the cursor.

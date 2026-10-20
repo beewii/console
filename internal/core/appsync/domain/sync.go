@@ -362,7 +362,9 @@ type TenantAppStatus struct {
 	LastEventType string
 	LastEventAt   time.Time
 	// Ready reports that the tenant has been synced into the application and
-	// observed there at least once.
+	// observed there: an event of the tenant was read back, or the observer
+	// has read the feed past the tenant's last successful sync, so whatever
+	// that sync changed has been seen.
 	Ready bool
 	// Drift reports a change the console did not make, observed after its
 	// last successful sync: the application differs from the console until
@@ -371,8 +373,9 @@ type TenantAppStatus struct {
 }
 
 // StatusOf turns a recorded outcome and observation into a displayed status;
-// a missing record is pending.
-func StatusOf(app App, record TenantSync, found bool, observation TenantObservation) TenantAppStatus {
+// a missing record is pending. observedUntil is when the application's
+// observer last checkpointed its feed, zero before it ever has.
+func StatusOf(app App, record TenantSync, found bool, observation TenantObservation, observedUntil time.Time) TenantAppStatus {
 	status := TenantAppStatus{AppID: app.ID, AppName: app.Name, State: SyncPending, LastEventType: observation.LastEventType, LastEventAt: observation.LastEventAt}
 	switch {
 	case !found:
@@ -381,7 +384,7 @@ func StatusOf(app App, record TenantSync, found bool, observation TenantObservat
 	case !record.SyncedAt.IsZero():
 		status.State, status.SyncedAt = SyncSynced, record.SyncedAt
 	}
-	status.Ready = !status.SyncedAt.IsZero() && !observation.ObservedAt.IsZero()
+	status.Ready = !status.SyncedAt.IsZero() && (!observation.ObservedAt.IsZero() || observedUntil.After(status.SyncedAt))
 	status.Drift = !observation.ExternalAt.IsZero() && observation.ExternalAt.After(status.SyncedAt)
 	return status
 }

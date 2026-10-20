@@ -66,6 +66,10 @@
 // the Syncer issued, and the application stamps it on the event it causes;
 // an event with another request ID is a change the console did not make. It
 // marks the tenant as drifting and schedules its immediate reconciliation,
-// whose success ends the drift. A tenant is ready in an application once it
-// is synced there and observed at least once.
+// whose success ends the drift. The feed's end is captured before the first
+// write of a lease, so no event of the lease's writes is missed. A tenant is
+// ready in an application once it is synced there and observed: one of its
+// events was read back, or the observer has read the feed past its last
+// successful sync, which covers tenants synced before observation started and
+// syncs that changed nothing.
 package appsync

@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"regexp"
 	"time"
@@ -14,6 +16,20 @@ var ErrCursorExpired = errors.New("event cursor expired")
 // team.created.v1, and extension types of the same shape. Anything else is
 // never stored.
 var eventTypePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}(\.[a-z0-9_]{1,63}){1,4}$`)
+
+// requestIDPattern is the contract's X-Request-ID syntax.
+var requestIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// NewRequestID returns a random request ID in the contract's syntax: 16
+// random bytes as lowercase hexadecimal.
+func NewRequestID() string {
+	var raw [16]byte
+	_, _ = rand.Read(raw[:])
+	return hex.EncodeToString(raw[:])
+}
+
+// ValidRequestID reports whether id has the contract's X-Request-ID syntax.
+func ValidRequestID(id string) bool { return requestIDPattern.MatchString(id) }
 
 // Event is what the console keeps of one application event: its type, the
 // tenant it concerns, the application's time for it and the request ID of

@@ -94,4 +94,7 @@ type ObservationStore interface {
 type SyncStatusReader interface {
 	TenantSyncs(ctx context.Context, tenantIDs []string) ([]domain.TenantSync, error)
 	TenantObservations(ctx context.Context, tenantIDs []string) ([]domain.TenantObservation, error)
+	// ObservedUntil returns, per application, when its observer last
+	// checkpointed the event feed.
+	ObservedUntil(context.Context) (map[string]time.Time, error)
 }

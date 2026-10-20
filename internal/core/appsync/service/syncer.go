@@ -165,6 +165,11 @@ func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error 
 	// Another worker may have synced since this one last held the lease, so
 	// the first pass of a new lease is a whole one.
 	s.pass = nil
+	// The feed's end is captured before the first write, so the observer
+	// reads every event this lease's writes cause.
+	if err := s.startObservation(ctx); err != nil && ctx.Err() == nil {
+		s.logger.WarnContext(ctx, "capture application event cursor failed; the observer retries", "code", domain.CodeOf(err))
+	}
 	watcher.Go(func() { s.observe(ctx) })
 	var lastFull time.Time
 	needFull := true

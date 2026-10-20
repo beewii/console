@@ -3,10 +3,8 @@ package appcovenant
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,10 +25,6 @@ const (
 	maxResponseBytes = 1 << 20
 	listPageSize     = 100
 )
-
-// requestIDPattern is the contract's X-Request-ID syntax; a caller's ID that
-// does not match is replaced by a random one.
-var requestIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // canonicalUUID is the only key syntax the contract accepts: lowercase, no
 // braces, no whitespace.
@@ -158,22 +152,16 @@ func (c *Client) EventCursor(ctx context.Context, app domain.App) (string, error
 
 // Events reads one page of the event feed after cursor at the contract's
 // default size. It keeps each event's type, time, request ID and tenant, and
-// drops the rest of the key, the ETag and the source. An event whose tenant is
-// not a canonical UUID keeps no tenant. 410 cursor_expired is
-// domain.ErrCursorExpired.
+// drops the rest of the key, the ETag and the source. Each event is decoded on
+// its own: one that cannot be decoded is skipped rather than holding back the
+// whole feed, and one whose tenant is not a canonical UUID keeps no tenant.
+// 410 cursor_expired is domain.ErrCursorExpired.
 func (c *Client) Events(ctx context.Context, app domain.App, cursor string) (domain.EventPage, error) {
 	query := url.Values{"cursor": {cursor}, "limit": {strconv.Itoa(listPageSize)}}
 	var body struct {
-		Items *[]struct {
-			Type      string    `json:"type"`
-			Time      time.Time `json:"time"`
-			RequestID string    `json:"requestid"`
-			Data      struct {
-				Key map[string]string `json:"key"`
-			} `json:"data"`
-		} `json:"items"`
-		NextCursor string `json:"next_cursor"`
-		HasMore    bool   `json:"has_more"`
+		Items      *[]json.RawMessage `json:"items"`
+		NextCursor string             `json:"next_cursor"`
+		HasMore    bool               `json:"has_more"`
 	}
 	err := c.get(ctx, app, "/v1/events?"+query.Encode(), &body)
 	var requestErr *domain.RequestError
@@ -187,9 +175,20 @@ func (c *Client) Events(ctx context.Context, app domain.App, cursor string) (dom
 		return domain.EventPage{}, &domain.RequestError{Code: "invalid_response"}
 	}
 	page := domain.EventPage{Next: body.NextCursor, HasMore: body.HasMore, Events: make([]domain.Event, 0, len(*body.Items))}
-	for _, item := range *body.Items {
+	for _, raw := range *body.Items {
+		var item struct {
+			Type      string    `json:"type"`
+			Time      time.Time `json:"time"`
+			RequestID string    `json:"requestid"`
+			Data      struct {
+				Key map[string]any `json:"key"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(raw, &item) != nil {
+			continue
+		}
 		event := domain.Event{Type: item.Type, Time: item.Time, RequestID: item.RequestID}
-		if tenantID := item.Data.Key["tenant_id"]; canonicalUUID.MatchString(tenantID) {
+		if tenantID, _ := item.Data.Key["tenant_id"].(string); canonicalUUID.MatchString(tenantID) {
 			event.TenantID = tenantID
 		}
 		page.Events = append(page.Events, event)
@@ -279,8 +278,9 @@ func (c *Client) do(ctx context.Context, method string, app domain.App, path, id
 		return &domain.RequestError{Code: "invalid_destination"}
 	}
 	req.Header.Set("Accept", "application/json")
-	if !requestIDPattern.MatchString(id) {
-		id = requestID()
+	// A caller's ID that does not have the contract's syntax is replaced.
+	if !domain.ValidRequestID(id) {
+		id = domain.NewRequestID()
 	}
 	req.Header.Set("X-Request-ID", id)
 	if payload != nil {
@@ -360,10 +360,4 @@ func transportCode(err error) string {
 	default:
 		return "connection_failed"
 	}
-}
-
-func requestID() string {
-	var raw [16]byte
-	_, _ = rand.Read(raw[:])
-	return hex.EncodeToString(raw[:])
 }

@@ -123,6 +123,8 @@ func (fakeStatuses) TenantObservations(context.Context, []string) ([]domain.Tena
 	return nil, nil
 }
 
+func (fakeStatuses) ObservedUntil(context.Context) (map[string]time.Time, error) { return nil, nil }
+
 func TestTenantStatusesFillPendingInDeclarationOrder(t *testing.T) {
 	at := time.Date(2026, 10, 9, 20, 0, 0, 0, time.UTC)
 	apps := []domain.App{{ID: "chat", Name: "Chat"}, {ID: "xolo", Name: "Xolo"}}

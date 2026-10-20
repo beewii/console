@@ -24,4 +24,7 @@ CREATE INDEX app_tenant_observation_tenant_idx ON app_tenant_observation (tenant
 
 REVOKE ALL ON app_event_cursors, app_tenant_observation FROM PUBLIC, console_app, console_provisioner, console_webhook;
 GRANT SELECT, INSERT, UPDATE ON app_event_cursors, app_tenant_observation TO console_provisioner;
+-- The platform page reads when each observer last checkpointed, never the
+-- opaque cursor itself.
 GRANT SELECT ON app_tenant_observation TO console_app;
+GRANT SELECT (app_id, updated_at) ON app_event_cursors TO console_app;

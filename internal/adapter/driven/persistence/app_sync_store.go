@@ -317,3 +317,60 @@ func (s *AppSyncStore) TenantSyncs(ctx context.Context, tenantIDs []string) ([]a
 	}
 	return records, nil
 }
+
+func (s *AppSyncStore) EventCursor(ctx context.Context, appID string) (string, bool, error) {
+	var cursor string
+	err := s.pool.QueryRow(ctx, `SELECT cursor FROM app_event_cursors WHERE app_id = $1`, appID).Scan(&cursor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read event cursor: %w", err)
+	}
+	return cursor, true, nil
+}
+
+// ApplyEvents records a page's observations and its next cursor in one
+// transaction. Observed and external times are the database's, comparable
+// with the snapshot times of the sync records.
+func (s *AppSyncStore) ApplyEvents(ctx context.Context, appID string, observations []appsyncdomain.Observation, next string) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		for _, observation := range observations {
+			if _, err := tx.Exec(ctx, `INSERT INTO app_tenant_observation (app_id, tenant_id, last_event_type, last_event_at, observed_at, external_at)
+				SELECT $1, id, $3, $4, now(), CASE WHEN $5 THEN now() END FROM tenants WHERE id = $2
+				ON CONFLICT (app_id, tenant_id) DO UPDATE SET last_event_type = EXCLUDED.last_event_type, last_event_at = EXCLUDED.last_event_at,
+					observed_at = EXCLUDED.observed_at, external_at = COALESCE(EXCLUDED.external_at, app_tenant_observation.external_at)`,
+				appID, observation.TenantID, observation.Type, observation.Time, observation.External); err != nil {
+				return fmt.Errorf("record observation: %w", err)
+			}
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO app_event_cursors (app_id, cursor, updated_at) VALUES ($1, $2, now())
+			ON CONFLICT (app_id) DO UPDATE SET cursor = EXCLUDED.cursor, updated_at = EXCLUDED.updated_at`, appID, next); err != nil {
+			return fmt.Errorf("save event cursor: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *AppSyncStore) TenantObservations(ctx context.Context, tenantIDs []string) ([]appsyncdomain.TenantObservation, error) {
+	rows, err := s.pool.Query(ctx, `SELECT app_id, tenant_id::text, last_event_type, last_event_at, observed_at, external_at FROM app_tenant_observation
+		WHERE tenant_id = ANY($1::uuid[]) ORDER BY tenant_id, app_id`, tenantIDs)
+	if err != nil {
+		return nil, fmt.Errorf("query tenant observations: %w", err)
+	}
+	observations, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (appsyncdomain.TenantObservation, error) {
+		var item appsyncdomain.TenantObservation
+		var external *time.Time
+		if err := row.Scan(&item.AppID, &item.TenantID, &item.LastEventType, &item.LastEventAt, &item.ObservedAt, &external); err != nil {
+			return item, err
+		}
+		if external != nil {
+			item.ExternalAt = *external
+		}
+		return item, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("scan tenant observations: %w", err)
+	}
+	return observations, nil
+}

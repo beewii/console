@@ -26,7 +26,7 @@ func launcherHandler(t *testing.T, tenantRole string, directory applicationDirec
 }
 
 var sampleLaunches = []appsyncdomain.Launch{
-	{AppID: "chat", Name: "Chat", URL: "https://demo.chat.example.com/", Status: appsyncdomain.TenantAppStatus{State: appsyncdomain.SyncSynced}},
+	{AppID: "chat", Name: "Chat", URL: "https://demo.chat.example.com/", Status: appsyncdomain.TenantAppStatus{State: appsyncdomain.SyncSynced, Ready: true}},
 	{AppID: "xolo", Name: "Xolo <gateway>", URL: "https://demo.xolo.example.com/", Status: appsyncdomain.TenantAppStatus{State: appsyncdomain.SyncError, ErrorCode: "conflict"},
 		Settings: []appsyncdomain.Link{{Label: "Providers", URL: "https://demo.xolo.example.com/orgs/main/admin/providers"}}},
 	{AppID: "new", Name: "New", Status: appsyncdomain.TenantAppStatus{State: appsyncdomain.SyncPending}},
@@ -99,6 +99,14 @@ func TestFailedFirstSyncDoesNotAskToWait(t *testing.T) {
 	rec := request(t, launcherHandler(t, "owner", fakeDirectory{launches: failed}), http.MethodGet, "http://demo.localhost/o/main/", nil, session())
 	body := rec.Body.String()
 	if !strings.Contains(body, ">error conflict<") || !strings.Contains(body, "Setup failed in this application.") || strings.Contains(body, "Reload in a few seconds") {
+		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestSyncedButUnobservedApplicationOpensAsPending(t *testing.T) {
+	launches := []appsyncdomain.Launch{{AppID: "chat", Name: "Chat", URL: "https://demo.chat.example.com/", Status: appsyncdomain.TenantAppStatus{State: appsyncdomain.SyncSynced}}}
+	body := request(t, launcherHandler(t, "member", fakeDirectory{launches: launches}), http.MethodGet, "http://demo.localhost/o/main/", nil, session()).Body.String()
+	if !strings.Contains(body, ">pending<") || !strings.Contains(body, `href="https://demo.chat.example.com/"`) || strings.Contains(body, ">ready<") {
 		t.Fatalf("body = %s", body)
 	}
 }

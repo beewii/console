@@ -1,6 +1,6 @@
 # Roadmap: the control plane by functional slice
 
-Status: plan, 2026-10-19. Slices 0 to 3 are implemented.
+Status: plan, 2026-10-19. Slices 0 to 4 are implemented.
 
 This plan brings the control-plane capabilities of [Vision](vision.md) into the
 console. `../demo/console-demo` (`docs/demo.md`, slices 2, 3, 6, 8 and 10) is
@@ -203,6 +203,19 @@ state.
   platform pages and the launcher use this state.
 - Check: a change made in an application on a family it owns appears for the
   tenant within the poll interval.
+- Differences from the plan: drift is a change the console did not make. The
+  syncer issues the `X-Request-ID` of every write, the application stamps it
+  on the event it causes, and an event carrying another request ID marks the
+  tenant as drifting and triggers its immediate reconciliation; the drift ends
+  when that succeeds. Request IDs are remembered in memory for an hour, so
+  after a restart the events of earlier writes read as external once. The
+  observer runs under the syncer's lease and applies each page with its
+  checkpoint in one transaction. `app_tenant_observation` also keeps
+  `observed_at` and `external_at`, in database time. The launcher badge shows
+  `ready` once synced and observed, and the link still opens once synced.
+  Drift does not yet take each family's write authority into account; that
+  comes with restricting writes to the families an application declares
+  `control_plane`.
 
 ## Slice 5: support view (1.5 days)
 

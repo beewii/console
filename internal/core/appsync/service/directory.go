@@ -33,17 +33,25 @@ func (d *Directory) TenantStatuses(ctx context.Context, tenantIDs []string) (map
 	if err != nil {
 		return nil, fmt.Errorf("read tenant sync status: %w", err)
 	}
+	observations, err := d.statuses.TenantObservations(ctx, tenantIDs)
+	if err != nil {
+		return nil, fmt.Errorf("read tenant observations: %w", err)
+	}
 	type key struct{ app, tenant string }
 	byKey := make(map[key]domain.TenantSync, len(records))
 	for _, record := range records {
 		byKey[key{record.AppID, record.TenantID}] = record
+	}
+	observed := make(map[key]domain.TenantObservation, len(observations))
+	for _, observation := range observations {
+		observed[key{observation.AppID, observation.TenantID}] = observation
 	}
 	result := make(map[string][]domain.TenantAppStatus, len(tenantIDs))
 	for _, tenantID := range tenantIDs {
 		statuses := make([]domain.TenantAppStatus, 0, len(d.apps))
 		for _, app := range d.apps {
 			record, found := byKey[key{app.ID, tenantID}]
-			statuses = append(statuses, domain.StatusOf(app, record, found))
+			statuses = append(statuses, domain.StatusOf(app, record, found, observed[key{app.ID, tenantID}]))
 		}
 		result[tenantID] = statuses
 	}

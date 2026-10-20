@@ -231,16 +231,16 @@ func TestTransient(t *testing.T) {
 func TestStatusOf(t *testing.T) {
 	at := time.Date(2026, 10, 9, 20, 15, 0, 0, time.UTC)
 	app := App{ID: "chat", Name: "Chat"}
-	if s := StatusOf(app, TenantSync{}, false); s.State != SyncPending || s.AppName != "Chat" {
+	if s := StatusOf(app, TenantSync{}, false, TenantObservation{}); s.State != SyncPending || s.AppName != "Chat" {
 		t.Errorf("missing = %+v", s)
 	}
-	if s := StatusOf(app, TenantSync{SyncedAt: at}, true); s.State != SyncSynced || !s.SyncedAt.Equal(at) {
+	if s := StatusOf(app, TenantSync{SyncedAt: at}, true, TenantObservation{}); s.State != SyncSynced || !s.SyncedAt.Equal(at) {
 		t.Errorf("synced = %+v", s)
 	}
-	if s := StatusOf(app, TenantSync{SyncedAt: at, ErrorCode: "last_owner"}, true); s.State != SyncError || s.ErrorCode != "last_owner" {
+	if s := StatusOf(app, TenantSync{SyncedAt: at, ErrorCode: "last_owner"}, true, TenantObservation{}); s.State != SyncError || s.ErrorCode != "last_owner" {
 		t.Errorf("error = %+v", s)
 	}
-	if s := StatusOf(app, TenantSync{AttemptedAt: at}, true); s.State != SyncPending {
+	if s := StatusOf(app, TenantSync{AttemptedAt: at}, true, TenantObservation{}); s.State != SyncPending {
 		t.Errorf("attempted only = %+v", s)
 	}
 }
@@ -260,5 +260,29 @@ func TestStaleLeavesTheChildrenOfAnOrganizationThatIsNotActive(t *testing.T) {
 	want := []string{base + "purged", base + "live/members/removed"}
 	if got := paths(Stale(snapshot, testApp, held)); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("paths = %v\nwant    %v", got, want)
+	}
+}
+
+func TestStatusOfReadinessAndDrift(t *testing.T) {
+	at := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
+	app := App{ID: "chat", Name: "Chat"}
+	synced := TenantSync{SyncedAt: at}
+	if s := StatusOf(app, synced, true, TenantObservation{}); s.Ready || s.Drift {
+		t.Errorf("synced, not observed = %+v", s)
+	}
+	observed := TenantObservation{LastEventType: "tenant.created.v1", LastEventAt: at, ObservedAt: at.Add(time.Second)}
+	if s := StatusOf(app, synced, true, observed); !s.Ready || s.Drift || s.LastEventType != "tenant.created.v1" {
+		t.Errorf("synced and observed = %+v", s)
+	}
+	if s := StatusOf(app, TenantSync{}, true, observed); s.Ready {
+		t.Errorf("observed, never synced = %+v", s)
+	}
+	drifted := observed
+	drifted.ExternalAt = at.Add(time.Minute)
+	if s := StatusOf(app, synced, true, drifted); !s.Drift || !s.Ready {
+		t.Errorf("external change after the sync = %+v", s)
+	}
+	if s := StatusOf(app, TenantSync{SyncedAt: at.Add(time.Hour)}, true, drifted); s.Drift {
+		t.Errorf("a later sync clears the drift: %+v", s)
 	}
 }

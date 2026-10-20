@@ -177,15 +177,22 @@ func TestApplicationsPageBoundsReadsBelowWriteTimeout(t *testing.T) {
 func TestPlatformPageShowsTenantSyncPerApplication(t *testing.T) {
 	session := &http.Cookie{Name: developmentSessionCookieName, Value: "valid"}
 	var asked []string
+	cest := time.FixedZone("CEST", 7200)
 	directory := fakeDirectory{asked: &asked, tenantApps: map[string][]appsyncdomain.TenantAppStatus{
 		httpTenantID: {
-			{AppID: "chat", AppName: "Chat", State: appsyncdomain.SyncSynced, SyncedAt: time.Date(2026, 10, 19, 22, 15, 0, 0, time.FixedZone("CEST", 7200))},
+			{AppID: "chat", AppName: "Chat", State: appsyncdomain.SyncSynced, SyncedAt: time.Date(2026, 10, 19, 22, 15, 0, 0, cest)},
 			{AppID: "xolo", AppName: "Xolo", State: appsyncdomain.SyncError, ErrorCode: "last_owner"},
 			{AppID: "other", AppName: "Other <app>", State: appsyncdomain.SyncPending},
+			{AppID: "ready", AppName: "Ready", State: appsyncdomain.SyncSynced, Ready: true, SyncedAt: time.Date(2026, 10, 19, 22, 15, 0, 0, cest),
+				LastEventType: "tenant.created.v1", LastEventAt: time.Date(2026, 10, 19, 22, 16, 0, 0, cest)},
+			{AppID: "drift", AppName: "Drift", State: appsyncdomain.SyncSynced, Ready: true, Drift: true, SyncedAt: time.Date(2026, 10, 19, 22, 15, 0, 0, cest),
+				LastEventType: "member.updated.v1", LastEventAt: time.Date(2026, 10, 19, 22, 30, 0, 0, cest)},
 		},
 	}}
 	handler := newApplicationsTestHandler(directory, "admin:platform")
-	contents := []string{`>Applications</th>`, `<li>Chat: Synced 20:15 UTC</li>`, `<li>Xolo: Error last_owner</li>`, `<li>Other &lt;app&gt;: Pending</li>`}
+	contents := []string{`>Applications</th>`, `<li>Chat: Synced 20:15 UTC, not observed yet</li>`, `<li>Xolo: Error last_owner</li>`, `<li>Other &lt;app&gt;: Pending</li>`,
+		`<li>Ready: Ready, synced 20:15 UTC; last event tenant.created.v1 at 20:16 UTC</li>`,
+		`<li>Drift: Drift since the sync of 20:15 UTC; last event member.updated.v1 at 20:30 UTC</li>`}
 	full := request(t, handler, http.MethodGet, "http://app.localhost:8080/platform", nil, session)
 	if full.Code != http.StatusOK || !strings.Contains(full.Body.String(), "<!doctype html>") {
 		t.Fatalf("full document status=%d", full.Code)

@@ -394,3 +394,83 @@ func TestListPageKeepsPresentOptionalFields(t *testing.T) {
 		t.Fatalf("second = %v", page.Resources[1].Representation)
 	}
 }
+
+func TestPutSendsTheCallersRequestID(t *testing.T) {
+	ids := make(chan string, 2)
+	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ids <- r.Header.Get("X-Request-ID")
+		_, _ = w.Write([]byte(`{}`))
+	}), authority{})
+	const ours = "0123456789abcdef0123456789abcdef"
+	for _, id := range []string{ours, "Not-Hex"} {
+		if err := client.Put(context.Background(), app, domain.Write{Path: "/v1/tenants/t", Body: map[string]string{}, RequestID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if first, second := <-ids, <-ids; first != ours || second == "Not-Hex" || !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(second) {
+		t.Fatalf("request IDs = %q, %q", first, second)
+	}
+}
+
+func TestEventCursorAndPages(t *testing.T) {
+	queries := make(chan string, 1)
+	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/events/cursor":
+			_, _ = w.Write([]byte(`{"cursor":"c0"}`))
+		case "/v1/events":
+			queries <- r.URL.RawQuery
+			_, _ = w.Write([]byte(`{"items":[` +
+				`{"specversion":"1.0","id":"e1","source":"https://x.test","type":"member.updated.v1","time":"2026-10-20T10:00:00.123456Z","sequence":"7","requestid":"0123456789abcdef0123456789abcdef","data":{"resource_type":"member","key":{"tenant_id":"` + memberA + `","member_id":"` + memberB + `"},"etag":"W/\"1\""}},` +
+				`{"type":"tenant.updated.v1","time":"2026-10-20T10:00:01Z","requestid":"x","data":{"key":{"tenant_id":"../x"}}}` +
+				`],"next_cursor":"c1","has_more":true}`))
+		}
+	}), authority{})
+	cursor, err := client.EventCursor(context.Background(), app)
+	if err != nil || cursor != "c0" {
+		t.Fatalf("cursor = %q, %v", cursor, err)
+	}
+	page, err := client.Events(context.Background(), app, cursor)
+	if err != nil || page.Next != "c1" || !page.HasMore || len(page.Events) != 2 {
+		t.Fatalf("page = %+v, %v", page, err)
+	}
+	if query := <-queries; query != "cursor=c0&limit=100" {
+		t.Fatalf("query = %q", query)
+	}
+	first := page.Events[0]
+	if first.Type != "member.updated.v1" || first.TenantID != memberA || first.RequestID != "0123456789abcdef0123456789abcdef" || !first.Time.Equal(time.Date(2026, 10, 20, 10, 0, 0, 123456000, time.UTC)) {
+		t.Fatalf("first event = %+v", first)
+	}
+	if page.Events[1].TenantID != "" {
+		t.Fatalf("an invalid tenant key was kept: %+v", page.Events[1])
+	}
+}
+
+func TestEventFailures(t *testing.T) {
+	for name, tt := range map[string]struct {
+		status int
+		body   string
+		check  func(error) bool
+	}{
+		"expired cursor": {http.StatusGone, `{"error":{"code":"cursor_expired"}}`, func(err error) bool { return errors.Is(err, domain.ErrCursorExpired) }},
+		"missing items":  {http.StatusOK, `{"next_cursor":"c1","has_more":false}`, func(err error) bool { return code(err) == "invalid_response" }},
+		"empty cursor":   {http.StatusOK, `{"items":[],"next_cursor":"","has_more":false}`, func(err error) bool { return code(err) == "invalid_response" }},
+		"spaced cursor":  {http.StatusOK, `{"items":[],"next_cursor":"a b","has_more":false}`, func(err error) bool { return code(err) == "invalid_response" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}), authority{})
+			if _, err := client.Events(context.Background(), app, "c0"); !tt.check(err) {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"cursor":""}`))
+	}), authority{})
+	if _, err := client.EventCursor(context.Background(), app); code(err) != "invalid_response" {
+		t.Fatalf("empty captured cursor: %v", err)
+	}
+}

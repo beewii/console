@@ -27,6 +27,11 @@ type AppWriter interface {
 	// ListPage reads one page of a collection, the first when cursor is
 	// empty, so that a rate-limited page can be retried on its own.
 	ListPage(ctx context.Context, app domain.App, collection domain.Collection, cursor string) (domain.ListPage, error)
+	// EventCursor captures the current end of the application's event feed.
+	EventCursor(context.Context, domain.App) (string, error)
+	// Events reads the events after cursor; domain.ErrCursorExpired means the
+	// application no longer holds them.
+	Events(ctx context.Context, app domain.App, cursor string) (domain.EventPage, error)
 }
 
 // DesiredState reads the console's own tenants.
@@ -53,8 +58,10 @@ type AppLease interface {
 	Release()
 }
 
-// SyncStore keeps each application's feed position and per-tenant outcome.
+// SyncStore keeps each application's feed position and per-tenant outcome,
+// and what its observer reads back.
 type SyncStore interface {
+	ObservationStore
 	// AcquireApp waits until no other worker syncs the application.
 	AcquireApp(ctx context.Context, appID string) (AppLease, error)
 	// BeginTenant records, before the tenant's snapshot is read and before
@@ -72,7 +79,19 @@ type SyncStore interface {
 	RecordTenant(context.Context, domain.TenantSync) error
 }
 
-// SyncStatusReader reads the recorded outcomes of some tenants.
+// ObservationStore keeps each application's event cursor and the
+// observations read from its feed.
+type ObservationStore interface {
+	EventCursor(ctx context.Context, appID string) (cursor string, found bool, err error)
+	// ApplyEvents records the observations of one page and moves the cursor
+	// in the same transaction, so a page is never checkpointed unapplied.
+	// Observations of tenants the console does not have are dropped.
+	ApplyEvents(ctx context.Context, appID string, observations []domain.Observation, next string) error
+}
+
+// SyncStatusReader reads the recorded outcomes and observations of some
+// tenants.
 type SyncStatusReader interface {
 	TenantSyncs(ctx context.Context, tenantIDs []string) ([]domain.TenantSync, error)
+	TenantObservations(ctx context.Context, tenantIDs []string) ([]domain.TenantObservation, error)
 }

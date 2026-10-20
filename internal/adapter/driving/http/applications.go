@@ -29,15 +29,26 @@ type applicationDirectory interface {
 // tenantAppLabel renders one tenant's status in one application, with the
 // sync time in UTC.
 func tenantAppLabel(status appsyncdomain.TenantAppStatus) string {
-	switch status.State {
-	case appsyncdomain.SyncSynced:
-		return "Synced " + status.SyncedAt.UTC().Format("15:04") + " UTC"
-	case appsyncdomain.SyncError:
-		return "Error " + status.ErrorCode
+	var label string
+	switch {
+	case status.State == appsyncdomain.SyncError:
+		label = "Error " + status.ErrorCode
+	case status.Drift:
+		label = "Drift since the sync of " + utcTime(status.SyncedAt)
+	case status.Ready:
+		label = "Ready, synced " + utcTime(status.SyncedAt)
+	case status.State == appsyncdomain.SyncSynced:
+		label = "Synced " + utcTime(status.SyncedAt) + ", not observed yet"
 	default:
-		return "Pending"
+		label = "Pending"
 	}
+	if status.LastEventType != "" {
+		label += "; last event " + status.LastEventType + " at " + utcTime(status.LastEventAt)
+	}
+	return label
 }
+
+func utcTime(at time.Time) string { return at.UTC().Format("15:04") + " UTC" }
 
 func applicationStatusVariant(status appsyncdomain.Status) badge.Variant {
 	switch status {

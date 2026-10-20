@@ -57,4 +57,15 @@
 // sync outcomes, never calling the applications: an application opens on the
 // tenant host once the tenant has been synced into it at least once, and keeps
 // opening after a later failed sync.
+//
+// Under the same lease, the Syncer observes the application's event feed from
+// a cursor stored per application, captured at the current end of the feed at
+// first and after it expires. It records, per tenant, the last event's type
+// and time and when it was observed, never an event's content, and applies
+// each page together with its checkpoint. Every write carries a request ID
+// the Syncer issued, and the application stamps it on the event it causes;
+// an event with another request ID is a change the console did not make. It
+// marks the tenant as drifting and schedules its immediate reconciliation,
+// whose success ends the drift. A tenant is ready in an application once it
+// is synced there and observed at least once.
 package appsync

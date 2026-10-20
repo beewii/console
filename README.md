@@ -278,10 +278,23 @@ slug change suspends the previous application hostnames. Deleting a tenant's
 last console domain suspends its application host; a tenant that never had a
 console domain keeps an active one. Content errors without a response status, such as an invalid list
 page, are rejections too, so one tenant never blocks an application. The
-platform page shows each tenant's last outcome per application: `Synced HH:MM
-UTC`, `Pending`, or `Error <code>`. A purge waits until every application that
-received the tenant has its suspension; see
+platform page shows each tenant's last outcome per application: `Ready`,
+`Synced HH:MM UTC, not observed yet`, `Drift`, `Pending`, or `Error <code>`,
+followed by the last event read back from the application. A purge waits
+until every application that received the tenant has its suspension; see
 [Resource lifecycle](docs/resource-lifecycle.md).
+
+The same worker observes each application's event feed under the same lease,
+from a cursor stored per application (migration `000019_app_observation`),
+every `CONSOLE_APPSYNC_POLL_INTERVAL`. Per tenant it keeps the last event's
+type and time and when it was observed, never an event's content. Every write
+carries a request ID the console issued, which the application stamps on the
+resulting event; an event with another request ID is a change the console did
+not make. The tenant then shows `Drift` and is reconciled at once, and the drift
+ends when that succeeds. A tenant is ready in an application once it has been
+synced there and observed at least once; the launcher shows `ready` only then.
+An expired cursor resumes from the current end of the feed: observation
+misses those events, but full passes still reconcile every tenant.
 
 Applications keep a suspended resource's slug or email reserved, as App
 Covenant requires. Reusing, in the console, the slug of a deleted team, or the

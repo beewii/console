@@ -56,6 +56,11 @@ type Syncer struct {
 	// each retried on its own backoff by the incremental passes, so that one
 	// failing tenant never holds back the pass, the cursor or other tenants.
 	retries map[string]tenantRetry
+	// sent holds the request IDs of recent writes, so the observer can tell
+	// the console's own changes from the application's; external carries the
+	// tenants changed outside the console from the observer to the sync loop.
+	sent     *sentRequests
+	external chan string
 }
 
 type tenantRetry struct {
@@ -79,7 +84,8 @@ func NewSyncer(app domain.App, desired driven.DesiredState, changes driven.Chang
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Syncer{app: app, desired: desired, changes: changes, store: store, client: client, logger: logger.With("app", app.ID), poll: poll, full: full, grace: grace, now: time.Now, retries: map[string]tenantRetry{}}, nil
+	return &Syncer{app: app, desired: desired, changes: changes, store: store, client: client, logger: logger.With("app", app.ID), poll: poll, full: full, grace: grace, now: time.Now, retries: map[string]tenantRetry{},
+		sent: newSentRequests(), external: make(chan string, externalBuffer)}, nil
 }
 
 // Run returns only when ctx is cancelled. It first waits for the
@@ -159,6 +165,7 @@ func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error 
 	// Another worker may have synced since this one last held the lease, so
 	// the first pass of a new lease is a whole one.
 	s.pass = nil
+	watcher.Go(func() { s.observe(ctx) })
 	var lastFull time.Time
 	needFull := true
 	backoff := time.Duration(0)
@@ -170,6 +177,7 @@ func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error 
 			return context.Cause(ctx)
 		case <-timer.C:
 		}
+		s.takeExternal()
 		var err error
 		more := false
 		if needFull || s.now().Sub(lastFull) >= s.full {
@@ -417,6 +425,7 @@ func (s *Syncer) put(ctx context.Context, writes []domain.Write) error {
 	var deferred, orphans []domain.Write
 	conflicts := map[string]error{}
 	send := func(write domain.Write) error {
+		write.RequestID = s.sent.issue()
 		err := s.retry(ctx, func() error { return s.client.Put(ctx, s.app, write) })
 		switch {
 		case err == nil:

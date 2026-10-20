@@ -28,6 +28,10 @@ const (
 	listPageSize     = 100
 )
 
+// requestIDPattern is the contract's X-Request-ID syntax; a caller's ID that
+// does not match is replaced by a random one.
+var requestIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
 // canonicalUUID is the only key syntax the contract accepts: lowercase, no
 // braces, no whitespace.
 var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -135,7 +139,75 @@ func (c *Client) Put(ctx context.Context, app domain.App, write domain.Write) er
 	if err != nil {
 		return &domain.RequestError{Code: "invalid_request"}
 	}
-	return c.do(ctx, http.MethodPut, app, write.Path, body, nil)
+	return c.do(ctx, http.MethodPut, app, write.Path, write.RequestID, body, nil)
+}
+
+// EventCursor captures the current end of the application's event feed.
+func (c *Client) EventCursor(ctx context.Context, app domain.App) (string, error) {
+	var body struct {
+		Cursor string `json:"cursor"`
+	}
+	if err := c.get(ctx, app, "/v1/events/cursor", &body); err != nil {
+		return "", err
+	}
+	if !validCursor(body.Cursor) {
+		return "", &domain.RequestError{Code: "invalid_response"}
+	}
+	return body.Cursor, nil
+}
+
+// Events reads one page of the event feed after cursor at the contract's
+// default size. It keeps each event's type, time, request ID and tenant, and
+// drops the rest of the key, the ETag and the source. An event whose tenant is
+// not a canonical UUID keeps no tenant. 410 cursor_expired is
+// domain.ErrCursorExpired.
+func (c *Client) Events(ctx context.Context, app domain.App, cursor string) (domain.EventPage, error) {
+	query := url.Values{"cursor": {cursor}, "limit": {strconv.Itoa(listPageSize)}}
+	var body struct {
+		Items *[]struct {
+			Type      string    `json:"type"`
+			Time      time.Time `json:"time"`
+			RequestID string    `json:"requestid"`
+			Data      struct {
+				Key map[string]string `json:"key"`
+			} `json:"data"`
+		} `json:"items"`
+		NextCursor string `json:"next_cursor"`
+		HasMore    bool   `json:"has_more"`
+	}
+	err := c.get(ctx, app, "/v1/events?"+query.Encode(), &body)
+	var requestErr *domain.RequestError
+	if errors.As(err, &requestErr) && requestErr.Status == http.StatusGone {
+		return domain.EventPage{}, domain.ErrCursorExpired
+	}
+	if err != nil {
+		return domain.EventPage{}, err
+	}
+	if body.Items == nil || !validCursor(body.NextCursor) {
+		return domain.EventPage{}, &domain.RequestError{Code: "invalid_response"}
+	}
+	page := domain.EventPage{Next: body.NextCursor, HasMore: body.HasMore, Events: make([]domain.Event, 0, len(*body.Items))}
+	for _, item := range *body.Items {
+		event := domain.Event{Type: item.Type, Time: item.Time, RequestID: item.RequestID}
+		if tenantID := item.Data.Key["tenant_id"]; canonicalUUID.MatchString(tenantID) {
+			event.TenantID = tenantID
+		}
+		page.Events = append(page.Events, event)
+	}
+	return page, nil
+}
+
+// validCursor bounds an opaque cursor before it is stored and sent back.
+func validCursor(cursor string) bool {
+	if cursor == "" || len(cursor) > 2048 {
+		return false
+	}
+	for _, r := range cursor {
+		if r < 0x21 || r > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 // ListPage reads one page of a collection at the contract's default size.
@@ -196,18 +268,21 @@ func (c *Client) ListPage(ctx context.Context, app domain.App, collection domain
 }
 
 func (c *Client) get(ctx context.Context, app domain.App, path string, out any) error {
-	return c.do(ctx, http.MethodGet, app, path, nil, out)
+	return c.do(ctx, http.MethodGet, app, path, "", nil, out)
 }
 
 // do sends a request below the application's provisioning origin and decodes
 // the response into out, or discards it when out is nil.
-func (c *Client) do(ctx context.Context, method string, app domain.App, path string, payload []byte, out any) error {
+func (c *Client) do(ctx context.Context, method string, app domain.App, path, id string, payload []byte, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(app.ProvisioningURL, "/")+path, bytes.NewReader(payload))
 	if err != nil || req.URL.Scheme != "https" {
 		return &domain.RequestError{Code: "invalid_destination"}
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("X-Request-ID", requestID())
+	if !requestIDPattern.MatchString(id) {
+		id = requestID()
+	}
+	req.Header.Set("X-Request-ID", id)
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	} else {

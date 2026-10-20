@@ -15,25 +15,30 @@
 // (domain.Stale); organizations and members are never removed before their
 // deleted status has been sent. The Syncer follows the change feed between
 // full passes and only checkpoints after every touched tenant was handled.
-// A transient failure of one tenant is recorded and the pass goes on, so one
-// tenant never holds back the others; the pass then backs off from 2s to 60s,
-// honoring Retry-After, without checkpointing. A failure of the whole
-// application (no response, 429, incompatible contract, console database)
-// stops the pass at once; the next attempt of a full pass resumes at the first
-// tenant left unfinished. A 429 is first retried in place, up to five times
-// after its Retry-After, so a tenant larger than one rate-limit window still
-// completes. A
-// write refused with a conflict is retried once after the tenant's other
-// writes, which lets an email move between two members. Rejections are
-// recorded on the tenant and retried by the next full pass.
+// A transient failure of one tenant is recorded and the tenant is retried on
+// its own backoff, from 2s to 60s and honoring Retry-After, by the following
+// incremental passes; the pass, the cursor and the other tenants go on. A
+// failure of the whole application (no response, 429, incompatible contract,
+// console database) stops the pass at once and backs off; the next attempt of
+// a full pass resumes at the tenant it stopped at. A 429 is first retried in
+// place, up to five times after its Retry-After, so a tenant larger than one
+// rate-limit window still completes. A write refused with a conflict is
+// retried after the tenant's other writes, in rounds while one makes
+// progress, which lets an email move between members. Rejections are recorded
+// on the tenant and retried by the next full pass. An owner transfer combined
+// with an email move between the same two members can still be refused by an
+// application's last-owner rule; it shows as an error on the platform page and
+// converges once done in two steps in the console.
 //
 // Before reading a tenant's snapshot, the Syncer records that the application
 // may hold it (BeginTenant), so the purges of the tenant and of its children
 // wait for a successful sync. It also keeps every hostname it sent, because
 // the contract has no domain list, so a slug change suspends the previous
-// hostnames. It records whether the tenant has had a console hostname, so
-// deleting the last one suspends the application host even when the
-// suspension of that domain was never sent. Only one worker syncs an application at a time (AppLease):
+// hostnames. The console records every tenant that has had a console
+// hostname (tenant_domain_history), so deleting the last one suspends the
+// application host even when that domain's suspension was never sent, and
+// even before the application first synced the tenant. Only one worker syncs
+// an application at a time (AppLease):
 // writes are idempotent, but snapshots read at different times are not safe
 // to interleave, since an older one could undo a newer suspension. Each lease
 // check has its own one-second deadline, so a lost or hung lock connection

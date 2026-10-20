@@ -252,9 +252,9 @@ the console is found in the application's lists and suspended there.
 Identities are never sent, and logs carry identifiers and codes, never emails.
 Network errors, `429`, `5xx` and `parent_not_found` back off from 2 to 60
 seconds; other rejections are recorded on the tenant and retried by the next
-full pass. A tenant-level failure never holds back the other tenants of the
-pass; a failure of the whole application stops it, and the full pass then
-resumes where it stopped. Only one worker syncs an application at a time:
+full pass. A tenant that fails transiently is retried on its own backoff while
+the other tenants and newer changes go on; a failure of the whole application
+stops the pass, which then resumes where it stopped. Only one worker syncs an application at a time:
 another `worker` process waits on a PostgreSQL session lock and takes over
 when the first stops, after `CONSOLE_APPSYNC_TIMEOUT` plus three seconds.
 A `429` is retried in place after its `Retry-After` before the pass stops. A

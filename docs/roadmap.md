@@ -133,12 +133,17 @@ Suspending in the console suspends in every application.
   after the tenant's other writes.
 - The contract has no domain list, so `app_tenant_sync.hostnames` keeps every
   hostname sent: a slug change suspends the previous ones.
-  `had_console_domain` records that a tenant has had a console hostname;
-  deleting its last one suspends the application host, because a deleted
-  domain leaves no status to tell a suspended one from an active one. A
-  tenant that never had a console hostname keeps an active host.
-- A tenant-level transient failure no longer stops the pass; only a failure of
-  the whole application does.
+  `tenant_domain_history`, filled by a trigger on `tenant_domains`, records
+  that a tenant has had a console hostname; deleting its last one suspends the
+  application host, because a deleted domain leaves no status to tell a
+  suspended one from an active one. A tenant that never had a console
+  hostname keeps an active host.
+- A tenant-level transient failure is retried on its own backoff by the
+  incremental passes; the pass and the cursor go on. Only a failure of the
+  whole application stops a pass.
+- Open: an owner transfer combined with an email move between the same two
+  members may be refused by an application's last-owner rule; done in two
+  steps in the console, it converges.
 - Open: App Covenant keeps a suspended resource's slug or email reserved and
   has no release operation. Reusing a deleted team's slug, or a purged
   resource's slug or email, in the console leaves `Error conflict` in the

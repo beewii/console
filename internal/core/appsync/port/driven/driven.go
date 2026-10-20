@@ -62,11 +62,9 @@ type SyncStore interface {
 	// purges and its children's wait for a successful sync. It returns the
 	// hostnames already sent; found is false when the tenant has been purged.
 	BeginTenant(ctx context.Context, appID, tenantID string, at time.Time) (sent []string, found bool, err error)
-	// AddHostname adds the hostname about to be sent and records whether the
-	// tenant has a console hostname. It returns whether the tenant has ever
-	// had one; found is false when the tenant has been purged since
-	// BeginTenant.
-	AddHostname(ctx context.Context, appID, tenantID, hostname string, consoleDomain bool) (hadConsoleDomain, found bool, err error)
+	// AddHostname adds the hostname about to be sent; found is false when the
+	// tenant has been purged since BeginTenant.
+	AddHostname(ctx context.Context, appID, tenantID, hostname string) (found bool, err error)
 	Cursor(ctx context.Context, appID string) (position int64, found bool, err error)
 	SaveCursor(ctx context.Context, appID string, position int64) error
 	// RecordTenant stores an attempt. A SyncedAt other than zero marks it

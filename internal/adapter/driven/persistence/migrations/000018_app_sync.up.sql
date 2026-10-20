@@ -19,13 +19,29 @@ CREATE TABLE app_tenant_sync (
     -- Every application hostname ever sent for the tenant, so that a slug
     -- change can suspend the previous ones: the contract has no domain list.
     hostnames    text[] NOT NULL DEFAULT '{}',
-    -- Set once a sync sees a console hostname. A tenant whose console
-    -- hostnames are all deleted then gets its application host suspended:
-    -- a deleted domain leaves no status to tell suspended from active.
-    had_console_domain boolean NOT NULL DEFAULT false,
     PRIMARY KEY (app_id, tenant_id)
 );
 CREATE INDEX app_tenant_sync_tenant_idx ON app_tenant_sync (tenant_id);
+
+-- Tenants that have ever had a console hostname, recorded when the hostname
+-- is created, whatever the syncs saw. A tenant whose console hostnames are all
+-- deleted gets its application hosts suspended: a deleted domain leaves no
+-- status to tell a suspended one from an active one. Holds identifiers only.
+CREATE TABLE tenant_domain_history (
+    tenant_id uuid PRIMARY KEY REFERENCES tenants (id) ON DELETE CASCADE
+);
+INSERT INTO tenant_domain_history (tenant_id) SELECT DISTINCT tenant_id FROM tenant_domains;
+CREATE FUNCTION record_tenant_domain_history() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+BEGIN
+    INSERT INTO public.tenant_domain_history (tenant_id) VALUES (NEW.tenant_id) ON CONFLICT DO NOTHING;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION record_tenant_domain_history() FROM PUBLIC;
+CREATE TRIGGER record_tenant_domain_history AFTER INSERT ON tenant_domains FOR EACH ROW EXECUTE FUNCTION record_tenant_domain_history();
+
+REVOKE ALL ON tenant_domain_history FROM PUBLIC, console_app, console_provisioner, console_webhook;
+GRANT SELECT ON tenant_domain_history TO console_provisioner;
 
 REVOKE ALL ON app_sync_cursors, app_tenant_sync FROM PUBLIC, console_app, console_provisioner, console_webhook;
 GRANT SELECT, INSERT, UPDATE ON app_sync_cursors, app_tenant_sync TO console_provisioner;

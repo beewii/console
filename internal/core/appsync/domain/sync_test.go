@@ -95,14 +95,14 @@ func TestPlanDomainStatus(t *testing.T) {
 func TestPlanSuspendsAHostWhoseConsoleDomainsWereAllDeleted(t *testing.T) {
 	for name, tt := range map[string]struct {
 		console []string
-		hosts   Hosts
+		had     bool
 		want    string
 	}{
-		"every console domain deleted": {nil, Hosts{HadConsoleDomain: true}, "suspended"},
-		"never had a console domain":   {nil, Hosts{}, "active"},
-		"a console domain added again": {[]string{"active"}, Hosts{HadConsoleDomain: true}, "active"},
+		"every console domain deleted": {nil, true, "suspended"},
+		"never had a console domain":   {nil, false, "active"},
+		"a console domain added again": {[]string{"active"}, true, "active"},
 	} {
-		writes := Plan(TenantSnapshot{ID: "t1", Slug: "acme", Status: "active", DomainStatuses: tt.console}, testApp, tt.hosts)
+		writes := Plan(TenantSnapshot{ID: "t1", Slug: "acme", Status: "active", DomainStatuses: tt.console, HadConsoleDomain: tt.had}, testApp, Hosts{})
 		if got := writes[1].Body["status"]; got != tt.want {
 			t.Errorf("%s: domain status = %q, want %q", name, got, tt.want)
 		}

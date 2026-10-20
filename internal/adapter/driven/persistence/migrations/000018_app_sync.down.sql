@@ -26,5 +26,8 @@ LANGUAGE plpgsql SET search_path=pg_catalog AS $$ BEGIN RETURN; END $$;
 REVOKE ALL ON FUNCTION purge_product_resources(text,uuid,uuid) FROM PUBLIC;
 DROP FUNCTION deferred_resource_purges();
 DROP FUNCTION purge_awaits_app_sync(text,uuid,uuid);
+DROP TRIGGER record_tenant_domain_history ON tenant_domains;
+DROP FUNCTION record_tenant_domain_history();
+DROP TABLE tenant_domain_history;
 DROP TABLE app_tenant_sync;
 DROP TABLE app_sync_cursors;

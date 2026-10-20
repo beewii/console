@@ -57,6 +57,18 @@ func TestAppSyncStoreReadsTenantsAndRecordsOutcomes(t *testing.T) {
 	if len(snapshot.Teams) != 0 || len(snapshot.TeamMemberships) != 0 {
 		t.Fatalf("teams = %+v %+v", snapshot.Teams, snapshot.TeamMemberships)
 	}
+	if !snapshot.HadConsoleDomain {
+		t.Fatal("a tenant created with a console domain has no domain history")
+	}
+	if _, err := provisioner.Exec(ctx, `UPDATE tenant_domains SET disabled_at = now() WHERE tenant_id = $1`, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewTenancyStore(provisioner).DeleteDomain(ctx, journalActor, created.ID, "acme.console.test", nil); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot, err = store.Snapshot(ctx, created.ID); err != nil || len(snapshot.DomainStatuses) != 0 || !snapshot.HadConsoleDomain {
+		t.Fatalf("snapshot after the last domain was deleted = %+v %v", snapshot, err)
+	}
 
 	const teamID = "92000000-0000-0000-0000-000000000001"
 	teams := NewTeamStore(provisioner)
@@ -142,6 +154,15 @@ func TestAppSyncStoreReadsTenantsAndRecordsOutcomes(t *testing.T) {
 	}
 	if err := store.SaveCursor(ctx, "Chat", 1); err == nil {
 		t.Fatal("invalid application ID accepted")
+	}
+
+	bare, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole},
+		platformdomain.CreateTenant{Slug: "bare", Name: "Bare", OwnerEmail: "owner@bare.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bareSnapshot, err := store.Snapshot(ctx, bare.ID); err != nil || bareSnapshot.HadConsoleDomain {
+		t.Fatalf("tenant without a console domain = %+v %v", bareSnapshot, err)
 	}
 
 	cleanupTenantData(f.owner)
@@ -240,7 +261,7 @@ func TestBeginTenantHoldsPurgeAndTracksHostnames(t *testing.T) {
 		if err != nil || !found || strings.Join(previous, ",") != strings.Join(step.want, ",") {
 			t.Fatalf("begin before %s = %v %v %v, want %v", step.host, previous, found, err, step.want)
 		}
-		if _, found, err := store.AddHostname(ctx, "chat", tenant.ID, step.host, false); err != nil || !found {
+		if found, err := store.AddHostname(ctx, "chat", tenant.ID, step.host); err != nil || !found {
 			t.Fatalf("add %s found=%v err=%v", step.host, found, err)
 		}
 	}
@@ -248,13 +269,8 @@ func TestBeginTenantHoldsPurgeAndTracksHostnames(t *testing.T) {
 	if _, found, err := store.BeginTenant(ctx, "chat", missing, time.Now()); err != nil || found {
 		t.Fatalf("purged tenant found=%v err=%v", found, err)
 	}
-	if _, found, err := store.AddHostname(ctx, "chat", missing, "x.chat.example.com", true); err != nil || found {
+	if found, err := store.AddHostname(ctx, "chat", missing, "x.chat.example.com"); err != nil || found {
 		t.Fatalf("hostname of a purged tenant found=%v err=%v", found, err)
-	}
-	for _, step := range []struct{ consoleDomain, want bool }{{false, false}, {true, true}, {false, true}} {
-		if had, _, err := store.AddHostname(ctx, "chat", tenant.ID, "renamed.chat.example.com", step.consoleDomain); err != nil || had != step.want {
-			t.Fatalf("had console domain after %v = %v %v, want %v", step.consoleDomain, had, err, step.want)
-		}
 	}
 
 	deletion, err := life.ScheduleDeletion(ctx, journalActor, "tenant", tenant.ID, tenant.ID, nil, time.Second)

@@ -49,8 +49,9 @@
 // purged meanwhile is dropped, and a purge removes a tenant's outcomes.
 // BeginTenant inserts the tenant's row under the shared lifecycle lock before
 // the snapshot and any remote write, and returns the hostnames already sent;
-// AddHostname appends the one about to be sent and keeps whether the tenant
-// has ever had a console hostname. AcquireApp holds a session advisory lock (space 1935761756, keyed by
+// AddHostname appends the one about to be sent. A trigger records in
+// tenant_domain_history every tenant that has ever had a console hostname,
+// whatever the syncs saw, and the snapshot reads it. AcquireApp holds a session advisory lock (space 1935761756, keyed by
 // application ID) on a dedicated connection outside the pool, so a standby
 // worker waits without consuming the pool.
 // A snapshot's ReadAt is read under the shared lifecycle lock before the

@@ -35,6 +35,9 @@ const (
 type TenantSnapshot struct {
 	ID, Slug, Name, Status string
 	ReadAt                 time.Time
+	// HadConsoleDomain reports that the tenant has ever had a console
+	// hostname, recorded by the console itself when the hostname was created.
+	HadConsoleDomain bool
 	// DomainStatuses holds the status of each console hostname of the tenant.
 	DomainStatuses  []string
 	Organizations   []Organization
@@ -87,11 +90,9 @@ func DomainPath(tenantID, hostname string) string {
 
 // Hosts is what the console recorded about the tenant's hostnames in one
 // application. Previous lists every hostname sent before, so that a slug
-// change suspends the old ones. HadConsoleDomain reports that the tenant has
-// had a console hostname at some sync, recorded before any write.
+// change suspends the old ones.
 type Hosts struct {
-	Previous         []string
-	HadConsoleDomain bool
+	Previous []string
 }
 
 // Plan returns the writes that make app match snapshot, parents first. Active
@@ -116,7 +117,7 @@ func Plan(snapshot TenantSnapshot, app App, hosts Hosts) []Write {
 	host := TenantHostname(snapshot.Slug, app)
 	domainStatus := ResourceActive
 	if (len(snapshot.DomainStatuses) > 0 && !slices.Contains(snapshot.DomainStatuses, ResourceActive)) ||
-		(len(snapshot.DomainStatuses) == 0 && hosts.HadConsoleDomain) {
+		(len(snapshot.DomainStatuses) == 0 && snapshot.HadConsoleDomain) {
 		domainStatus = ResourceSuspended
 	}
 	writes = append(writes, Write{Path: DomainPath(snapshot.ID, host), Body: map[string]string{"status": domainStatus}})

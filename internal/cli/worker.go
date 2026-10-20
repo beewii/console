@@ -98,9 +98,7 @@ func appSyncWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) 
 	warnUndeclaredApps(ctx, store, cfg.Applications, logger)
 	syncers := make([]*appsyncservice.Syncer, 0, len(cfg.Applications))
 	for _, app := range declaredApps(cfg.Applications) {
-		// A new lease holder waits for any request of the previous one to land.
-		grace := cfg.AppSyncTimeout + appsyncservice.LeaseLossDetection + time.Second
-		syncer, err := appsyncservice.NewSyncer(app, store, store, store, client, logger, cfg.AppSyncPollInterval, cfg.AppSyncFullInterval, grace)
+		syncer, err := appsyncservice.NewSyncer(app, store, store, store, client, logger, cfg.AppSyncPollInterval, cfg.AppSyncFullInterval, cfg.AppSyncTimeout)
 		if err != nil {
 			return err
 		}

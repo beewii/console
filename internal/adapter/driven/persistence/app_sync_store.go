@@ -77,6 +77,9 @@ func (s *AppSyncStore) Snapshot(ctx context.Context, tenantID string) (appsyncdo
 		if snapshot.DomainStatuses, err = collect(ctx, tx, `SELECT `+statusExpression+` FROM tenant_domains WHERE tenant_id = $1 ORDER BY hostname`, tenantID, pgx.RowTo[string]); err != nil {
 			return fmt.Errorf("read tenant domains: %w", err)
 		}
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tenant_domain_history WHERE tenant_id = $1)`, tenantID).Scan(&snapshot.HadConsoleDomain); err != nil {
+			return fmt.Errorf("read tenant domain history: %w", err)
+		}
 		if snapshot.Organizations, err = collect(ctx, tx, `SELECT id::text, slug, name, `+lifecycleStatusExpression+` FROM organizations WHERE tenant_id = $1 ORDER BY id`, tenantID,
 			func(row pgx.CollectableRow) (appsyncdomain.Organization, error) {
 				var item appsyncdomain.Organization
@@ -225,18 +228,13 @@ func (s *AppSyncStore) BeginTenant(ctx context.Context, appID, tenantID string, 
 	return sent, true, nil
 }
 
-func (s *AppSyncStore) AddHostname(ctx context.Context, appID, tenantID, hostname string, consoleDomain bool) (bool, bool, error) {
-	var had bool
-	err := s.pool.QueryRow(ctx, `UPDATE app_tenant_sync SET hostnames = CASE WHEN $3::text = ANY(hostnames) THEN hostnames ELSE hostnames || $3::text END,
-			had_console_domain = had_console_domain OR $4
-		WHERE app_id = $1 AND tenant_id = $2 RETURNING had_console_domain`, appID, tenantID, hostname, consoleDomain).Scan(&had)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, false, nil
-	}
+func (s *AppSyncStore) AddHostname(ctx context.Context, appID, tenantID, hostname string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE app_tenant_sync SET hostnames = CASE WHEN $3::text = ANY(hostnames) THEN hostnames ELSE hostnames || $3::text END
+		WHERE app_id = $1 AND tenant_id = $2`, appID, tenantID, hostname)
 	if err != nil {
-		return false, false, fmt.Errorf("record tenant hostname: %w", err)
+		return false, fmt.Errorf("record tenant hostname: %w", err)
 	}
-	return had, true, nil
+	return tag.RowsAffected() == 1, nil
 }
 
 // RecordedAppIDs lists the applications that have sync records. A record of

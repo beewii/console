@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/beewii/console/internal/core/appsync/domain"
@@ -50,6 +52,15 @@ type Syncer struct {
 	// pass is the full pass in progress, kept across an application-wide
 	// failure so that the retry resumes instead of starting over.
 	pass *fullPassState
+	// retries holds the tenants whose last reconciliation failed transiently,
+	// each retried on its own backoff by the incremental passes, so that one
+	// failing tenant never holds back the pass, the cursor or other tenants.
+	retries map[string]tenantRetry
+}
+
+type tenantRetry struct {
+	due     time.Time
+	backoff time.Duration
 }
 
 type fullPassState struct {
@@ -68,7 +79,7 @@ func NewSyncer(app domain.App, desired driven.DesiredState, changes driven.Chang
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Syncer{app: app, desired: desired, changes: changes, store: store, client: client, logger: logger.With("app", app.ID), poll: poll, full: full, grace: grace, now: time.Now}, nil
+	return &Syncer{app: app, desired: desired, changes: changes, store: store, client: client, logger: logger.With("app", app.ID), poll: poll, full: full, grace: grace, now: time.Now, retries: map[string]tenantRetry{}}, nil
 }
 
 // Run returns only when ctx is cancelled. It first waits for the
@@ -114,11 +125,17 @@ func sleep(ctx context.Context, delay time.Duration) bool {
 
 // runLeased syncs while the lease holds and returns the error that lost it.
 // A watcher checks the lease and cancels the pass's context once it fails,
-// which interrupts remote writes and outcome recording alike.
+// which interrupts remote writes and outcome recording alike. runLeased waits
+// for the watcher before returning, so the lease is never released while a
+// check still uses it.
 func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error {
 	ctx, cancel := context.WithCancelCause(parent)
-	defer cancel(nil)
-	go func() {
+	var watcher sync.WaitGroup
+	defer func() {
+		cancel(nil)
+		watcher.Wait()
+	}()
+	watcher.Go(func() {
 		ticker := time.NewTicker(leaseCheckInterval)
 		defer ticker.Stop()
 		for {
@@ -135,7 +152,7 @@ func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error 
 				}
 			}
 		}
-	}()
+	})
 	if !sleep(ctx, s.grace) {
 		return context.Cause(ctx)
 	}
@@ -190,9 +207,11 @@ func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error 
 
 // fullPass reconciles every tenant, then moves the cursor to the feed position
 // captured when the pass started, so changes made during the pass are read
-// again. After an application-wide failure, such as rate limiting, the next
-// attempt resumes at the tenant that failed instead of spending the
-// application's budget on the tenants already handled.
+// again. A tenant that fails transiently is left to the retries and does not
+// fail the pass. After an application-wide failure, such as rate limiting,
+// the next attempt resumes at the tenant it stopped at instead of spending the
+// application's budget on the tenants already handled; the position kept may
+// then have expired, which only costs another full pass.
 func (s *Syncer) fullPass(ctx context.Context) error {
 	if err := s.checkManifest(ctx); err != nil {
 		return err
@@ -212,8 +231,8 @@ func (s *Syncer) fullPass(ctx context.Context) error {
 	for len(pending) > 0 && pending[0] < s.pass.from {
 		pending = pending[1:]
 	}
-	if resumeAt, err := s.reconcileAll(ctx, pending); err != nil {
-		s.pass.from = resumeAt
+	if stoppedAt, err := s.reconcileAll(ctx, pending); err != nil {
+		s.pass.from = stoppedAt
 		return err
 	}
 	if err := s.store.SaveCursor(ctx, s.app.ID, s.pass.position); err != nil {
@@ -224,30 +243,43 @@ func (s *Syncer) fullPass(ctx context.Context) error {
 	return nil
 }
 
-// reconcileAll keeps going after a transient failure of one tenant, so that
-// one tenant never holds back the others' suspensions, and returns the first
-// one; the caller then keeps its cursor. A failure of the whole application
-// stops at once. resumeAt is the first tenant left unfinished, whether it
-// failed transiently or was never reached.
-func (s *Syncer) reconcileAll(ctx context.Context, tenantIDs []string) (resumeAt string, err error) {
-	var first error
+// reconcileAll hands a tenant that fails transiently to the retries and goes
+// on, so that one tenant never holds back the others. A failure of the whole
+// application stops at once and reports the tenant it stopped at.
+func (s *Syncer) reconcileAll(ctx context.Context, tenantIDs []string) (stoppedAt string, err error) {
 	for _, tenantID := range tenantIDs {
 		err := s.reconcile(ctx, tenantID)
-		if err == nil {
-			continue
-		}
-		if first == nil {
-			first, resumeAt = err, tenantID
-		}
-		if ctx.Err() != nil || domain.AppWide(err) {
-			return resumeAt, err
+		switch {
+		case err == nil:
+			delete(s.retries, tenantID)
+		case ctx.Err() != nil || domain.AppWide(err):
+			return tenantID, err
+		default:
+			retry := s.retries[tenantID]
+			retry.backoff = min(max(2*retry.backoff, minBackoff), maxBackoff)
+			retry.due = s.now().Add(max(retry.backoff, min(domain.RetryAfterOf(err), maxBackoff)))
+			s.retries[tenantID] = retry
+			s.logger.WarnContext(ctx, "tenant sync will be retried", "tenant_id", tenantID, "code", domain.CodeOf(err), "retry_in", retry.due.Sub(s.now()))
 		}
 	}
-	return resumeAt, first
+	return "", nil
 }
 
-// incremental reconciles the tenants touched after the cursor and reports
-// whether more changes are waiting.
+// dueRetries lists the tenants whose retry is due, in ascending order.
+func (s *Syncer) dueRetries() []string {
+	var due []string
+	for tenantID, retry := range s.retries {
+		if !retry.due.After(s.now()) {
+			due = append(due, tenantID)
+		}
+	}
+	slices.Sort(due)
+	return due
+}
+
+// incremental retries the tenants that are due, then reconciles the tenants
+// touched after the cursor and reports whether more changes are waiting. The
+// cursor moves past a tenant that fails transiently, since it is retried.
 func (s *Syncer) incremental(ctx context.Context) (bool, error) {
 	cursor, found, err := s.store.Cursor(ctx, s.app.ID)
 	if err != nil {
@@ -260,10 +292,14 @@ func (s *Syncer) incremental(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if len(page.TenantIDs) > 0 {
+	due := s.dueRetries()
+	if len(page.TenantIDs) > 0 || len(due) > 0 {
 		if err := s.checkManifest(ctx); err != nil {
 			return false, err
 		}
+	}
+	if _, err := s.reconcileAll(ctx, due); err != nil {
+		return false, err
 	}
 	if _, err := s.reconcileAll(ctx, page.TenantIDs); err != nil {
 		return false, err
@@ -294,7 +330,7 @@ func (s *Syncer) checkManifest(ctx context.Context) error {
 // a 401 or 403 of a misconfigured certificate, is recorded and the tenant is
 // skipped until the next full pass, at most one full interval later; its
 // purges keep waiting until then. A transient failure is recorded and
-// returned, so that the cursor does not move past the tenant. A failed list
+// returned, and the tenant is retried on its own backoff. A failed list
 // leaves the tenant's stale suspensions for the retry.
 func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 	sent, found, err := s.store.BeginTenant(ctx, s.app.ID, tenantID, s.now())
@@ -312,14 +348,13 @@ func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 		return fmt.Errorf("read tenant snapshot: %w", err)
 	}
 	host := domain.TenantHostname(snapshot.Slug, s.app)
-	hadConsoleDomain, found, err := s.store.AddHostname(ctx, s.app.ID, tenantID, host, len(snapshot.DomainStatuses) > 0)
-	if err != nil {
+	if found, err = s.store.AddHostname(ctx, s.app.ID, tenantID, host); err != nil {
 		return fmt.Errorf("record tenant hostname: %w", err)
 	}
 	if !found {
 		return nil
 	}
-	err = s.put(ctx, domain.Plan(snapshot, s.app, domain.Hosts{Previous: sent, HadConsoleDomain: hadConsoleDomain}))
+	err = s.put(ctx, domain.Plan(snapshot, s.app, domain.Hosts{Previous: sent}))
 	if err == nil {
 		var held []domain.Resource
 		if held, err = s.held(ctx, snapshot); err == nil {

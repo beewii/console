@@ -19,6 +19,7 @@ import (
 type fakeDesired struct {
 	snapshots map[string]domain.TenantSnapshot
 	calls     *[]string
+	broken    map[string]bool
 }
 
 func (f fakeDesired) TenantIDs(context.Context) ([]string, error) {
@@ -33,6 +34,9 @@ func (f fakeDesired) TenantIDs(context.Context) ([]string, error) {
 func (f fakeDesired) Snapshot(_ context.Context, id string) (domain.TenantSnapshot, error) {
 	if f.calls != nil {
 		*f.calls = append(*f.calls, "snapshot:"+id)
+	}
+	if f.broken[id] {
+		return domain.TenantSnapshot{}, errors.New("scan tenant row")
 	}
 	snapshot, ok := f.snapshots[id]
 	if !ok {
@@ -812,5 +816,50 @@ func TestFailingTenantIsRetriedWhileOthersKeepSyncing(t *testing.T) {
 	}
 	if _, retried := syncer.retries["b"]; retried {
 		t.Fatalf("retries = %v after b recovered", syncer.retries)
+	}
+}
+
+func TestConsoleErrorOnOneTenantDoesNotStopTheApplication(t *testing.T) {
+	store := &fakeStore{cursor: 1, found: true}
+	feed := &fakeFeed{pages: map[int64]domain.TouchedTenants{1: {TenantIDs: []string{"a", "b", "c"}, Next: 2}}}
+	desired := fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a"), "b": tenant("b"), "c": tenant("c")}, broken: map[string]bool{"b": true}}
+	syncer := newTestSyncer(t, desired, feed, store, &fakeWriter{contract: "0.1.0-draft.2"})
+	if _, err := syncer.incremental(context.Background()); err != nil {
+		t.Fatalf("error = %v", err)
+	}
+	if store.cursor != 2 || !slices.Equal(store.records, []record{{"a", ""}, {"c", ""}}) {
+		t.Fatalf("cursor=%d records=%v", store.cursor, store.records)
+	}
+	if _, retried := syncer.retries["b"]; !retried {
+		t.Fatalf("retries = %v", syncer.retries)
+	}
+}
+
+func TestTenantCreatedDuringAnInterruptedPassIsSyncedFromTheFeed(t *testing.T) {
+	store := &fakeStore{}
+	writer := &failOnceWriter{fakeWriter: fakeWriter{contract: "0.1.0-draft.2"}, failures: map[string]error{
+		"/v1/tenants/c": &domain.RequestError{Code: "connection_failed"},
+	}}
+	desired := fakeDesired{snapshots: map[string]domain.TenantSnapshot{"b": tenant("b"), "c": tenant("c")}}
+	feed := &fakeFeed{position: 5}
+	syncer := newTestSyncer(t, desired, feed, store, writer)
+	if err := syncer.fullPass(context.Background()); domain.CodeOf(err) != "connection_failed" {
+		t.Fatalf("first attempt error = %v", err)
+	}
+	// a sorts before the resume point and is created while the pass waits.
+	desired.snapshots["a"] = tenant("a")
+	feed.position = 8
+	feed.pages = map[int64]domain.TouchedTenants{5: {TenantIDs: []string{"a"}, Next: 8}}
+	if err := syncer.fullPass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if store.cursor != 5 {
+		t.Fatalf("cursor = %d, want the position captured before a was created", store.cursor)
+	}
+	if _, err := syncer.incremental(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if store.cursor != 8 || store.records[len(store.records)-1] != (record{"a", ""}) {
+		t.Fatalf("cursor=%d records=%v", store.cursor, store.records)
 	}
 }

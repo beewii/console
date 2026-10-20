@@ -51,9 +51,11 @@
 // the snapshot and any remote write, and returns the hostnames already sent;
 // AddHostname appends the one about to be sent. A trigger records in
 // tenant_domain_history every tenant that has ever had a console hostname,
-// whatever the syncs saw, and the snapshot reads it. AcquireApp holds a session advisory lock (space 1935761756, keyed by
-// application ID) on a dedicated connection outside the pool, so a standby
-// worker waits without consuming the pool.
+// whatever the syncs saw, and the snapshot reads it. AcquireApp holds a
+// session advisory lock keyed by hashtextextended('appsync:' || app_id) on a
+// dedicated connection outside the pool, so a standby worker waits without
+// consuming the pool: one extra connection per worker and declared
+// application.
 // A snapshot's ReadAt is read under the shared lifecycle lock before the
 // snapshot itself, so every deletion stamped earlier is in it. The purge hook
 // of migration 000018 raises P7520 while an application holding the tenant has

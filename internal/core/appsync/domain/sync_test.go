@@ -128,7 +128,7 @@ func TestAppWide(t *testing.T) {
 		{&RequestError{Code: "connection_failed"}, true},
 		{&RequestError{Code: "rate_limited", Status: http.StatusTooManyRequests}, true},
 		{ErrIncompatible, true},
-		{errors.New("database down"), true},
+		{errors.New("read tenant snapshot: scan failed"), false},
 		{&RequestError{Code: "http_503", Status: http.StatusServiceUnavailable}, false},
 		{&RequestError{Code: "parent_not_found", Status: http.StatusNotFound}, false},
 	} {

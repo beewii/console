@@ -235,16 +235,18 @@ func Stale(snapshot TenantSnapshot, app App, held []Resource) []Write {
 var transportCodes = []string{"connection_failed", "timeout", "tls_failed"}
 
 // AppWide reports whether a failure concerns the whole application rather
-// than one tenant: no response, rate limiting, an incompatible contract, or an
-// error of the console itself. A pass stops on it instead of trying every
-// tenant against an application that cannot answer.
+// than one tenant: no response, rate limiting or an incompatible contract. A
+// pass stops on it instead of trying every tenant against an application that
+// cannot answer. An error of the console itself, such as one tenant's
+// snapshot failing to read, is not: that tenant is retried on its own, and a
+// console database that is down still stops the pass when it saves the cursor.
 func AppWide(err error) bool {
 	if errors.Is(err, ErrIncompatible) {
 		return true
 	}
 	var requestErr *RequestError
 	if !errors.As(err, &requestErr) {
-		return true
+		return false
 	}
 	return (requestErr.Status == 0 && slices.Contains(transportCodes, requestErr.Code)) || requestErr.Status == http.StatusTooManyRequests
 }

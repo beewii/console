@@ -17,9 +17,10 @@
 // full passes and only checkpoints after every touched tenant was handled.
 // A transient failure of one tenant is recorded and the tenant is retried on
 // its own backoff, from 2s to 60s and honoring Retry-After, by the following
-// incremental passes; the pass, the cursor and the other tenants go on. A
-// failure of the whole application (no response, 429, incompatible contract,
-// console database) stops the pass at once and backs off; the next attempt of
+// incremental passes; the pass, the cursor and the other tenants go on. This
+// includes a console error confined to that tenant, such as its snapshot. A
+// failure of the whole application (no response, 429, incompatible contract)
+// stops the pass at once and backs off, as does a failure to save the cursor; the next attempt of
 // a full pass resumes at the tenant it stopped at. A 429 is first retried in
 // place, up to five times after its Retry-After, so a tenant larger than one
 // rate-limit window still completes. A write refused with a conflict is

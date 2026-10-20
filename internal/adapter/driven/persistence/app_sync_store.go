@@ -136,7 +136,10 @@ func (s *AppSyncStore) lifecycleBarrier(ctx context.Context) (time.Time, error) 
 		return time.Time{}, fmt.Errorf("wait for lifecycle writes: %w", err)
 	}
 	// The time must be read after the lock is granted: read before, a deletion
-	// still holding the exclusive lock could carry an earlier stamp.
+	// still holding the exclusive lock could carry an earlier stamp. A
+	// deletion committed after this point but before the snapshot opens is
+	// visible in the snapshot, and its stamp is later than ReadAt, so the
+	// purge guard still waits for the next sync.
 	var readAt time.Time
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&readAt); err != nil {
 		return time.Time{}, fmt.Errorf("read snapshot time: %w", err)
@@ -169,21 +172,20 @@ func (s *AppSyncStore) TouchedTenants(ctx context.Context, after int64, limit in
 	return touched, nil
 }
 
-// appSyncLockSpace keys the per-application session locks, next to the
-// lifecycle lock space 1935761755.
-const appSyncLockSpace = 1935761756
-
 type appLease struct{ conn *pgx.Conn }
 
 // AcquireApp takes a session advisory lock on a dedicated connection outside
 // the pool, so that a waiting standby worker holds no pool connection. The
-// lock lasts as long as that connection.
+// lock lasts as long as that connection. Each worker process therefore opens
+// one extra provisioner connection per declared application.
 func (s *AppSyncStore) AcquireApp(ctx context.Context, appID string) (appsyncdriven.AppLease, error) {
 	conn, err := pgx.ConnectConfig(ctx, s.pool.Config().ConnConfig.Copy())
 	if err != nil {
 		return nil, fmt.Errorf("connect application sync lease: %w", err)
 	}
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1, hashtext($2))`, appSyncLockSpace, appID); err != nil {
+	// A 64-bit key keeps two application IDs from sharing a lease; the
+	// single-key lock space never meets the two-key lifecycle locks.
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended('appsync:' || $1, 0))`, appID); err != nil {
 		_ = conn.Close(context.Background())
 		return nil, fmt.Errorf("acquire application sync lease: %w", err)
 	}

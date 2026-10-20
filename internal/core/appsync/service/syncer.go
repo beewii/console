@@ -402,6 +402,7 @@ func (s *Syncer) put(ctx context.Context, writes []domain.Write) error {
 				conflict = err
 			}
 		case conflict != nil && !domain.Transient(err):
+			s.logger.WarnContext(ctx, "application rejection reported as the pending conflict", "code", domain.CodeOf(err))
 			return conflict
 		default:
 			return err

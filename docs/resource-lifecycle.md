@@ -147,10 +147,20 @@ read after the deletion, because only then has it received the suspension
 (migration `000018_app_sync`). Such a purge is deferred, not failed: it is
 left out of the purge batch, so it never delays purges that are ready, and the
 loop logs `resource purge waits for application sync` with a count on every
-poll. The platform page shows which application is behind. After removing an
-application from `CONSOLE_APPS`, delete its rows from `app_tenant_sync`
-through the owner connection, or its tenants never purge; the worker warns
-about such applications at startup. Rolling back `000018` refuses while any
+poll. The platform page shows which application is behind. The worker warns
+at startup about applications that still have rows but are no longer
+declared, since their rows hold their tenants' purges back.
+
+To retire an application:
+
+1. Decide whether its pending suspensions still matter. If the application
+   will keep serving users, wait until the platform page shows every tenant
+   synced in it, so it holds every suspension sent so far.
+2. Remove it from `CONSOLE_APPS` and restart the worker and the server.
+3. Through the owner connection, run
+   `DELETE FROM app_tenant_sync WHERE app_id = '<id>'` and
+   `DELETE FROM app_sync_cursors WHERE app_id = '<id>'`. Deferred purges
+   that only waited for it run on the next poll. Rolling back `000018` refuses while any
 deletion still waits for an application.
 
 A blocked purge logs `resource purge failed`; successful batches log a count.

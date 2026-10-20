@@ -255,7 +255,8 @@ seconds; other rejections are recorded on the tenant and retried by the next
 full pass. A tenant that fails transiently is retried on its own backoff while
 the other tenants and newer changes go on; a failure of the whole application
 stops the pass, which then resumes where it stopped. Only one worker syncs an application at a time:
-another `worker` process waits on a PostgreSQL session lock and takes over
+another `worker` process waits on a PostgreSQL session lock, on one dedicated
+provisioner connection per declared application outside the pool, and takes over
 when the first stops, after `CONSOLE_APPSYNC_TIMEOUT` plus three seconds.
 A `429` is retried in place after its `Retry-After` before the pass stops. A
 slug change suspends the previous application hostnames. Deleting a tenant's

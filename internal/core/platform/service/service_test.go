@@ -13,11 +13,16 @@ const platformPrincipal = "00000000-0000-0000-0000-000000000001"
 
 type platformStore struct {
 	creates int
+	read    string
 	input   domain.CreateTenant
 	err     error
 }
 
 func (s *platformStore) ListTenants(context.Context) ([]domain.Tenant, error) { return nil, s.err }
+func (s *platformStore) Tenant(_ context.Context, tenantID string) (domain.Tenant, error) {
+	s.read = tenantID
+	return domain.Tenant{ID: tenantID}, s.err
+}
 func (s *platformStore) CreateTenant(_ context.Context, _ domain.Actor, input domain.CreateTenant) (domain.Tenant, error) {
 	s.creates++
 	s.input = input
@@ -98,5 +103,20 @@ func TestCreateTenantRejectsDerivedDomainTooLong(t *testing.T) {
 	var validation *domain.ValidationError
 	if !errors.As(err, &validation) || validation.Field != "domain" || store.creates != 0 {
 		t.Fatalf("error=%v creates=%d", err, store.creates)
+	}
+}
+
+func TestTenantNeedsThePlatformRoleAndACanonicalID(t *testing.T) {
+	store := &platformStore{}
+	service := New(store)
+	if _, err := service.Tenant(context.Background(), domain.Actor{PrincipalID: platformPrincipal}, "00000000-0000-0000-0000-000000000101"); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("error without the platform role = %v", err)
+	}
+	actor := domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "admin:platform"}
+	if _, err := service.Tenant(context.Background(), actor, "not-a-uuid"); err == nil || store.read != "" {
+		t.Fatalf("invalid ID read %q: %v", store.read, err)
+	}
+	if tenant, err := service.Tenant(context.Background(), actor, "00000000-0000-0000-0000-000000000101"); err != nil || tenant.ID != store.read {
+		t.Fatalf("tenant = %+v %v", tenant, err)
 	}
 }

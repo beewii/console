@@ -33,6 +33,13 @@ type fakePlatform struct{}
 func (fakePlatform) ListTenants(context.Context, platformdomain.Actor) ([]platformdomain.Tenant, error) {
 	return []platformdomain.Tenant{{ID: httpTenantID, Name: "Demo", Slug: "demo", Status: platformdomain.StatusActive}}, nil
 }
+func (fakePlatform) Tenant(_ context.Context, _ platformdomain.Actor, tenantID string) (platformdomain.Tenant, error) {
+	if tenantID != httpTenantID {
+		return platformdomain.Tenant{}, platformdomain.ErrNotFound
+	}
+	return platformdomain.Tenant{ID: httpTenantID, Name: "Demo", Slug: "demo", Domain: "demo.localhost", Status: platformdomain.StatusActive}, nil
+}
+
 func (fakePlatform) CreateTenant(context.Context, platformdomain.Actor, platformdomain.CreateTenant) (platformdomain.Tenant, error) {
 	return platformdomain.Tenant{}, nil
 }

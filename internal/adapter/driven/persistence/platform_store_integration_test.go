@@ -432,3 +432,20 @@ func readBootstrapRowCounts(t *testing.T, owner *sql.DB) bootstrapRowCounts {
 	}
 	return counts
 }
+
+func TestPlatformStoreReadsOneTenant(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	created, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole},
+		platformdomain.CreateTenant{Slug: "support", Name: "Support", Domain: "support.console.test", OwnerEmail: "owner@support.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant, err := f.store.Tenant(ctx, created.ID)
+	if err != nil || tenant.ID != created.ID || tenant.Slug != "support" || tenant.Domain != "support.console.test" || tenant.Status != platformdomain.StatusActive {
+		t.Fatalf("tenant = %+v %v", tenant, err)
+	}
+	if _, err := f.store.Tenant(ctx, "99999999-0000-0000-0000-000000000000"); !errors.Is(err, platformdomain.ErrNotFound) {
+		t.Fatalf("unknown tenant error = %v", err)
+	}
+}

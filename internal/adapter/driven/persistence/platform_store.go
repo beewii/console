@@ -19,8 +19,9 @@ var _ platformdriven.Store = (*PlatformStore)(nil)
 
 func NewPlatformStore(pool *pgxpool.Pool) *PlatformStore { return &PlatformStore{pool: pool} }
 
-func (s *PlatformStore) ListTenants(ctx context.Context) ([]platformdomain.Tenant, error) {
-	rows, err := s.pool.Query(ctx, `
+// platformTenantSelect reads a tenant with its first console domain and the
+// status of its initial access email.
+const platformTenantSelect = `
 		SELECT t.id, t.slug, t.name,
 			CASE WHEN t.deleted_at IS NOT NULL THEN 'deleted' WHEN t.disabled_at IS NULL THEN 'active' ELSE 'suspended' END,
 			COALESCE(d.hostname, ''), COALESCE(o.status, 'not_queued')
@@ -32,8 +33,22 @@ func (s *PlatformStore) ListTenants(ctx context.Context) ([]platformdomain.Tenan
 			SELECT q.status FROM access_email_outbox q
 			WHERE q.tenant_id = t.id
 			ORDER BY q.created_at LIMIT 1
-		) o ON true
-		ORDER BY t.name, t.id`)
+		) o ON true`
+
+func (s *PlatformStore) Tenant(ctx context.Context, tenantID string) (platformdomain.Tenant, error) {
+	var item platformdomain.Tenant
+	err := s.pool.QueryRow(ctx, platformTenantSelect+` WHERE t.id = $1`, tenantID).Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.InitialEmailStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return platformdomain.Tenant{}, platformdomain.ErrNotFound
+	}
+	if err != nil {
+		return platformdomain.Tenant{}, fmt.Errorf("read platform tenant: %w", err)
+	}
+	return item, nil
+}
+
+func (s *PlatformStore) ListTenants(ctx context.Context) ([]platformdomain.Tenant, error) {
+	rows, err := s.pool.Query(ctx, platformTenantSelect+` ORDER BY t.name, t.id`)
 	if err != nil {
 		return nil, fmt.Errorf("query platform tenants: %w", err)
 	}

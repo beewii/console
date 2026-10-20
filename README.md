@@ -240,6 +240,16 @@ unreachable application never hides the others. The page belongs to the
 platform pages, so it exists only with local administration; otherwise
 `serve` logs that the declared applications are not listed.
 
+The platform list links each tenant to its read-only support view,
+`/platform/tenants/{tenantID}`. For every declared application it shows the
+application's reachability, the console's sync status, the tenant as the
+application holds it (slug, name and status only), its member count by status,
+and the settings of `CONSOLE_APP_<ID>_SUPPORT_READS`. Each such read names its
+tenant-scoped path and the fields to show; only those fields' scalar values are
+rendered, so no free text, nested object, conversation, prompt, file or spend
+is ever displayed. Reads run in parallel within `CONSOLE_APPSYNC_TIMEOUT` per
+application and 20 seconds for the page, and the view never writes.
+
 On a tenant host, in both deployment modes, the organization page
 `/o/{organizationSlug}/` is the launcher: one card per declared application
 with its status for the tenant, read from the console's own sync records

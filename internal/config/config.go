@@ -128,6 +128,9 @@ type Application struct {
 	// path may contain {organization}, replaced by the organization slug.
 	LaunchPath    string   `env:"LAUNCH_PATH" envDefault:"/"`
 	SettingsLinks []string `env:"SETTINGS_LINKS"`
+	// SupportReads are label=path|field|... entries the support view reads
+	// from the provisioning API and shows, limited to the listed fields.
+	SupportReads []string `env:"SUPPORT_READS"`
 }
 
 const maxApplications = 8
@@ -528,6 +531,9 @@ func (c Config) validateApplications(baseURL *url.URL) []error {
 		if _, err := app.ParsedSettingsLinks(); err != nil {
 			errs = append(errs, fmt.Errorf("application %q settings links: %w", app.ID, err))
 		}
+		if _, err := app.ParsedSupportReads(); err != nil {
+			errs = append(errs, fmt.Errorf("application %q support reads: %w", app.ID, err))
+		}
 	}
 	return errs
 }
@@ -553,6 +559,51 @@ func (a Application) ParsedSettingsLinks() ([]SettingsLink, error) {
 		links = append(links, SettingsLink{Label: label, Path: path})
 	}
 	return links, nil
+}
+
+// SupportRead is one parsed SupportReads entry.
+type SupportRead struct {
+	Label, Path string
+	Fields      []string
+}
+
+// maxSupportFields bounds the fields one support read may show.
+const maxSupportFields = 12
+
+var supportFieldPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+// ParsedSupportReads splits label=path|field|... entries. A label has 1 to 40
+// characters without control characters. A path is absolute, may carry a
+// query, must contain {tenant}, so that a read is always scoped to one tenant,
+// and may contain {organization}, which repeats the read for each of the
+// tenant's organizations. Between 1 and 12 fields name what is shown; nothing
+// else of a read is ever rendered.
+func (a Application) ParsedSupportReads() ([]SupportRead, error) {
+	reads := make([]SupportRead, 0, len(a.SupportReads))
+	for _, entry := range a.SupportReads {
+		label, rest, ok := strings.Cut(entry, "=")
+		label = strings.TrimSpace(label)
+		if !ok || label == "" || len(label) > 40 || strings.IndexFunc(label, unicode.IsControl) >= 0 {
+			return nil, fmt.Errorf("entry %q must be label=path|field with a 1 to 40 character label", entry)
+		}
+		parts := strings.Split(strings.TrimSpace(rest), "|")
+		path, fields := strings.TrimSpace(parts[0]), parts[1:]
+		bare := strings.NewReplacer("{tenant}", "tenant", "{organization}", "organization").Replace(path)
+		if !strings.Contains(path, "{tenant}") || !isRequestPath(bare) || strings.ContainsAny(bare, "{}") {
+			return nil, fmt.Errorf("entry %q path must be absolute, contain {tenant} and no placeholder but {tenant} and {organization}", entry)
+		}
+		if len(fields) == 0 || len(fields) > maxSupportFields {
+			return nil, fmt.Errorf("entry %q must name between 1 and %d fields", entry, maxSupportFields)
+		}
+		for i, field := range fields {
+			fields[i] = strings.TrimSpace(field)
+			if !supportFieldPattern.MatchString(fields[i]) {
+				return nil, fmt.Errorf("entry %q field %q must be a lowercase identifier", entry, field)
+			}
+		}
+		reads = append(reads, SupportRead{Label: label, Path: path, Fields: fields})
+	}
+	return reads, nil
 }
 
 func isOrigin(value string, schemes ...string) bool {

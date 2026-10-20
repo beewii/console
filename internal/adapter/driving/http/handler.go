@@ -133,6 +133,7 @@ func NewHandler(options Options) http.Handler {
 	if options.Standalone && options.Platform != nil {
 		h.baseMux.HandleFunc("GET /platform", h.requirePlatform(h.platformOverview))
 		h.baseMux.HandleFunc("GET /platform/applications", h.requirePlatform(h.platformApplications))
+		h.baseMux.HandleFunc("GET /platform/tenants/{tenantID}", h.requirePlatform(h.platformTenant))
 		h.baseMux.HandleFunc("POST /platform/tenants", h.requirePlatform(h.requireLocalBootstrap(h.platformCreateTenant)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/status", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformSetTenantStatus)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/domains/{hostname}/status", h.requirePlatform(h.requireConsoleWrites("tenant_domain", h.platformSetDomainStatus)))

@@ -522,22 +522,28 @@ func (s *Syncer) retry(ctx context.Context, call func() error) error {
 
 // list follows a collection's pages, retrying a rate-limited page on its own
 // so that a collection longer than one rate-limit window still completes.
-// A repeated cursor is invalid_response; more than maxListPages pages is
-// response_too_large.
 func (s *Syncer) list(ctx context.Context, collection domain.Collection) ([]domain.Resource, error) {
+	return traverse(func(cursor string) (page domain.ListPage, err error) {
+		err = s.retry(ctx, func() (callErr error) {
+			page, callErr = s.client.ListPage(ctx, s.app, collection, cursor)
+			return callErr
+		})
+		return page, err
+	})
+}
+
+// traverse follows a collection's pages from the first. A missing parent,
+// such as a tenant the application never received, holds nothing. A
+// repeated cursor is invalid_response; more than maxListPages pages is
+// response_too_large.
+func traverse(fetch func(cursor string) (domain.ListPage, error)) ([]domain.Resource, error) {
 	var resources []domain.Resource
 	seen := make(map[string]struct{})
 	cursor := ""
 	for range maxListPages {
-		var page domain.ListPage
-		err := s.retry(ctx, func() (callErr error) {
-			page, callErr = s.client.ListPage(ctx, s.app, collection, cursor)
-			return callErr
-		})
+		page, err := fetch(cursor)
 		var requestErr *domain.RequestError
 		if cursor == "" && errors.As(err, &requestErr) && requestErr.Status == http.StatusNotFound {
-			// No parent, such as a tenant the application never received:
-			// nothing is held below it.
 			return nil, nil
 		}
 		if err != nil {

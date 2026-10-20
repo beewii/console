@@ -88,7 +88,8 @@ func TestOrganizationPageKeepsSetupStepsWithoutApplications(t *testing.T) {
 func TestLauncherReadFailureKeepsTheOrganizationPage(t *testing.T) {
 	rec := request(t, launcherHandler(t, "owner", fakeDirectory{launchError: errors.New("database down")}), http.MethodGet, "http://demo.localhost/o/main/", nil, session())
 	body := rec.Body.String()
-	if rec.Code != http.StatusOK || strings.Contains(body, "database down") || !strings.Contains(body, "Applications are unavailable right now.") || strings.Contains(body, "make setup") {
+	if rec.Code != http.StatusOK || strings.Contains(body, "database down") || !strings.Contains(body, "Applications are unavailable right now.") ||
+		strings.Contains(body, "make setup") || strings.Contains(body, "Set up your application") || strings.Contains(body, "Install the pinned tools") {
 		t.Fatalf("status=%d body=%s", rec.Code, body)
 	}
 }

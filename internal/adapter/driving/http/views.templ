@@ -78,7 +78,7 @@ templ organizationMain(state organizationState) {
 		@applicationHeader(state.Administrative)
 		<main id="main-content" class="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-16">
 			<div class="max-w-2xl">
-				if state.Launches != nil {
+				if state.Launches != nil || state.LauncherUnavailable {
 					<h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">{ state.Access.Organization.Name }</h1>
 					<p class="mt-3 text-base leading-7 text-zinc-600">You are working as { string(state.Access.Role) }. Open an application below; it starts in a new tab.</p>
 				} else {

@@ -285,10 +285,11 @@ func (s *AppSyncStore) RecordTenant(ctx context.Context, outcome appsyncdomain.T
 	if !outcome.SyncedAt.IsZero() {
 		synced = outcome.SyncedAt
 	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO app_tenant_sync (app_id, tenant_id, attempted_at, synced_at, error_code)
-		SELECT $1, id, $3, $4, $5 FROM tenants WHERE id = $2
+	if _, err := s.pool.Exec(ctx, `INSERT INTO app_tenant_sync (app_id, tenant_id, attempted_at, synced_at, error_code, completed_at)
+		SELECT $1, id, $3, $4, $5, CASE WHEN $4::timestamptz IS NOT NULL THEN clock_timestamp() END FROM tenants WHERE id = $2
 		ON CONFLICT (app_id, tenant_id) DO UPDATE SET attempted_at = EXCLUDED.attempted_at,
-			synced_at = COALESCE(EXCLUDED.synced_at, app_tenant_sync.synced_at), error_code = EXCLUDED.error_code`,
+			synced_at = COALESCE(EXCLUDED.synced_at, app_tenant_sync.synced_at), error_code = EXCLUDED.error_code,
+			completed_at = COALESCE(EXCLUDED.completed_at, app_tenant_sync.completed_at)`,
 		outcome.AppID, outcome.TenantID, outcome.AttemptedAt, synced, code); err != nil {
 		return fmt.Errorf("record tenant sync: %w", err)
 	}
@@ -296,19 +297,22 @@ func (s *AppSyncStore) RecordTenant(ctx context.Context, outcome appsyncdomain.T
 }
 
 func (s *AppSyncStore) TenantSyncs(ctx context.Context, tenantIDs []string) ([]appsyncdomain.TenantSync, error) {
-	rows, err := s.pool.Query(ctx, `SELECT app_id, tenant_id::text, attempted_at, synced_at, COALESCE(error_code, '') FROM app_tenant_sync
+	rows, err := s.pool.Query(ctx, `SELECT app_id, tenant_id::text, attempted_at, synced_at, COALESCE(error_code, ''), completed_at FROM app_tenant_sync
 		WHERE tenant_id = ANY($1::uuid[]) ORDER BY tenant_id, app_id`, tenantIDs)
 	if err != nil {
 		return nil, fmt.Errorf("query tenant sync status: %w", err)
 	}
 	records, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (appsyncdomain.TenantSync, error) {
 		var item appsyncdomain.TenantSync
-		var synced *time.Time
-		if err := row.Scan(&item.AppID, &item.TenantID, &item.AttemptedAt, &synced, &item.ErrorCode); err != nil {
+		var synced, completed *time.Time
+		if err := row.Scan(&item.AppID, &item.TenantID, &item.AttemptedAt, &synced, &item.ErrorCode, &completed); err != nil {
 			return item, err
 		}
 		if synced != nil {
 			item.SyncedAt = *synced
+		}
+		if completed != nil {
+			item.CompletedAt = *completed
 		}
 		return item, nil
 	})

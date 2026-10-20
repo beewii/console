@@ -73,7 +73,7 @@
 // reconciles whatever changed unobserved. The observation horizon is the
 // store time taken before requesting a page that caught up with the feed: every
 // event published by then has been read. A tenant is ready in an application
-// once it is synced there and observed: one of its events was read back, or
-// the horizon is past its last successful sync, which covers tenants synced
-// before observation started and syncs that changed nothing.
+// once the horizon is past the end of its last successful sync, recorded in
+// store time after the last write, which covers tenants synced before
+// observation started and syncs that changed nothing.
 package appsync

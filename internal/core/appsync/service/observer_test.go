@@ -237,3 +237,20 @@ func TestExternalChangeKeepsALaterRetry(t *testing.T) {
 		t.Fatalf("retries = %v", syncer.retries)
 	}
 }
+
+func TestFullPassRequestedByTheObserverStartsOver(t *testing.T) {
+	store, writer := &fakeStore{}, &fakeWriter{contract: "0.1.0-draft.2"}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a"), "b": tenant("b")}}, &fakeFeed{position: 9}, store, writer)
+	// An earlier pass stopped at b after handling a.
+	syncer.pass = &fullPassState{position: 3, from: "b"}
+	syncer.resync <- struct{}{}
+	if !syncer.takeExternal() {
+		t.Fatal("full pass request lost")
+	}
+	if err := syncer.fullPass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(store.records, []record{{"a", ""}, {"b", ""}}) || store.cursor != 9 {
+		t.Fatalf("records=%v cursor=%d", store.records, store.cursor)
+	}
+}

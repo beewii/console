@@ -185,6 +185,7 @@ func (c *Client) Events(ctx context.Context, app domain.App, cursor string) (dom
 			} `json:"data"`
 		}
 		if json.Unmarshal(raw, &item) != nil {
+			page.Skipped++
 			continue
 		}
 		event := domain.Event{Type: item.Type, Time: item.Time, RequestID: item.RequestID}

@@ -266,20 +266,14 @@ func TestStaleLeavesTheChildrenOfAnOrganizationThatIsNotActive(t *testing.T) {
 func TestStatusOfReadinessAndDrift(t *testing.T) {
 	at := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
 	app := App{ID: "chat", Name: "Chat"}
-	synced := TenantSync{SyncedAt: at}
-	if s := StatusOf(app, synced, true, TenantObservation{}, time.Time{}); s.Ready || s.Drift {
-		t.Errorf("synced, not observed = %+v", s)
-	}
-	observed := TenantObservation{LastEventType: "tenant.created.v1", LastEventAt: at, ObservedAt: at.Add(time.Second)}
-	if s := StatusOf(app, synced, true, observed, time.Time{}); !s.Ready || s.Drift || s.LastEventType != "tenant.created.v1" {
-		t.Errorf("synced and observed = %+v", s)
-	}
-	if s := StatusOf(app, TenantSync{}, true, observed, time.Time{}); s.Ready {
-		t.Errorf("observed, never synced = %+v", s)
+	synced := TenantSync{SyncedAt: at, CompletedAt: at.Add(time.Second)}
+	observed := TenantObservation{LastEventType: "tenant.created.v1", LastEventAt: at, ObservedAt: at.Add(2 * time.Second)}
+	if s := StatusOf(app, synced, true, observed, time.Time{}); s.Ready || s.LastEventType != "tenant.created.v1" {
+		t.Errorf("an event read back without a caught-up horizon = %+v", s)
 	}
 	drifted := observed
 	drifted.ExternalAt = at.Add(time.Minute)
-	if s := StatusOf(app, synced, true, drifted, time.Time{}); !s.Drift || !s.Ready {
+	if s := StatusOf(app, synced, true, drifted, time.Time{}); !s.Drift {
 		t.Errorf("external change after the sync = %+v", s)
 	}
 	if s := StatusOf(app, TenantSync{SyncedAt: at.Add(time.Hour)}, true, drifted, time.Time{}); s.Drift {
@@ -287,20 +281,25 @@ func TestStatusOfReadinessAndDrift(t *testing.T) {
 	}
 }
 
-func TestReadinessOnceTheObserverReadPastTheSync(t *testing.T) {
-	at := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
+func TestReadinessNeedsAHorizonPastTheEndOfTheSync(t *testing.T) {
+	readAt := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
+	completed := readAt.Add(5 * time.Second)
 	app := App{ID: "chat", Name: "Chat"}
-	synced := TenantSync{SyncedAt: at}
-	// A tenant synced before observation started, or whose sync changed
-	// nothing, has no event to read back.
-	if s := StatusOf(app, synced, true, TenantObservation{}, at.Add(time.Second)); !s.Ready {
-		t.Errorf("observer past the sync = %+v", s)
-	}
-	if s := StatusOf(app, synced, true, TenantObservation{}, at.Add(-time.Second)); s.Ready {
-		t.Errorf("observer behind the sync = %+v", s)
-	}
-	if s := StatusOf(app, TenantSync{}, true, TenantObservation{}, at); s.Ready {
-		t.Errorf("never synced = %+v", s)
+	synced := TenantSync{SyncedAt: readAt, CompletedAt: completed}
+	for name, tt := range map[string]struct {
+		record  TenantSync
+		horizon time.Time
+		ready   bool
+	}{
+		"horizon after the writes":                        {synced, completed.Add(time.Second), true},
+		"horizon during the writes":                       {synced, readAt.Add(time.Second), false},
+		"horizon before the snapshot":                     {synced, readAt.Add(-time.Second), false},
+		"no horizon yet":                                  {synced, time.Time{}, false},
+		"sync recorded before completion times were kept": {TenantSync{SyncedAt: readAt}, completed.Add(time.Hour), false},
+	} {
+		if s := StatusOf(app, tt.record, true, TenantObservation{}, tt.horizon); s.Ready != tt.ready {
+			t.Errorf("%s: ready = %v, want %v", name, s.Ready, tt.ready)
+		}
 	}
 }
 

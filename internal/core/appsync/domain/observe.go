@@ -40,12 +40,15 @@ type Event struct {
 	Time                      time.Time
 }
 
-// EventPage is one page of an application's event feed. Next is the cursor
-// to poll from; HasMore reports that more events are already published.
+// EventPage is one page of an application's event feed, its events in the
+// feed's sequence order. Next is the cursor to poll from; HasMore reports that
+// more events are already published. Skipped counts events that could not be
+// decoded and were left out.
 type EventPage struct {
 	Events  []Event
 	Next    string
 	HasMore bool
+	Skipped int
 }
 
 // Observation is the latest event of one tenant within a page, as recorded.

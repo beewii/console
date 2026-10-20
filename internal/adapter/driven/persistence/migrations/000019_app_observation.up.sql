@@ -26,6 +26,12 @@ CREATE TABLE app_tenant_observation (
 );
 CREATE INDEX app_tenant_observation_tenant_idx ON app_tenant_observation (tenant_id);
 
+-- When the last successful sync finished, in database time: the snapshot time
+-- of 000018 precedes the writes, so readiness waits for an observation horizon
+-- past this instead. Rows from before this migration have none until their
+-- next sync.
+ALTER TABLE app_tenant_sync ADD COLUMN completed_at timestamptz;
+
 REVOKE ALL ON app_event_cursors, app_tenant_observation FROM PUBLIC, console_app, console_provisioner, console_webhook;
 GRANT SELECT, INSERT, UPDATE ON app_event_cursors, app_tenant_observation TO console_provisioner;
 -- The platform page reads how far each observer has read, never the opaque

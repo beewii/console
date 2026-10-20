@@ -118,6 +118,9 @@ func (s *Syncer) observeOnce(ctx context.Context) (time.Duration, error) {
 	if err != nil {
 		return 0, err
 	}
+	if page.Skipped > 0 {
+		s.logger.WarnContext(ctx, "application events could not be decoded and were skipped", "count", page.Skipped)
+	}
 	caughtUpAt := requestedAt
 	if page.HasMore {
 		caughtUpAt = time.Time{}
@@ -188,7 +191,9 @@ func (s *Syncer) restartObservation(ctx context.Context) error {
 // takeExternal schedules an immediate reconciliation of the tenants changed
 // outside the console, so the drift lasts only until it succeeds. A tenant
 // already waiting for a later retry, such as a Retry-After, keeps waiting.
-// It also reports whether the observer asked for a full pass.
+// It also reports whether the observer asked for a full pass; events were
+// then missed, possibly about tenants an interrupted pass already handled, so
+// that pass is dropped and the next one starts over.
 func (s *Syncer) takeExternal() (fullPass bool) {
 	for {
 		select {
@@ -198,7 +203,7 @@ func (s *Syncer) takeExternal() (fullPass bool) {
 				s.retries[tenantID] = retry
 			}
 		case <-s.resync:
-			fullPass = true
+			fullPass, s.pass = true, nil
 		default:
 			return fullPass
 		}

@@ -214,9 +214,10 @@ state.
   `observed_at` and `external_at`, in database time, and
   `app_event_cursors.observed_until`, the horizon: the database time taken
   before requesting a page that caught up with the feed. A tenant counts as
-  observed once one of its events is read back or the horizon is past its
-  last successful sync, so tenants synced before observation started, and
-  syncs that changed nothing, are ready too. The feed's end is captured before
+  observed once the horizon is past the end of its last successful sync,
+  `app_tenant_sync.completed_at`, recorded by the database after the last
+  write (the snapshot time precedes the writes), so tenants synced before
+  observation started, and syncs that changed nothing, are ready too. The feed's end is captured before
   a lease's first write, which waits for it; an expired or missing cursor
   restarts at the feed's end without moving the horizon and triggers a full
   pass. The launcher badge shows `ready` once

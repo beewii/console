@@ -131,8 +131,8 @@ func TestAppSyncStoreReadsTenantsAndRecordsOutcomes(t *testing.T) {
 	if other, err := appStore.TenantSyncs(ctx, []string{"99999999-0000-0000-0000-000000000001"}); err != nil || len(other) != 0 {
 		t.Fatalf("records of another tenant = %+v, %v", other, err)
 	}
-	if got := records[0]; got.AppID != "chat" || got.ErrorCode != "last_owner" || !got.SyncedAt.Equal(synced) || !got.AttemptedAt.Equal(synced.Add(time.Minute)) {
-		t.Fatalf("record = %+v", got)
+	if got := records[0]; got.AppID != "chat" || got.ErrorCode != "last_owner" || !got.SyncedAt.Equal(synced) || !got.AttemptedAt.Equal(synced.Add(time.Minute)) || got.CompletedAt.IsZero() {
+		t.Fatalf("record = %+v, want the completion of the earlier success kept", got)
 	}
 	if err := store.RecordTenant(ctx, outcome("99999999-0000-0000-0000-000000000000", synced, synced, "")); err != nil {
 		t.Fatalf("outcome of a purged tenant: %v", err)

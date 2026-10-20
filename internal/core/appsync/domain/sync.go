@@ -340,6 +340,10 @@ type TenantSync struct {
 	AttemptedAt     time.Time
 	SyncedAt        time.Time
 	ErrorCode       string
+	// CompletedAt is when the last successful sync finished writing, in store
+	// time; it is recorded by the store and zero for syncs recorded before it
+	// was kept.
+	CompletedAt time.Time
 }
 
 type SyncState string
@@ -362,9 +366,9 @@ type TenantAppStatus struct {
 	LastEventType string
 	LastEventAt   time.Time
 	// Ready reports that the tenant has been synced into the application and
-	// observed there: an event of the tenant was read back, or the observer
-	// has read the feed past the tenant's last successful sync, so whatever
-	// that sync changed has been seen.
+	// observed there: the observer has caught up with the feed past the end
+	// of the tenant's last successful sync, so whatever that sync changed has
+	// been read back, and a sync that changed nothing needed no event.
 	Ready bool
 	// Drift reports a change the console did not make, observed after its
 	// last successful sync: the application differs from the console until
@@ -384,7 +388,7 @@ func StatusOf(app App, record TenantSync, found bool, observation TenantObservat
 	case !record.SyncedAt.IsZero():
 		status.State, status.SyncedAt = SyncSynced, record.SyncedAt
 	}
-	status.Ready = !status.SyncedAt.IsZero() && (!observation.ObservedAt.IsZero() || observedUntil.After(status.SyncedAt))
+	status.Ready = !record.CompletedAt.IsZero() && observedUntil.After(record.CompletedAt)
 	status.Drift = !status.SyncedAt.IsZero() && !observation.ExternalAt.IsZero() && observation.ExternalAt.After(status.SyncedAt)
 	return status
 }

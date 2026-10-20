@@ -59,7 +59,9 @@
 // ApplyEvents records a page's observations and moves the event cursor of
 // migration 000019 in one transaction, with database times so that drift
 // compares with snapshot times; observations of tenants the console does not
-// have are dropped. A page that caught up moves observed_until, the horizon,
+// have are dropped. RecordTenant stamps completed_at with the database time of
+// a successful outcome, after the sync's last write; readiness compares the
+// horizon with it. A page that caught up moves observed_until, the horizon,
 // to the database time taken before its request, never back and never on a
 // cursor restart; ObservedUntil reads it, and the application role may read
 // it without the opaque cursor. Like 000018, these

@@ -435,7 +435,7 @@ func TestEventCursorAndPages(t *testing.T) {
 	page, err := client.Events(context.Background(), app, cursor)
 	// The event with an undecodable time is skipped; a non-string tenant
 	// keeps no tenant.
-	if err != nil || page.Next != "c1" || !page.HasMore || len(page.Events) != 3 || page.Events[2].TenantID != "" {
+	if err != nil || page.Next != "c1" || !page.HasMore || len(page.Events) != 3 || page.Events[2].TenantID != "" || page.Skipped != 1 {
 		t.Fatalf("page = %+v, %v", page, err)
 	}
 	if query := <-queries; query != "cursor=c0&limit=100" {

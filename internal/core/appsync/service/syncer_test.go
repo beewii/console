@@ -135,6 +135,13 @@ func (f *fakeStore) EventCursor(context.Context, string) (string, bool, error) {
 	return f.eventCursor, f.eventCursor != "", nil
 }
 
+func (f *fakeStore) RestartEvents(_ context.Context, _, cursor string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.eventCursor, f.caughtUpAt = cursor, time.Time{}
+	return nil
+}
+
 func (f *fakeStore) ObservationClock(context.Context) (time.Time, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -153,8 +153,10 @@ func (c *Client) EventCursor(ctx context.Context, app domain.App) (string, error
 // Events reads one page of the event feed after cursor at the contract's
 // default size. It keeps each event's type, time, request ID and tenant, and
 // drops the rest of the key, the ETag and the source. Each event is decoded on
-// its own: one that cannot be decoded is skipped rather than holding back the
-// whole feed, and one whose tenant is not a canonical UUID keeps no tenant.
+// its own: one that cannot be decoded, or has no time, is skipped rather than
+// holding back the whole feed, and one whose tenant is not a canonical UUID
+// keeps no tenant. A page with more to read that does not move the cursor is
+// invalid_response.
 // 410 cursor_expired is domain.ErrCursorExpired.
 func (c *Client) Events(ctx context.Context, app domain.App, cursor string) (domain.EventPage, error) {
 	query := url.Values{"cursor": {cursor}, "limit": {strconv.Itoa(listPageSize)}}
@@ -171,7 +173,9 @@ func (c *Client) Events(ctx context.Context, app domain.App, cursor string) (dom
 	if err != nil {
 		return domain.EventPage{}, err
 	}
-	if body.Items == nil || !validCursor(body.NextCursor) {
+	// A page with more to read must move the cursor, or the observer would
+	// read the same page forever; a caught-up page may keep it.
+	if body.Items == nil || !validCursor(body.NextCursor) || (body.HasMore && body.NextCursor == cursor) {
 		return domain.EventPage{}, &domain.RequestError{Code: "invalid_response"}
 	}
 	page := domain.EventPage{Next: body.NextCursor, HasMore: body.HasMore, Events: make([]domain.Event, 0, len(*body.Items))}
@@ -184,7 +188,7 @@ func (c *Client) Events(ctx context.Context, app domain.App, cursor string) (dom
 				Key map[string]any `json:"key"`
 			} `json:"data"`
 		}
-		if json.Unmarshal(raw, &item) != nil {
+		if json.Unmarshal(raw, &item) != nil || item.Time.IsZero() {
 			page.Skipped++
 			continue
 		}

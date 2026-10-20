@@ -19,6 +19,10 @@ const (
 	// externalBuffer bounds the tenants waiting for a reconciliation after an
 	// external change; a full buffer drops them for the next full pass.
 	externalBuffer = 1000
+	// maxCatchUpPages bounds the pages read back to back while a feed has more
+	// to read; the observer then waits one poll interval, so an application
+	// that always has more cannot keep it, or the pool, busy.
+	maxCatchUpPages = 100
 )
 
 // sentRequests remembers the request IDs of recent writes in two
@@ -66,8 +70,14 @@ func (r *sentRequests) has(id string) bool {
 // lost to observation only, since full passes still reconcile every tenant.
 func (s *Syncer) observe(ctx context.Context) {
 	backoff := time.Duration(0)
+	pages := 0
 	for {
 		delay, err := s.observeOnce(ctx)
+		if pages++; delay > 0 || err != nil {
+			pages = 0
+		} else if pages >= maxCatchUpPages {
+			delay, pages = s.poll, 0
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -171,8 +181,10 @@ func (s *Syncer) startObservation(ctx context.Context) error {
 	return s.restartObservation(ctx)
 }
 
-// restartObservation captures the current end of the feed as the cursor. It
-// never moves the observation horizon: the events before it were not read.
+// restartObservation captures the current end of the feed as the cursor and
+// clears the observation horizon: the events before it were not read, so no
+// sync counts as observed until the feed has been caught up with again from
+// there.
 func (s *Syncer) restartObservation(ctx context.Context) error {
 	var cursor string
 	err := s.retry(ctx, func() (callErr error) {
@@ -182,7 +194,7 @@ func (s *Syncer) restartObservation(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.store.ApplyEvents(ctx, s.app.ID, nil, cursor, time.Time{}); err != nil {
+	if err := s.store.RestartEvents(ctx, s.app.ID, cursor); err != nil {
 		return fmt.Errorf("save event cursor: %w", err)
 	}
 	return nil

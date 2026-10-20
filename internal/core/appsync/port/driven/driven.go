@@ -83,6 +83,9 @@ type SyncStore interface {
 // observations read from its feed.
 type ObservationStore interface {
 	EventCursor(ctx context.Context, appID string) (cursor string, found bool, err error)
+	// RestartEvents stores a freshly captured cursor and clears the
+	// observation horizon, since the events before that cursor were not read.
+	RestartEvents(ctx context.Context, appID, cursor string) error
 	// ObservationClock reads the store's time, which the sync records use.
 	ObservationClock(context.Context) (time.Time, error)
 	// ApplyEvents records the observations of one page and moves the cursor

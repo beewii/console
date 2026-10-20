@@ -143,12 +143,16 @@ func invalidTenantMain() templ.Component {
 }
 
 // launchStatus is the card badge: ready once the tenant is synced into the
-// application and observed there, pending before, or the error code of a
-// failed sync, which does not prevent opening an application already synced.
+// application and observed there, updating while a change made outside the
+// console waits for its reconciliation, pending before, or the error code of
+// a failed sync, which does not prevent opening an application already
+// synced.
 func launchStatus(launch appsyncdomain.Launch) string {
 	switch {
 	case launch.Status.State == appsyncdomain.SyncError:
 		return "error " + launch.Status.ErrorCode
+	case launch.Status.Drift:
+		return "updating"
 	case launch.Status.Ready:
 		return "ready"
 	default:
@@ -160,6 +164,8 @@ func launchVariant(launch appsyncdomain.Launch) badge.Variant {
 	switch {
 	case launch.Status.State == appsyncdomain.SyncError:
 		return badge.VariantDestructive
+	case launch.Status.Drift:
+		return badge.VariantSecondary
 	case launch.Status.Ready:
 		return badge.VariantOutline
 	default:

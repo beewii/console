@@ -450,6 +450,12 @@ func TestAppSyncStoreAppliesEventPagesAtomically(t *testing.T) {
 	if until, err := appStore.ObservedUntil(ctx); err != nil || !until["chat"].Equal(horizon) {
 		t.Fatalf("observed until = %v %v, want %v kept", until, err, horizon)
 	}
+	if err := store.RestartEvents(ctx, "chat", "c1"); err != nil {
+		t.Fatal(err)
+	}
+	if until, err := appStore.ObservedUntil(ctx); err != nil || !until["chat"].IsZero() {
+		t.Fatalf("a restart kept the horizon: %v %v", until, err)
+	}
 	if _, _, err := appStore.EventCursor(ctx, "chat"); err == nil {
 		t.Fatal("application role read the opaque event cursor")
 	}

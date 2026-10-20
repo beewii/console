@@ -334,6 +334,15 @@ func (s *AppSyncStore) EventCursor(ctx context.Context, appID string) (string, b
 	return cursor, true, nil
 }
 
+// RestartEvents stores a freshly captured cursor and clears observed_until.
+func (s *AppSyncStore) RestartEvents(ctx context.Context, appID, cursor string) error {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO app_event_cursors (app_id, cursor, updated_at, observed_until) VALUES ($1, $2, now(), NULL)
+		ON CONFLICT (app_id) DO UPDATE SET cursor = EXCLUDED.cursor, updated_at = EXCLUDED.updated_at, observed_until = NULL`, appID, cursor); err != nil {
+		return fmt.Errorf("restart event cursor: %w", err)
+	}
+	return nil
+}
+
 // ObservationClock reads the database time, so that an observation horizon
 // compares with the snapshot times of the sync records.
 func (s *AppSyncStore) ObservationClock(ctx context.Context) (time.Time, error) {

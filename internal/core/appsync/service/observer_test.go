@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"regexp"
 	"slices"
 	"testing"
@@ -252,5 +254,46 @@ func TestFullPassRequestedByTheObserverStartsOver(t *testing.T) {
 	}
 	if !slices.Equal(store.records, []record{{"a", ""}, {"b", ""}}) || store.cursor != 9 {
 		t.Fatalf("records=%v cursor=%d", store.records, store.cursor)
+	}
+}
+
+func TestRestartClearsTheHorizon(t *testing.T) {
+	store := &fakeStore{eventCursor: "old", caughtUpAt: time.Now()}
+	writer := &fakeWriter{contract: "0.1.0-draft.2", feedEnd: "now", feedExpired: map[string]bool{"old": true}}
+	syncer := newTestSyncer(t, fakeDesired{}, &fakeFeed{}, store, writer)
+	if _, err := syncer.observeOnce(context.Background()); err != nil || !store.caughtUpAt.IsZero() {
+		t.Fatalf("horizon after restart = %v %v", store.caughtUpAt, err)
+	}
+}
+
+type endlessFeed struct {
+	fakeWriter
+	pages int
+}
+
+func (e *endlessFeed) Events(_ context.Context, _ domain.App, cursor string) (domain.EventPage, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.pages++
+	return domain.EventPage{Next: cursor + "x", HasMore: true}, nil
+}
+
+func TestCatchUpIsBoundedPerPollInterval(t *testing.T) {
+	store := &fakeStore{eventCursor: "c"}
+	writer := &endlessFeed{fakeWriter: fakeWriter{contract: "0.1.0-draft.2"}}
+	syncer, err := NewSyncer(domain.App{ID: "chat"}, fakeDesired{}, &fakeFeed{}, store, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Hour, 2*time.Hour, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { syncer.observe(ctx); close(done) }()
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	<-done
+	writer.mu.Lock()
+	defer writer.mu.Unlock()
+	if writer.pages != maxCatchUpPages {
+		t.Fatalf("read %d pages back to back, want %d before waiting a poll interval", writer.pages, maxCatchUpPages)
 	}
 }

@@ -424,7 +424,8 @@ func TestEventCursorAndPages(t *testing.T) {
 				`{"specversion":"1.0","id":"e1","source":"https://x.test","type":"member.updated.v1","time":"2026-10-20T10:00:00.123456Z","sequence":"7","requestid":"0123456789abcdef0123456789abcdef","data":{"resource_type":"member","key":{"tenant_id":"` + memberA + `","member_id":"` + memberB + `"},"etag":"W/\"1\""}},` +
 				`{"type":"tenant.updated.v1","time":"2026-10-20T10:00:01Z","requestid":"x","data":{"key":{"tenant_id":"../x"}}},` +
 				`{"type":"tenant.updated.v1","time":"yesterday","data":{"key":{"tenant_id":"` + memberA + `"}}},` +
-				`{"type":"tenant.updated.v1","time":"2026-10-20T10:00:02Z","data":{"key":{"tenant_id":7}}}` +
+				`{"type":"tenant.updated.v1","time":"2026-10-20T10:00:02Z","data":{"key":{"tenant_id":7}}},` +
+				`{"type":"tenant.updated.v1","data":{"key":{"tenant_id":"` + memberA + `"}}}` +
 				`],"next_cursor":"c1","has_more":true}`))
 		}
 	}), authority{})
@@ -435,7 +436,7 @@ func TestEventCursorAndPages(t *testing.T) {
 	page, err := client.Events(context.Background(), app, cursor)
 	// The event with an undecodable time is skipped; a non-string tenant
 	// keeps no tenant.
-	if err != nil || page.Next != "c1" || !page.HasMore || len(page.Events) != 3 || page.Events[2].TenantID != "" || page.Skipped != 1 {
+	if err != nil || page.Next != "c1" || !page.HasMore || len(page.Events) != 3 || page.Events[2].TenantID != "" || page.Skipped != 2 {
 		t.Fatalf("page = %+v, %v", page, err)
 	}
 	if query := <-queries; query != "cursor=c0&limit=100" {
@@ -456,10 +457,12 @@ func TestEventFailures(t *testing.T) {
 		body   string
 		check  func(error) bool
 	}{
-		"expired cursor": {http.StatusGone, `{"error":{"code":"cursor_expired"}}`, func(err error) bool { return errors.Is(err, domain.ErrCursorExpired) }},
-		"missing items":  {http.StatusOK, `{"next_cursor":"c1","has_more":false}`, func(err error) bool { return code(err) == "invalid_response" }},
-		"empty cursor":   {http.StatusOK, `{"items":[],"next_cursor":"","has_more":false}`, func(err error) bool { return code(err) == "invalid_response" }},
-		"spaced cursor":  {http.StatusOK, `{"items":[],"next_cursor":"a b","has_more":false}`, func(err error) bool { return code(err) == "invalid_response" }},
+		"expired cursor":     {http.StatusGone, `{"error":{"code":"cursor_expired"}}`, func(err error) bool { return errors.Is(err, domain.ErrCursorExpired) }},
+		"missing items":      {http.StatusOK, `{"next_cursor":"c1","has_more":false}`, func(err error) bool { return code(err) == "invalid_response" }},
+		"empty cursor":       {http.StatusOK, `{"items":[],"next_cursor":"","has_more":false}`, func(err error) bool { return code(err) == "invalid_response" }},
+		"spaced cursor":      {http.StatusOK, `{"items":[],"next_cursor":"a b","has_more":false}`, func(err error) bool { return code(err) == "invalid_response" }},
+		"stuck cursor":       {http.StatusOK, `{"items":[],"next_cursor":"c0","has_more":true}`, func(err error) bool { return code(err) == "invalid_response" }},
+		"caught up in place": {http.StatusOK, `{"items":[],"next_cursor":"c0","has_more":false}`, func(err error) bool { return err == nil }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

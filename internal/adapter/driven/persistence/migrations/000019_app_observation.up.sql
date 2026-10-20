@@ -10,7 +10,8 @@ CREATE TABLE app_event_cursors (
     updated_at timestamptz NOT NULL DEFAULT now(),
     -- Every event the application had published by this database time has
     -- been read: it is the time taken before the request of a page that
-    -- caught up with the feed. A cursor restart never advances it.
+    -- caught up with the feed. A cursor restart clears it, since the events
+    -- before the new cursor were not read.
     observed_until timestamptz
 );
 

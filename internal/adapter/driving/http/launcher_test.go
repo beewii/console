@@ -110,3 +110,11 @@ func TestSyncedButUnobservedApplicationOpensAsPending(t *testing.T) {
 		t.Fatalf("body = %s", body)
 	}
 }
+
+func TestDriftingApplicationShowsUpdating(t *testing.T) {
+	launches := []appsyncdomain.Launch{{AppID: "chat", Name: "Chat", URL: "https://demo.chat.example.com/", Status: appsyncdomain.TenantAppStatus{State: appsyncdomain.SyncSynced, Ready: true, Drift: true}}}
+	body := request(t, launcherHandler(t, "member", fakeDirectory{launches: launches}), http.MethodGet, "http://demo.localhost/o/main/", nil, session()).Body.String()
+	if !strings.Contains(body, ">updating<") || strings.Contains(body, ">ready<") {
+		t.Fatalf("body = %s", body)
+	}
+}

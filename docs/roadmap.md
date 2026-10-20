@@ -219,8 +219,10 @@ state.
   write (the snapshot time precedes the writes), so tenants synced before
   observation started, and syncs that changed nothing, are ready too. The feed's end is captured before
   a lease's first write, which waits for it; an expired or missing cursor
-  restarts at the feed's end without moving the horizon and triggers a full
-  pass. The launcher badge shows `ready` once
+  restarts at the feed's end, clears the horizon and triggers a full pass. A
+  catch-up reads at most 100 pages before waiting one poll interval, and a page
+  with more to read that keeps its cursor is rejected. The launcher shows
+  `updating` while a drift waits for its reconciliation. The launcher badge shows `ready` once
   synced and observed, and the link still opens once synced.
   Drift does not yet take each family's write authority into account; that
   comes with restricting writes to the families an application declares

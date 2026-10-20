@@ -41,4 +41,6 @@
 // A purge still waiting for the applications to receive its suspension is
 // logged as deferred, not as a failure.
 // One scope per transaction bounds failure; cancellation stops all loops.
+// An integration test runs the application sync worker against a controlled
+// App Covenant server across a stop and a restart.
 package cli

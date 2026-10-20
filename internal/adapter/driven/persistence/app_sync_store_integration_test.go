@@ -131,8 +131,8 @@ func TestAppSyncStoreReadsTenantsAndRecordsOutcomes(t *testing.T) {
 	if other, err := appStore.TenantSyncs(ctx, []string{"99999999-0000-0000-0000-000000000001"}); err != nil || len(other) != 0 {
 		t.Fatalf("records of another tenant = %+v, %v", other, err)
 	}
-	if got := records[0]; got.AppID != "chat" || got.ErrorCode != "last_owner" || !got.SyncedAt.Equal(synced) || !got.AttemptedAt.Equal(synced.Add(time.Minute)) {
-		t.Fatalf("record = %+v", got)
+	if got := records[0]; got.AppID != "chat" || got.ErrorCode != "last_owner" || !got.SyncedAt.Equal(synced) || !got.AttemptedAt.Equal(synced.Add(time.Minute)) || got.CompletedAt.IsZero() {
+		t.Fatalf("record = %+v, want the completion of the earlier success kept", got)
 	}
 	if err := store.RecordTenant(ctx, outcome("99999999-0000-0000-0000-000000000000", synced, synced, "")); err != nil {
 		t.Fatalf("outcome of a purged tenant: %v", err)
@@ -407,5 +407,88 @@ func TestPurgeGuardCoversOrganizationsAndNeverStarvesReadyPurges(t *testing.T) {
 	}
 	if purged, deferred, err := worker.PurgeDue(ctx); err != nil || purged != 1 || deferred != 0 {
 		t.Fatalf("organization purge after sync: purged=%d deferred=%d %v", purged, deferred, err)
+	}
+}
+
+func TestAppSyncStoreAppliesEventPagesAtomically(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	store := NewAppSyncStore(journalPool(t, f, "console_provisioner"))
+	appStore := NewAppSyncStore(journalPool(t, f, "console_app"))
+	tenant, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole},
+		platformdomain.CreateTenant{Slug: "observed", Name: "Observed", Domain: "observed.console.test", OwnerEmail: "owner@observed.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.EventCursor(ctx, "chat"); err != nil || found {
+		t.Fatalf("initial event cursor found=%v err=%v", found, err)
+	}
+	at := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
+	const unknown = "99999999-0000-0000-0000-000000000000"
+	if err := store.ApplyEvents(ctx, "chat", []appsyncdomain.Observation{
+		{TenantID: tenant.ID, Type: "member.updated.v1", Time: at, External: true},
+		{TenantID: unknown, Type: "tenant.created.v1", Time: at},
+	}, "c1", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if cursor, found, err := store.EventCursor(ctx, "chat"); err != nil || !found || cursor != "c1" {
+		t.Fatalf("event cursor = %q %v %v", cursor, found, err)
+	}
+	if progress, err := appStore.ObservationProgress(ctx); err != nil || !progress["chat"].Until.IsZero() || progress["chat"].RestartedAt.IsZero() {
+		t.Fatalf("a page that did not catch up set the horizon: %+v %v", progress, err)
+	}
+	horizon, err := store.ObservationClock(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyEvents(ctx, "chat", nil, "c1", horizon); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyEvents(ctx, "chat", nil, "c1", horizon.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := appStore.ObservationProgress(ctx)
+	if err != nil || !before["chat"].Until.Equal(horizon) {
+		t.Fatalf("observed until = %+v %v, want %v kept", before, err, horizon)
+	}
+	if err := store.RestartEvents(ctx, "chat", "c1"); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := appStore.ObservationProgress(ctx); err != nil || !after["chat"].RestartedAt.After(before["chat"].RestartedAt) || !after["chat"].Until.Equal(horizon) {
+		t.Fatalf("restart progress = %+v %v", after, err)
+	}
+	if _, _, err := appStore.EventCursor(ctx, "chat"); err == nil {
+		t.Fatal("application role read the opaque event cursor")
+	}
+	observations, err := appStore.TenantObservations(ctx, []string{tenant.ID, unknown})
+	if err != nil || len(observations) != 1 {
+		t.Fatalf("observations = %+v, %v", observations, err)
+	}
+	first := observations[0]
+	if first.AppID != "chat" || first.LastEventType != "member.updated.v1" || !first.LastEventAt.Equal(at) || first.ObservedAt.IsZero() || first.ExternalAt.IsZero() {
+		t.Fatalf("observation = %+v", first)
+	}
+	if err := store.ApplyEvents(ctx, "chat", []appsyncdomain.Observation{{TenantID: tenant.ID, Type: "member.created.v1", Time: at.Add(time.Minute)}}, "c2", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	observations, err = appStore.TenantObservations(ctx, []string{tenant.ID})
+	if err != nil || observations[0].LastEventType != "member.created.v1" || !observations[0].ExternalAt.Equal(first.ExternalAt) {
+		t.Fatalf("an own change must keep the last external time: %+v %v", observations, err)
+	}
+	if err := store.ApplyEvents(ctx, "chat", []appsyncdomain.Observation{{TenantID: tenant.ID, Type: "Not A Type", Time: at}}, "c3", time.Time{}); err == nil {
+		t.Fatal("an invalid event type was stored")
+	}
+	if cursor, _, _ := store.EventCursor(ctx, "chat"); cursor != "c2" {
+		t.Fatalf("a failed page moved the cursor to %q", cursor)
+	}
+	if err := store.ApplyEvents(ctx, "chat", nil, "has space", time.Time{}); err == nil {
+		t.Fatal("an invalid cursor was stored")
+	}
+	if err := appStore.ApplyEvents(ctx, "chat", nil, "c9", time.Time{}); err == nil {
+		t.Fatal("application role wrote an event cursor")
+	}
+	cleanupTenantData(f.owner)
+	if observations, err := appStore.TenantObservations(ctx, []string{tenant.ID}); err != nil || len(observations) != 0 {
+		t.Fatalf("observations outlived their tenant: %+v %v", observations, err)
 	}
 }

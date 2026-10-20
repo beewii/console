@@ -68,17 +68,22 @@ type record struct {
 }
 
 type fakeStore struct {
-	mu       sync.Mutex
-	cursor   int64
-	found    bool
-	records  []record
-	outcomes []domain.TenantSync
-	begun    []string
-	calls    []string
-	hosts    map[string][]string
-	purged   map[string]bool
-	leases   int
-	lost     int
+	mu           sync.Mutex
+	cursor       int64
+	found        bool
+	records      []record
+	outcomes     []domain.TenantSync
+	begun        []string
+	calls        []string
+	hosts        map[string][]string
+	purged       map[string]bool
+	eventCursor  string
+	observations []domain.Observation
+	clock        time.Time
+	caughtUpAt   time.Time
+	restarts     int
+	leases       int
+	lost         int
 }
 
 type fakeLease struct{ store *fakeStore }
@@ -125,6 +130,37 @@ func (f *fakeStore) AddHostname(_ context.Context, _, tenantID, hostname string)
 	return true, nil
 }
 
+func (f *fakeStore) EventCursor(context.Context, string) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.eventCursor, f.eventCursor != "", nil
+}
+
+func (f *fakeStore) RestartEvents(_ context.Context, _, cursor string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.eventCursor = cursor
+	f.restarts++
+	return nil
+}
+
+func (f *fakeStore) ObservationClock(context.Context) (time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.clock, nil
+}
+
+func (f *fakeStore) ApplyEvents(_ context.Context, _ string, observations []domain.Observation, next string, caughtUpAt time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.observations = append(f.observations, observations...)
+	f.eventCursor = next
+	if caughtUpAt.After(f.caughtUpAt) {
+		f.caughtUpAt = caughtUpAt
+	}
+	return nil
+}
+
 func (f *fakeStore) Cursor(context.Context, string) (int64, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -147,13 +183,17 @@ func (f *fakeStore) RecordTenant(_ context.Context, outcome domain.TenantSync) e
 }
 
 type fakeWriter struct {
-	mu       sync.Mutex
-	contract string
-	fail     map[string]error
-	held     map[string][]domain.Resource
-	listErr  error
-	puts     []string
-	bodies   map[string]map[string]string
+	mu          sync.Mutex
+	contract    string
+	fail        map[string]error
+	held        map[string][]domain.Resource
+	listErr     error
+	puts        []string
+	bodies      map[string]map[string]string
+	requests    []string
+	feedEnd     string
+	feed        map[string]domain.EventPage
+	feedExpired map[string]bool
 }
 
 func (f *fakeWriter) Manifest(context.Context, domain.App) (domain.Manifest, error) {
@@ -164,6 +204,7 @@ func (f *fakeWriter) Put(_ context.Context, _ domain.App, write domain.Write) er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.puts = append(f.puts, write.Path)
+	f.requests = append(f.requests, write.RequestID)
 	if f.bodies == nil {
 		f.bodies = map[string]map[string]string{}
 	}
@@ -174,6 +215,25 @@ func (f *fakeWriter) Put(_ context.Context, _ domain.App, write domain.Write) er
 		}
 	}
 	return nil
+}
+
+func (f *fakeWriter) EventCursor(context.Context, domain.App) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.feedEnd, nil
+}
+
+func (f *fakeWriter) Events(_ context.Context, _ domain.App, cursor string) (domain.EventPage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.feedExpired[cursor] {
+		return domain.EventPage{}, domain.ErrCursorExpired
+	}
+	page, ok := f.feed[cursor]
+	if !ok {
+		return domain.EventPage{Next: cursor}, nil
+	}
+	return page, nil
 }
 
 func (f *fakeWriter) ListPage(_ context.Context, _ domain.App, collection domain.Collection, _ string) (domain.ListPage, error) {

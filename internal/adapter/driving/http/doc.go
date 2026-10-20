@@ -48,7 +48,8 @@
 // the server write timeout; nothing is stored, and a nil directory renders the
 // page without applications. With declared applications, /platform also shows
 // each tenant's last sync outcome per application from the console's own
-// records (Synced HH:MM UTC, Pending or Error <code>); it never calls the
+// records (Ready, Synced not observed yet, Drift, Pending or Error <code>, with
+// the last event read back); it never calls the
 // applications, and a failed read hides the column behind a status notice
 // instead of failing the page. On a tenant host, in every mode, the
 // organization page becomes the application launcher, built from the same

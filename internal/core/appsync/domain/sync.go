@@ -58,9 +58,12 @@ type Team struct{ OrganizationID, ID, Slug, Name, Status string }
 type TeamMembership struct{ OrganizationID, TeamID, MemberID, Status string }
 
 // Write is one idempotent PUT below the application's provisioning origin.
+// RequestID, when set, is sent as X-Request-ID, so the event the write causes
+// can be told apart from changes the console did not make.
 type Write struct {
-	Path string
-	Body map[string]string
+	Path      string
+	Body      map[string]string
+	RequestID string
 }
 
 // TenantHostname is the tenant's host in an application: the tenant slug as a
@@ -337,6 +340,10 @@ type TenantSync struct {
 	AttemptedAt     time.Time
 	SyncedAt        time.Time
 	ErrorCode       string
+	// CompletedAt is when the last successful sync finished writing, in store
+	// time; it is recorded by the store and zero for syncs recorded before it
+	// was kept.
+	CompletedAt time.Time
 }
 
 type SyncState string
@@ -347,19 +354,36 @@ const (
 	SyncError   SyncState = "error"
 )
 
-// TenantAppStatus is what the platform page shows for one tenant in one
-// application.
+// TenantAppStatus is what the platform page and the launcher show for one
+// tenant in one application.
 type TenantAppStatus struct {
 	AppID, AppName string
 	State          SyncState
 	SyncedAt       time.Time
 	ErrorCode      string
+	// LastEventType and LastEventAt describe the last event read back from
+	// the application for the tenant; empty until one is observed.
+	LastEventType string
+	LastEventAt   time.Time
+	// Ready reports that the tenant has been synced into the application and
+	// observed there: its last successful sync completed after observation
+	// last restarted, and the observer has since caught up with the feed past
+	// that completion. Whatever the sync changed has then been read back, as
+	// far as the application has published it; an event held behind one of
+	// its unsettled lower sequences may still arrive. A sync that changed
+	// nothing needed no event.
+	Ready bool
+	// Drift reports a change the console did not make, observed after its
+	// last successful sync: the application differs from the console until
+	// the next sync succeeds.
+	Drift bool
 }
 
-// StatusOf turns a recorded outcome into a displayed status; a missing record
-// is pending.
-func StatusOf(app App, record TenantSync, found bool) TenantAppStatus {
-	status := TenantAppStatus{AppID: app.ID, AppName: app.Name, State: SyncPending}
+// StatusOf turns a recorded outcome and observation into a displayed status;
+// a missing record is pending. progress is how far the application's observer
+// has read, zero before it first caught up with the feed.
+func StatusOf(app App, record TenantSync, found bool, observation TenantObservation, progress ObservationProgress) TenantAppStatus {
+	status := TenantAppStatus{AppID: app.ID, AppName: app.Name, State: SyncPending, LastEventType: observation.LastEventType, LastEventAt: observation.LastEventAt}
 	switch {
 	case !found:
 	case record.ErrorCode != "":
@@ -367,6 +391,8 @@ func StatusOf(app App, record TenantSync, found bool) TenantAppStatus {
 	case !record.SyncedAt.IsZero():
 		status.State, status.SyncedAt = SyncSynced, record.SyncedAt
 	}
+	status.Ready = !record.CompletedAt.IsZero() && record.CompletedAt.After(progress.RestartedAt) && progress.Until.After(record.CompletedAt)
+	status.Drift = !status.SyncedAt.IsZero() && !observation.ExternalAt.IsZero() && observation.ExternalAt.After(status.SyncedAt)
 	return status
 }
 

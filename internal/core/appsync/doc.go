@@ -57,4 +57,28 @@
 // sync outcomes, never calling the applications: an application opens on the
 // tenant host once the tenant has been synced into it at least once, and keeps
 // opening after a later failed sync.
+//
+// Under the same lease, the Syncer observes the application's event feed from
+// a cursor stored per application, captured at the current end of the feed at
+// first and after it expires. It records, per tenant, the last event's type
+// and time and when it was observed, never an event's content, and applies
+// each page together with its checkpoint. Every write carries a request ID
+// the Syncer issued, and the application stamps it on the event it causes;
+// an event with another request ID is a change the console did not make. It
+// marks the tenant as drifting and schedules its immediate reconciliation,
+// whose success ends the drift. The feed's end is captured before the first
+// write of a lease, and writes wait until it is, so no event of the lease's
+// writes is missed; when events are missed anyway, after an expired cursor or
+// a lost one, observation restarts at the feed's end, records the restart and
+// asks for a full pass, which reconciles whatever changed unobserved. A
+// catch-up reads at most 100 pages back to back before waiting one poll
+// interval, and a page that has more to read must move the cursor. The observation horizon is the
+// store time taken before requesting a page that caught up with the feed: every
+// event published by then has been read. A tenant is ready in an application
+// once its last successful sync completed after observation last restarted and
+// the horizon is past that completion, recorded in store time after the last
+// write. This covers tenants synced before observation started and syncs that
+// changed nothing. The horizon only covers what the application has published:
+// an event held behind one of its unsettled lower sequences may arrive after a
+// tenant is ready.
 package appsync

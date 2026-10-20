@@ -56,6 +56,14 @@ type Syncer struct {
 	// each retried on its own backoff by the incremental passes, so that one
 	// failing tenant never holds back the pass, the cursor or other tenants.
 	retries map[string]tenantRetry
+	// sent holds the request IDs of recent writes, so the observer can tell
+	// the console's own changes from the application's; external carries the
+	// tenants changed outside the console from the observer to the sync loop.
+	sent     *sentRequests
+	external chan string
+	// resync carries the observer's request for a full pass after it missed
+	// events.
+	resync chan struct{}
 }
 
 type tenantRetry struct {
@@ -79,7 +87,8 @@ func NewSyncer(app domain.App, desired driven.DesiredState, changes driven.Chang
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Syncer{app: app, desired: desired, changes: changes, store: store, client: client, logger: logger.With("app", app.ID), poll: poll, full: full, grace: grace, now: time.Now, retries: map[string]tenantRetry{}}, nil
+	return &Syncer{app: app, desired: desired, changes: changes, store: store, client: client, logger: logger.With("app", app.ID), poll: poll, full: full, grace: grace, now: time.Now, retries: map[string]tenantRetry{},
+		sent: newSentRequests(), external: make(chan string, externalBuffer), resync: make(chan struct{}, 1)}, nil
 }
 
 // Run returns only when ctx is cancelled. It first waits for the
@@ -159,6 +168,23 @@ func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error 
 	// Another worker may have synced since this one last held the lease, so
 	// the first pass of a new lease is a whole one.
 	s.pass = nil
+	// The feed's end is captured before the first write, so the observer
+	// reads every event this lease's writes cause. Nothing is written until
+	// it is: events are part of the contract.
+	for backoff := minBackoff; ; backoff = min(2*backoff, maxBackoff) {
+		err := s.startObservation(ctx)
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		s.logger.WarnContext(ctx, "capture application event cursor failed; writes wait for it", "code", domain.CodeOf(err), "retry_in", backoff)
+		if !sleep(ctx, backoff) {
+			return context.Cause(ctx)
+		}
+	}
+	watcher.Go(func() { s.observe(ctx) })
 	var lastFull time.Time
 	needFull := true
 	backoff := time.Duration(0)
@@ -169,6 +195,9 @@ func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error 
 		case <-ctx.Done():
 			return context.Cause(ctx)
 		case <-timer.C:
+		}
+		if s.takeExternal() {
+			needFull = true
 		}
 		var err error
 		more := false
@@ -417,6 +446,7 @@ func (s *Syncer) put(ctx context.Context, writes []domain.Write) error {
 	var deferred, orphans []domain.Write
 	conflicts := map[string]error{}
 	send := func(write domain.Write) error {
+		write.RequestID = s.sent.issue()
 		err := s.retry(ctx, func() error { return s.client.Put(ctx, s.app, write) })
 		switch {
 		case err == nil:

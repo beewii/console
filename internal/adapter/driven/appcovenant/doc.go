@@ -8,6 +8,13 @@
 // invalid_response, plus the HTTP status and a Retry-After delay in seconds.
 // Errors never carry URLs, response bodies or credentials.
 //
+// Put sends the caller's request ID as X-Request-ID when it has the contract's
+// syntax, a random one otherwise. EventCursor captures the end of the event
+// feed; Events reads one page after a cursor and keeps each event's type,
+// time, request ID and canonical tenant ID only, mapping 410 to
+// domain.ErrCursorExpired. Cursors are opaque but bounded to 2048 printable
+// ASCII characters before they are stored.
+//
 // Put sends unconditional JSON writes: every write is a whole idempotent
 // representation, so no ETag or If-Match is needed and response ETags are
 // ignored. ListPage reads one page of a child collection at the default page

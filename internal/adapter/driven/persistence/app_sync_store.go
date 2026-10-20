@@ -285,10 +285,11 @@ func (s *AppSyncStore) RecordTenant(ctx context.Context, outcome appsyncdomain.T
 	if !outcome.SyncedAt.IsZero() {
 		synced = outcome.SyncedAt
 	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO app_tenant_sync (app_id, tenant_id, attempted_at, synced_at, error_code)
-		SELECT $1, id, $3, $4, $5 FROM tenants WHERE id = $2
+	if _, err := s.pool.Exec(ctx, `INSERT INTO app_tenant_sync (app_id, tenant_id, attempted_at, synced_at, error_code, completed_at)
+		SELECT $1, id, $3, $4, $5, CASE WHEN $4::timestamptz IS NOT NULL THEN clock_timestamp() END FROM tenants WHERE id = $2
 		ON CONFLICT (app_id, tenant_id) DO UPDATE SET attempted_at = EXCLUDED.attempted_at,
-			synced_at = COALESCE(EXCLUDED.synced_at, app_tenant_sync.synced_at), error_code = EXCLUDED.error_code`,
+			synced_at = COALESCE(EXCLUDED.synced_at, app_tenant_sync.synced_at), error_code = EXCLUDED.error_code,
+			completed_at = COALESCE(EXCLUDED.completed_at, app_tenant_sync.completed_at)`,
 		outcome.AppID, outcome.TenantID, outcome.AttemptedAt, synced, code); err != nil {
 		return fmt.Errorf("record tenant sync: %w", err)
 	}
@@ -296,19 +297,22 @@ func (s *AppSyncStore) RecordTenant(ctx context.Context, outcome appsyncdomain.T
 }
 
 func (s *AppSyncStore) TenantSyncs(ctx context.Context, tenantIDs []string) ([]appsyncdomain.TenantSync, error) {
-	rows, err := s.pool.Query(ctx, `SELECT app_id, tenant_id::text, attempted_at, synced_at, COALESCE(error_code, '') FROM app_tenant_sync
+	rows, err := s.pool.Query(ctx, `SELECT app_id, tenant_id::text, attempted_at, synced_at, COALESCE(error_code, ''), completed_at FROM app_tenant_sync
 		WHERE tenant_id = ANY($1::uuid[]) ORDER BY tenant_id, app_id`, tenantIDs)
 	if err != nil {
 		return nil, fmt.Errorf("query tenant sync status: %w", err)
 	}
 	records, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (appsyncdomain.TenantSync, error) {
 		var item appsyncdomain.TenantSync
-		var synced *time.Time
-		if err := row.Scan(&item.AppID, &item.TenantID, &item.AttemptedAt, &synced, &item.ErrorCode); err != nil {
+		var synced, completed *time.Time
+		if err := row.Scan(&item.AppID, &item.TenantID, &item.AttemptedAt, &synced, &item.ErrorCode, &completed); err != nil {
 			return item, err
 		}
 		if synced != nil {
 			item.SyncedAt = *synced
+		}
+		if completed != nil {
+			item.CompletedAt = *completed
 		}
 		return item, nil
 	})
@@ -316,4 +320,113 @@ func (s *AppSyncStore) TenantSyncs(ctx context.Context, tenantIDs []string) ([]a
 		return nil, fmt.Errorf("scan tenant sync status: %w", err)
 	}
 	return records, nil
+}
+
+func (s *AppSyncStore) EventCursor(ctx context.Context, appID string) (string, bool, error) {
+	var cursor string
+	err := s.pool.QueryRow(ctx, `SELECT cursor FROM app_event_cursors WHERE app_id = $1`, appID).Scan(&cursor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read event cursor: %w", err)
+	}
+	return cursor, true, nil
+}
+
+// RestartEvents stores a freshly captured cursor and stamps restarted_at.
+func (s *AppSyncStore) RestartEvents(ctx context.Context, appID, cursor string) error {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO app_event_cursors (app_id, cursor, updated_at, restarted_at) VALUES ($1, $2, now(), clock_timestamp())
+		ON CONFLICT (app_id) DO UPDATE SET cursor = EXCLUDED.cursor, updated_at = EXCLUDED.updated_at, restarted_at = EXCLUDED.restarted_at`, appID, cursor); err != nil {
+		return fmt.Errorf("restart event cursor: %w", err)
+	}
+	return nil
+}
+
+// ObservationClock reads the database time, so that an observation horizon
+// compares with the snapshot times of the sync records.
+func (s *AppSyncStore) ObservationClock(ctx context.Context) (time.Time, error) {
+	var now time.Time
+	if err := s.pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return time.Time{}, fmt.Errorf("read database time: %w", err)
+	}
+	return now, nil
+}
+
+// ApplyEvents records a page's observations and its next cursor in one
+// transaction. Observed and external times are the database's, comparable
+// with the snapshot times of the sync records. A non-zero caughtUpAt moves
+// the observation horizon forward, never back.
+func (s *AppSyncStore) ApplyEvents(ctx context.Context, appID string, observations []appsyncdomain.Observation, next string, caughtUpAt time.Time) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		for _, observation := range observations {
+			if _, err := tx.Exec(ctx, `INSERT INTO app_tenant_observation (app_id, tenant_id, last_event_type, last_event_at, observed_at, external_at)
+				SELECT $1, id, $3, $4, now(), CASE WHEN $5 THEN now() END FROM tenants WHERE id = $2
+				ON CONFLICT (app_id, tenant_id) DO UPDATE SET last_event_type = EXCLUDED.last_event_type, last_event_at = EXCLUDED.last_event_at,
+					observed_at = EXCLUDED.observed_at, external_at = COALESCE(EXCLUDED.external_at, app_tenant_observation.external_at)`,
+				appID, observation.TenantID, observation.Type, observation.Time, observation.External); err != nil {
+				return fmt.Errorf("record observation: %w", err)
+			}
+		}
+		var horizon any
+		if !caughtUpAt.IsZero() {
+			horizon = caughtUpAt
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO app_event_cursors (app_id, cursor, updated_at, observed_until) VALUES ($1, $2, now(), $3)
+			ON CONFLICT (app_id) DO UPDATE SET cursor = EXCLUDED.cursor, updated_at = EXCLUDED.updated_at,
+				observed_until = GREATEST(app_event_cursors.observed_until, EXCLUDED.observed_until)`, appID, next, horizon); err != nil {
+			return fmt.Errorf("save event cursor: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *AppSyncStore) TenantObservations(ctx context.Context, tenantIDs []string) ([]appsyncdomain.TenantObservation, error) {
+	rows, err := s.pool.Query(ctx, `SELECT app_id, tenant_id::text, last_event_type, last_event_at, observed_at, external_at FROM app_tenant_observation
+		WHERE tenant_id = ANY($1::uuid[]) ORDER BY tenant_id, app_id`, tenantIDs)
+	if err != nil {
+		return nil, fmt.Errorf("query tenant observations: %w", err)
+	}
+	observations, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (appsyncdomain.TenantObservation, error) {
+		var item appsyncdomain.TenantObservation
+		var external *time.Time
+		if err := row.Scan(&item.AppID, &item.TenantID, &item.LastEventType, &item.LastEventAt, &item.ObservedAt, &external); err != nil {
+			return item, err
+		}
+		if external != nil {
+			item.ExternalAt = *external
+		}
+		return item, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("scan tenant observations: %w", err)
+	}
+	return observations, nil
+}
+
+// ObservationProgress reads each application's horizon and last restart, in
+// database time like the sync records.
+func (s *AppSyncStore) ObservationProgress(ctx context.Context) (map[string]appsyncdomain.ObservationProgress, error) {
+	rows, err := s.pool.Query(ctx, `SELECT app_id, observed_until, restarted_at FROM app_event_cursors`)
+	if err != nil {
+		return nil, fmt.Errorf("query observation progress: %w", err)
+	}
+	defer rows.Close()
+	progress := map[string]appsyncdomain.ObservationProgress{}
+	for rows.Next() {
+		var appID string
+		var until *time.Time
+		var item appsyncdomain.ObservationProgress
+		if err := rows.Scan(&appID, &until, &item.RestartedAt); err != nil {
+			return nil, fmt.Errorf("scan observation progress: %w", err)
+		}
+		if until != nil {
+			item.Until = *until
+		}
+		progress[appID] = item
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read observation progress: %w", err)
+	}
+	return progress, nil
 }

@@ -1,6 +1,6 @@
 # Roadmap: the control plane by functional slice
 
-Status: plan, 2026-10-19. Slices 0 to 3 are implemented.
+Status: plan, 2026-10-19. Slices 0 to 4 are implemented.
 
 This plan brings the control-plane capabilities of [Vision](vision.md) into the
 console. `../demo/console-demo` (`docs/demo.md`, slices 2, 3, 6, 8 and 10) is
@@ -203,6 +203,33 @@ state.
   platform pages and the launcher use this state.
 - Check: a change made in an application on a family it owns appears for the
   tenant within the poll interval.
+- Differences from the plan: drift is a change the console did not make. The
+  syncer issues the `X-Request-ID` of every write, the application stamps it
+  on the event it causes, and an event carrying another request ID marks the
+  tenant as drifting and triggers its immediate reconciliation; the drift ends
+  when that succeeds. Request IDs are remembered in memory for an hour, so
+  after a restart the events of earlier writes read as external once. The
+  observer runs under the syncer's lease and applies each page with its
+  checkpoint in one transaction. `app_tenant_observation` also keeps
+  `observed_at` and `external_at`, in database time, and
+  `app_event_cursors.observed_until`, the horizon: the database time taken
+  before requesting a page that caught up with the feed. A tenant counts as
+  observed once the horizon is past the end of its last successful sync,
+  `app_tenant_sync.completed_at`, recorded by the database after the last
+  write (the snapshot time precedes the writes), so tenants synced before
+  observation started, and syncs that changed nothing, are ready too. The feed's end is captured before
+  a lease's first write, which waits for it; an expired or missing cursor
+  restarts at the feed's end, records `restarted_at` and triggers a full pass,
+  and only a sync completed after the restart counts as observed. Readiness
+  covers what the application has published: an event held behind one of its
+  unsettled lower sequences may still arrive after a tenant shows ready. A
+  catch-up reads at most 100 pages before waiting one poll interval, and a page
+  with more to read that keeps its cursor is rejected. The launcher shows
+  `updating` while a drift waits for its reconciliation. The launcher badge shows `ready` once
+  synced and observed, and the link still opens once synced.
+  Drift does not yet take each family's write authority into account; that
+  comes with restricting writes to the families an application declares
+  `control_plane`.
 
 ## Slice 5: support view (1.5 days)
 

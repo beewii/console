@@ -119,6 +119,14 @@ func (f fakeStatuses) TenantSyncs(context.Context, []string) ([]domain.TenantSyn
 	return f, nil
 }
 
+func (fakeStatuses) TenantObservations(context.Context, []string) ([]domain.TenantObservation, error) {
+	return nil, nil
+}
+
+func (fakeStatuses) ObservationProgress(context.Context) (map[string]domain.ObservationProgress, error) {
+	return nil, nil
+}
+
 func TestTenantStatusesFillPendingInDeclarationOrder(t *testing.T) {
 	at := time.Date(2026, 10, 9, 20, 0, 0, 0, time.UTC)
 	apps := []domain.App{{ID: "chat", Name: "Chat"}, {ID: "xolo", Name: "Xolo"}}

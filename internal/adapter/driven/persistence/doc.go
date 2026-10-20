@@ -56,6 +56,17 @@
 // dedicated connection outside the pool, so a standby worker waits without
 // consuming the pool: one extra connection per worker and declared
 // application.
+// ApplyEvents records a page's observations and moves the event cursor of
+// migration 000019 in one transaction, with database times so that drift
+// compares with snapshot times; observations of tenants the console does not
+// have are dropped. RecordTenant stamps completed_at with the database time of
+// a successful outcome, after the sync's last write; readiness compares the
+// horizon with it. A page that caught up moves observed_until, the horizon,
+// to the database time taken before its request, never back; RestartEvents
+// stamps restarted_at, before which no sync counts as observed.
+// ObservationProgress reads both, and the application role may read them
+// without the opaque cursor. Like 000018, these tables hold identifiers, times
+// and event types only and carry no row-level security.
 // A snapshot's ReadAt is read under the shared lifecycle lock before the
 // snapshot itself, so every deletion stamped earlier is in it. The purge hook
 // of migration 000018 raises P7520 while an application holding the tenant has

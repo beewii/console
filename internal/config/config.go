@@ -517,8 +517,11 @@ func (c Config) validateApplications(baseURL *url.URL) []error {
 				errs = append(errs, fmt.Errorf("application %q public URL hostname must differ from the console base URL", app.ID))
 			}
 		}
-		for _, path := range []struct{ name, value string }{{"health path", app.HealthPath}, {"ownership path", app.OwnershipPath}, {"launch path", app.LaunchPath}} {
-			if (path.value != "" || path.name == "launch path") && !isRequestPath(path.value) {
+		if !isRequestPath(app.LaunchPath) {
+			errs = append(errs, fmt.Errorf("application %q launch path must be an absolute path with an optional query", app.ID))
+		}
+		for _, path := range []struct{ name, value string }{{"health path", app.HealthPath}, {"ownership path", app.OwnershipPath}} {
+			if path.value != "" && !isRequestPath(path.value) {
 				errs = append(errs, fmt.Errorf("application %q %s must be an absolute path with an optional query", app.ID, path.name))
 			}
 		}

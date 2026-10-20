@@ -52,8 +52,10 @@
 // applications, and a failed read hides the column behind a status notice
 // instead of failing the page. On a tenant host, in every mode, the
 // organization page becomes the application launcher, built from the same
-// records; settings links need the tenant owner role. The shared base origin,
-// which resolves no tenant slug, keeps the setup steps.
+// records within a 5-second budget; settings links need the tenant owner role.
+// A failed read shows a status notice instead of the launcher and keeps the
+// rest of the page. The shared base origin, which resolves no tenant slug,
+// keeps the setup steps.
 //
 // When Options.Teams is set, /o/{organizationSlug}/teams routes require the
 // manage_teams organization permission. Team and team-membership writes follow

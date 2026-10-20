@@ -248,8 +248,9 @@ keeps the link). A card opens the application in a new tab on
 `<slug>.<application public host>` at `CONSOLE_APP_<ID>_LAUNCH_PATH`; the
 console is not involved afterwards. Tenant owners also get the application's
 `CONSOLE_APP_<ID>_SETTINGS_LINKS` deep links, where `{organization}` becomes
-the organization slug. Without declared applications, and on the shared base
-origin, the page keeps its setup steps. A tenant created on the platform page
+the organization slug. If the sync records cannot be read, the page shows a
+notice instead of the launcher. Without declared applications, and on the
+shared base origin, the page keeps its setup steps. A tenant created on the platform page
 without a console domain gets `<slug>.<base URL hostname>`, so every owner has
 a tenant host and a launcher.
 

@@ -92,7 +92,9 @@ templ organizationMain(state organizationState) {
 					<p class="mt-3 text-sm"><a class="underline underline-offset-4" href={ "/o/" + state.Access.Organization.Slug + "/teams" }>Manage teams</a></p>
 				}
 			</div>
-			if state.Launches != nil {
+			if state.LauncherUnavailable {
+				<p role="status" class="mt-10 text-sm text-zinc-600">Applications are unavailable right now. Reload the page in a moment.</p>
+			} else if state.Launches != nil {
 				@applicationLauncher(state.Launches)
 			} else {
 				<ol aria-label="Application setup" class="mt-10 border-y border-zinc-200">
@@ -130,6 +132,8 @@ templ applicationLauncher(launches []appsyncdomain.Launch) {
 									}
 								</ul>
 							}
+						} else if launch.Status.State == appsyncdomain.SyncError {
+							<p class="mt-4 text-sm text-zinc-600">Setup failed in this application. Your platform administrator can see why.</p>
 						} else {
 							<p class="mt-4 text-sm text-zinc-600">Being prepared for this tenant. Reload in a few seconds.</p>
 						}

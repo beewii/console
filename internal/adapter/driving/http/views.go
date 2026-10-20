@@ -32,7 +32,9 @@ type organizationState struct {
 	CanManageTeams bool
 	// Launches replaces the setup steps when applications are declared and
 	// the tenant host is known. Settings links are present for tenant owners.
-	Launches []appsyncdomain.Launch
+	// LauncherUnavailable reports that they could not be read.
+	Launches            []appsyncdomain.Launch
+	LauncherUnavailable bool
 }
 
 type teamsState struct {

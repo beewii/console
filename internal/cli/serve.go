@@ -92,7 +92,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 	// platform pages that list applications need local administration.
 	if len(cfg.Applications) > 0 {
 		if !cfg.LocalAdministration() {
-			logger.WarnContext(ctx, "declared applications are not listed: the platform pages require local administration", "applications", len(cfg.Applications))
+			logger.InfoContext(ctx, "the platform applications page requires local administration; tenant hosts still show the launcher", "applications", len(cfg.Applications))
 		}
 		client, err := appcovenant.New(cfg.AppSyncClientCertFile, cfg.AppSyncClientKeyFile, cfg.AppSyncCAFile, cfg.AppSyncTimeout)
 		if err != nil {

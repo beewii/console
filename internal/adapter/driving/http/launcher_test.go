@@ -85,9 +85,19 @@ func TestOrganizationPageKeepsSetupStepsWithoutApplications(t *testing.T) {
 	}
 }
 
-func TestLauncherReadFailureIsAnError(t *testing.T) {
+func TestLauncherReadFailureKeepsTheOrganizationPage(t *testing.T) {
 	rec := request(t, launcherHandler(t, "owner", fakeDirectory{launchError: errors.New("database down")}), http.MethodGet, "http://demo.localhost/o/main/", nil, session())
-	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "database down") {
-		t.Fatalf("status=%d body=%s", rec.Code, rec.Body)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || strings.Contains(body, "database down") || !strings.Contains(body, "Applications are unavailable right now.") || strings.Contains(body, "make setup") {
+		t.Fatalf("status=%d body=%s", rec.Code, body)
+	}
+}
+
+func TestFailedFirstSyncDoesNotAskToWait(t *testing.T) {
+	failed := []appsyncdomain.Launch{{AppID: "xolo", Name: "Xolo", Status: appsyncdomain.TenantAppStatus{State: appsyncdomain.SyncError, ErrorCode: "conflict"}}}
+	rec := request(t, launcherHandler(t, "owner", fakeDirectory{launches: failed}), http.MethodGet, "http://demo.localhost/o/main/", nil, session())
+	body := rec.Body.String()
+	if !strings.Contains(body, ">error conflict<") || !strings.Contains(body, "Setup failed in this application.") || strings.Contains(body, "Reload in a few seconds") {
+		t.Fatalf("body = %s", body)
 	}
 }

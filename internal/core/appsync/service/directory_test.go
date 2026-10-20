@@ -135,3 +135,16 @@ func TestTenantStatusesFillPendingInDeclarationOrder(t *testing.T) {
 		t.Errorf("t2 = %+v", t2)
 	}
 }
+
+func TestLaunchesUseRecordedStatus(t *testing.T) {
+	apps := []domain.App{{ID: "chat", Name: "Chat", PublicURL: "https://chat.example.com", LaunchPath: "/"}}
+	records := fakeStatuses{{AppID: "chat", TenantID: "t1", SyncedAt: time.Now()}}
+	launches, err := NewDirectory(apps, fakeReader{}, records, time.Second).Launches(context.Background(), "t1", "acme", "home", false)
+	if err != nil || len(launches) != 1 || launches[0].URL != "https://acme.chat.example.com/" {
+		t.Fatalf("launches = %+v, %v", launches, err)
+	}
+	launches, err = NewDirectory(apps, fakeReader{}, records, time.Second).Launches(context.Background(), "t2", "beta", "home", false)
+	if err != nil || launches[0].URL != "" || launches[0].Status.State != domain.SyncPending {
+		t.Fatalf("unsynced tenant launches = %+v, %v", launches, err)
+	}
+}

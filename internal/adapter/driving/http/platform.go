@@ -19,6 +19,9 @@ type platformManager interface {
 type platformState struct {
 	Tenants                                  []platformdomain.Tenant
 	Create, TenantsWritable, DomainsWritable bool
+	// SharedHostname is the console base hostname; an empty domain defaults
+	// to <slug>.<SharedHostname>.
+	SharedHostname string
 	// ApplicationColumn shows the sync status column: applications are
 	// declared and their statuses were read into TenantApps.
 	// StatusUnavailable reports that they could not be read, as opposed to a
@@ -64,7 +67,7 @@ func (h *handler) platformOverview(w http.ResponseWriter, r *http.Request) {
 		h.platformFailure(w, r, "list platform tenants", err)
 		return
 	}
-	state := platformState{Tenants: items, Create: h.localBootstrap(), TenantsWritable: h.localResource("tenant"), DomainsWritable: h.localResource("tenant_domain")}
+	state := platformState{Tenants: items, Create: h.localBootstrap(), TenantsWritable: h.localResource("tenant"), DomainsWritable: h.localResource("tenant_domain"), SharedHostname: h.baseHostname}
 	if h.applications != nil {
 		tenantIDs := make([]string, 0, len(items))
 		for _, tenant := range items {

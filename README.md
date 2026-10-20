@@ -240,6 +240,19 @@ unreachable application never hides the others. The page belongs to the
 platform pages, so it exists only with local administration; otherwise
 `serve` logs that the declared applications are not listed.
 
+On a tenant host, in both deployment modes, the organization page
+`/o/{organizationSlug}/` is the launcher: one card per declared application
+with its status for the tenant, read from the console's own sync records
+(`ready`, `pending` until the first successful sync, or `error <code>`, which
+keeps the link). A card opens the application in a new tab on
+`<slug>.<application public host>` at `CONSOLE_APP_<ID>_LAUNCH_PATH`; the
+console is not involved afterwards. Tenant owners also get the application's
+`CONSOLE_APP_<ID>_SETTINGS_LINKS` deep links, where `{organization}` becomes
+the organization slug. Without declared applications, and on the shared base
+origin, the page keeps its setup steps. A tenant created on the platform page
+without a console domain gets `<slug>.<base URL hostname>`, so every owner has
+a tenant host and a launcher.
+
 The worker reconciles every console tenant into each declared application, in
 both deployment modes, with the provisioner role: the tenant, one domain
 `<slug>.<application public host>`, its organizations, members, organization

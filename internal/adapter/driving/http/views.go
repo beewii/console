@@ -2,7 +2,9 @@ package httpadapter
 
 import (
 	"github.com/a-h/templ"
+	"github.com/templui/templui/v2/components/badge"
 
+	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 	authdomain "github.com/beewii/console/internal/core/auth/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
@@ -28,6 +30,9 @@ type organizationState struct {
 	Administrative bool
 	CanManage      bool
 	CanManageTeams bool
+	// Launches replaces the setup steps when applications are declared and
+	// the tenant host is known. Settings links are present for tenant owners.
+	Launches []appsyncdomain.Launch
 }
 
 type teamsState struct {
@@ -133,4 +138,28 @@ func invalidTenantPage() templ.Component {
 }
 func invalidTenantMain() templ.Component {
 	return noticeMain("Tenant unavailable", "Tenant unavailable", "That tenant is suspended or is not linked to your account.")
+}
+
+// launchStatus is the card badge: ready, pending, or the error code of a
+// failed later sync, which does not prevent opening the application.
+func launchStatus(launch appsyncdomain.Launch) string {
+	switch {
+	case launch.Status.State == appsyncdomain.SyncError:
+		return "error " + launch.Status.ErrorCode
+	case launch.URL != "":
+		return "ready"
+	default:
+		return string(appsyncdomain.SyncPending)
+	}
+}
+
+func launchVariant(launch appsyncdomain.Launch) badge.Variant {
+	switch {
+	case launch.Status.State == appsyncdomain.SyncError:
+		return badge.VariantDestructive
+	case launch.URL != "":
+		return badge.VariantOutline
+	default:
+		return badge.VariantSecondary
+	}
 }

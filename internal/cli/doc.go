@@ -21,11 +21,12 @@
 // provision detach requires explicit webhook discard and owner credentials;
 // operators must stop all writers first. Neither operation remaps identifiers.
 // HTTP ownership derives from the same validated configuration for both listeners.
-// With local administration and declared applications, serve loads the
-// outbound App Covenant client certificate once and gives the platform pages
-// an appsync Directory; a certificate that cannot be loaded stops startup.
-// Without local administration there is no platform page to list them, and
-// serve logs that the declared applications are not listed.
+// With declared applications, serve loads the outbound App Covenant client
+// certificate once and gives the HTTP adapter an appsync Directory, in every
+// mode: tenant hosts show the launcher from it, and the platform pages list
+// applications with it under local administration. A certificate that cannot
+// be loaded stops startup. Without local administration serve logs that the
+// declared applications are not listed.
 //
 // Every external dependency (config loading, serving, migrations, output
 // streams) is injected through Options so commands stay testable without a

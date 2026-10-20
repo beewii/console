@@ -1,6 +1,6 @@
 # Roadmap: the control plane by functional slice
 
-Status: plan, 2026-10-19. Slices 0 to 2 are implemented.
+Status: plan, 2026-10-19. Slices 0 to 3 are implemented.
 
 This plan brings the control-plane capabilities of [Vision](vision.md) into the
 console. `../demo/console-demo` (`docs/demo.md`, slices 2, 3, 6, 8 and 10) is
@@ -182,6 +182,11 @@ deep links each application declares.
   so every owner has a tenant host and a launcher.
 - Check: full document and HTMX fragment tests for each card state and for
   owner and member views.
+- Differences from the plan: the launcher works in both deployment modes, so
+  serve builds the application directory whenever applications are declared;
+  only `/platform/applications` needs local administration. The shared base
+  origin, which resolves no tenant slug, keeps the setup steps. The default
+  domain applies to tenants created on the platform page.
 
 ## Slice 4: observation (2 days)
 

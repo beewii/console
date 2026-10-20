@@ -85,19 +85,21 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 	tenancy := tenantservice.New(persistence.NewTenancyStore(publicPool))
 	var platform *platformservice.Service
 	var directory *appsyncservice.Directory
-	if len(cfg.Applications) > 0 && !cfg.LocalAdministration() {
-		logger.WarnContext(ctx, "declared applications are not listed: the platform pages require local administration", "applications", len(cfg.Applications))
-	}
 	if cfg.LocalAdministration() {
 		platform = platformservice.New(persistence.NewPlatformStore(publicPool), baseURL.Hostname())
-		if len(cfg.Applications) > 0 {
-			client, err := appcovenant.New(cfg.AppSyncClientCertFile, cfg.AppSyncClientKeyFile, cfg.AppSyncCAFile, cfg.AppSyncTimeout)
-			if err != nil {
-				return err
-			}
-			defer client.Close()
-			directory = appsyncservice.NewDirectory(declaredApps(cfg.Applications), client, persistence.NewAppSyncStore(publicPool), cfg.AppSyncTimeout)
+	}
+	// The launcher on tenant hosts needs the directory in every mode; only the
+	// platform pages that list applications need local administration.
+	if len(cfg.Applications) > 0 {
+		if !cfg.LocalAdministration() {
+			logger.WarnContext(ctx, "declared applications are not listed: the platform pages require local administration", "applications", len(cfg.Applications))
 		}
+		client, err := appcovenant.New(cfg.AppSyncClientCertFile, cfg.AppSyncClientKeyFile, cfg.AppSyncCAFile, cfg.AppSyncTimeout)
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		directory = appsyncservice.NewDirectory(declaredApps(cfg.Applications), client, persistence.NewAppSyncStore(publicPool), cfg.AppSyncTimeout)
 	}
 	trustedProxies, err := cfg.TrustedProxyPrefixes()
 	if err != nil {
@@ -162,7 +164,13 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 func declaredApps(applications []config.Application) []appsyncdomain.App {
 	apps := make([]appsyncdomain.App, 0, len(applications))
 	for _, app := range applications {
-		apps = append(apps, appsyncdomain.App{ID: app.ID, Name: app.Name, ProvisioningURL: app.ProvisioningURL, PublicURL: app.PublicURL, HealthPath: app.HealthPath, OwnershipPath: app.OwnershipPath})
+		// Configuration validation already rejected malformed links.
+		parsed, _ := app.ParsedSettingsLinks()
+		links := make([]appsyncdomain.SettingsLink, 0, len(parsed))
+		for _, link := range parsed {
+			links = append(links, appsyncdomain.SettingsLink{Label: link.Label, Path: link.Path})
+		}
+		apps = append(apps, appsyncdomain.App{ID: app.ID, Name: app.Name, ProvisioningURL: app.ProvisioningURL, PublicURL: app.PublicURL, HealthPath: app.HealthPath, OwnershipPath: app.OwnershipPath, LaunchPath: app.LaunchPath, SettingsLinks: links})
 	}
 	return apps
 }

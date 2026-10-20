@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/beewii/console/internal/core/platform/domain"
@@ -62,5 +63,40 @@ func TestCreateTenantRejectsSharedApplicationHostname(t *testing.T) {
 	}
 	if store.creates != 0 {
 		t.Fatalf("store creates=%d", store.creates)
+	}
+}
+
+func TestCreateTenantDerivesDomainFromSharedHostname(t *testing.T) {
+	actor := domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "admin:platform"}
+	for _, test := range []struct {
+		name     string
+		shared   []string
+		domain   string
+		expected string
+	}{
+		{name: "derived", shared: []string{"Console.Example.com"}, expected: "acme.console.example.com"},
+		{name: "explicit kept", shared: []string{"console.example.com"}, domain: "acme.example.org", expected: "acme.example.org"},
+		{name: "no shared hostname", expected: ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := &platformStore{}
+			if _, err := New(store, test.shared...).CreateTenant(context.Background(), actor, domain.CreateTenant{Slug: "acme", Name: "Acme", Domain: test.domain, OwnerEmail: "owner@acme.test"}); err != nil {
+				t.Fatal(err)
+			}
+			if store.input.Domain != test.expected {
+				t.Fatalf("domain=%q", store.input.Domain)
+			}
+		})
+	}
+}
+
+func TestCreateTenantRejectsDerivedDomainTooLong(t *testing.T) {
+	store := &platformStore{}
+	shared := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 60)
+	actor := domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "admin:platform"}
+	_, err := New(store, shared).CreateTenant(context.Background(), actor, domain.CreateTenant{Slug: "acme", Name: "Acme", OwnerEmail: "owner@acme.test"})
+	var validation *domain.ValidationError
+	if !errors.As(err, &validation) || validation.Field != "domain" || store.creates != 0 {
+		t.Fatalf("error=%v creates=%d", err, store.creates)
 	}
 }

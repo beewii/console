@@ -73,5 +73,16 @@ func (h *handler) organization(w http.ResponseWriter, r *http.Request) {
 		CanManage:      access.Role.Permits(tenantdomain.PermissionManageOrganizationMembers),
 		CanManageTeams: h.teamConsole != nil && access.Role.Permits(tenantdomain.PermissionManageTeams),
 	}
+	// Application URLs derive from the tenant slug, which only a tenant host
+	// resolves; the shared base origin keeps the plain landing page.
+	if h.applications != nil && tenant.Slug != "" {
+		launches, err := h.applications.Launches(r.Context(), tenant.ID, tenant.Slug, access.Organization.Slug, state.Administrative)
+		if err != nil {
+			h.logger.ErrorContext(r.Context(), "read application launcher", "error", err)
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
+		state.Launches = launches
+	}
 	h.renderPageOrFragment(w, r, http.StatusOK, organizationPage(state), organizationMain(state))
 }

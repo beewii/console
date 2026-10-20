@@ -2,6 +2,7 @@ package config
 
 import (
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -498,10 +499,10 @@ func TestLoadApplications(t *testing.T) {
 		t.Fatalf("Load() error = %v", err)
 	}
 	want := []Application{
-		{ID: "chat", Name: "Chat", ProvisioningURL: "https://localhost:18443", PublicURL: "http://chat.localhost:18081", HealthPath: "/health/ready", OwnershipPath: "/v1/manifest?profile=chat-v1"},
-		{ID: "xolo", Name: "xolo", ProvisioningURL: "https://localhost:13003/", PublicURL: "http://xolo.localhost:13002", OwnershipPath: "/v1/xolo/ownership"},
+		{ID: "chat", Name: "Chat", ProvisioningURL: "https://localhost:18443", PublicURL: "http://chat.localhost:18081", HealthPath: "/health/ready", OwnershipPath: "/v1/manifest?profile=chat-v1", LaunchPath: "/"},
+		{ID: "xolo", Name: "xolo", ProvisioningURL: "https://localhost:13003/", PublicURL: "http://xolo.localhost:13002", OwnershipPath: "/v1/xolo/ownership", LaunchPath: "/"},
 	}
-	if !slices.Equal(cfg.Applications, want) {
+	if !reflect.DeepEqual(cfg.Applications, want) {
 		t.Fatalf("applications = %+v", cfg.Applications)
 	}
 	if cfg.AppSyncTimeout != 10*time.Second || cfg.AppSyncPollInterval != 2*time.Second || cfg.AppSyncFullInterval != 5*time.Minute {
@@ -551,6 +552,12 @@ func TestLoadRejectsInvalidApplications(t *testing.T) {
 		"network health path":          {"APP_CHAT_HEALTH_PATH": "//evil.example/health"},
 		"health path fragment":         {"APP_CHAT_HEALTH_PATH": "/health#x"},
 		"absolute ownership URL":       {"APP_XOLO_OWNERSHIP_PATH": "https://evil.example/v1/xolo/ownership"},
+		"relative launch path":         {"APP_XOLO_LAUNCH_PATH": "usage"},
+		"empty launch path":            {"APP_XOLO_LAUNCH_PATH": " "},
+		"settings without label":       {"APP_XOLO_SETTINGS_LINKS": "/orgs/{organization}/admin/quota"},
+		"settings unknown placeholder": {"APP_XOLO_SETTINGS_LINKS": "Quota=/orgs/{tenant}/admin/quota"},
+		"settings absolute URL":        {"APP_XOLO_SETTINGS_LINKS": "Quota=https://evil.example/quota"},
+		"settings network path":        {"APP_XOLO_SETTINGS_LINKS": "Quota=//evil.example/quota"},
 	}
 	for name, overrides := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -573,5 +580,21 @@ func TestProductionApplicationsRequireHTTPSPublicURL(t *testing.T) {
 	_, err := Load()
 	if err == nil || !strings.Contains(err.Error(), `application "chat" public URL`) {
 		t.Fatalf("Load() error = %v, want an https public URL error", err)
+	}
+}
+
+func TestLoadLauncherSettings(t *testing.T) {
+	values := validApplicationEnvironment()
+	values["APP_XOLO_LAUNCH_PATH"] = "/usage"
+	values["APP_XOLO_SETTINGS_LINKS"] = "Providers=/orgs/{organization}/admin/providers, Quotas = /orgs/{organization}/admin/quota"
+	setEnvironment(t, values)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	xolo := cfg.Applications[1]
+	links, err := xolo.ParsedSettingsLinks()
+	if err != nil || xolo.LaunchPath != "/usage" || len(links) != 2 || links[1] != (SettingsLink{Label: "Quotas", Path: "/orgs/{organization}/admin/quota"}) {
+		t.Fatalf("launch=%q links=%+v err=%v", xolo.LaunchPath, links, err)
 	}
 }

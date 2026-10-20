@@ -97,3 +97,13 @@ func (d *Directory) read(ctx context.Context, app domain.App) domain.AppState {
 	}
 	return state
 }
+
+// Launches returns the launcher cards of one organization from the console's
+// own sync records; it never calls the applications.
+func (d *Directory) Launches(ctx context.Context, tenantID, tenantSlug, organizationSlug string, withSettings bool) ([]domain.Launch, error) {
+	statuses, err := d.TenantStatuses(ctx, []string{tenantID})
+	if err != nil {
+		return nil, err
+	}
+	return domain.Launches(d.apps, statuses[tenantID], tenantSlug, organizationSlug, withSettings), nil
+}

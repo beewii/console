@@ -123,6 +123,11 @@ type Application struct {
 	PublicURL       string `env:"PUBLIC_URL"`
 	HealthPath      string `env:"HEALTH_PATH"`
 	OwnershipPath   string `env:"OWNERSHIP_PATH"`
+	// LaunchPath is where the launcher opens the application on the tenant
+	// host. SettingsLinks are label=path entries shown to tenant owners; a
+	// path may contain {organization}, replaced by the organization slug.
+	LaunchPath    string   `env:"LAUNCH_PATH" envDefault:"/"`
+	SettingsLinks []string `env:"SETTINGS_LINKS"`
 }
 
 const maxApplications = 8
@@ -512,13 +517,39 @@ func (c Config) validateApplications(baseURL *url.URL) []error {
 				errs = append(errs, fmt.Errorf("application %q public URL hostname must differ from the console base URL", app.ID))
 			}
 		}
-		for _, path := range []struct{ name, value string }{{"health path", app.HealthPath}, {"ownership path", app.OwnershipPath}} {
-			if path.value != "" && !isRequestPath(path.value) {
+		for _, path := range []struct{ name, value string }{{"health path", app.HealthPath}, {"ownership path", app.OwnershipPath}, {"launch path", app.LaunchPath}} {
+			if (path.value != "" || path.name == "launch path") && !isRequestPath(path.value) {
 				errs = append(errs, fmt.Errorf("application %q %s must be an absolute path with an optional query", app.ID, path.name))
 			}
 		}
+		if _, err := app.ParsedSettingsLinks(); err != nil {
+			errs = append(errs, fmt.Errorf("application %q settings links: %w", app.ID, err))
+		}
 	}
 	return errs
+}
+
+// SettingsLink is one parsed SettingsLinks entry.
+type SettingsLink struct{ Label, Path string }
+
+// ParsedSettingsLinks splits label=path entries. A label has 1 to 40
+// characters without control characters; a path is absolute, may carry a
+// query, and may contain the {organization} placeholder only.
+func (a Application) ParsedSettingsLinks() ([]SettingsLink, error) {
+	links := make([]SettingsLink, 0, len(a.SettingsLinks))
+	for _, entry := range a.SettingsLinks {
+		label, path, ok := strings.Cut(entry, "=")
+		label, path = strings.TrimSpace(label), strings.TrimSpace(path)
+		if !ok || label == "" || len(label) > 40 || strings.IndexFunc(label, unicode.IsControl) >= 0 {
+			return nil, fmt.Errorf("entry %q must be label=path with a 1 to 40 character label", entry)
+		}
+		bare := strings.ReplaceAll(path, "{organization}", "organization")
+		if !isRequestPath(bare) || strings.ContainsAny(bare, "{}") {
+			return nil, fmt.Errorf("entry %q path must be absolute and may contain only the {organization} placeholder", entry)
+		}
+		links = append(links, SettingsLink{Label: label, Path: path})
+	}
+	return links, nil
 }
 
 func isOrigin(value string, schemes ...string) bool {

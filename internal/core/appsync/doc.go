@@ -52,4 +52,9 @@
 // check has its own one-second deadline, so a lost or hung lock connection
 // cancels the pass within LeaseLossDetection; a new holder waits the client
 // timeout plus LeaseLossDetection plus one second before its first write.
+//
+// Launches builds the launcher cards of one organization from the recorded
+// sync outcomes, never calling the applications: an application opens on the
+// tenant host once the tenant has been synced into it at least once, and keeps
+// opening after a later failed sync.
 package appsync

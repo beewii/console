@@ -3,6 +3,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -12,15 +13,41 @@ import (
 )
 
 type Directory struct {
-	apps    []domain.App
-	reader  driven.AppReader
-	timeout time.Duration
+	apps     []domain.App
+	reader   driven.AppReader
+	statuses driven.SyncStatusReader
+	timeout  time.Duration
 }
 
 // NewDirectory serves apps in declaration order. Each application gets its own
 // timeout budget for all of its reads.
-func NewDirectory(apps []domain.App, reader driven.AppReader, timeout time.Duration) *Directory {
-	return &Directory{apps: append([]domain.App(nil), apps...), reader: reader, timeout: timeout}
+func NewDirectory(apps []domain.App, reader driven.AppReader, statuses driven.SyncStatusReader, timeout time.Duration) *Directory {
+	return &Directory{apps: append([]domain.App(nil), apps...), reader: reader, statuses: statuses, timeout: timeout}
+}
+
+// TenantStatuses returns, for each requested tenant, its sync status in every
+// declared application, in declaration order. It reads only the console's
+// own records, never the applications.
+func (d *Directory) TenantStatuses(ctx context.Context, tenantIDs []string) (map[string][]domain.TenantAppStatus, error) {
+	records, err := d.statuses.TenantSyncs(ctx, tenantIDs)
+	if err != nil {
+		return nil, fmt.Errorf("read tenant sync status: %w", err)
+	}
+	type key struct{ app, tenant string }
+	byKey := make(map[key]domain.TenantSync, len(records))
+	for _, record := range records {
+		byKey[key{record.AppID, record.TenantID}] = record
+	}
+	result := make(map[string][]domain.TenantAppStatus, len(tenantIDs))
+	for _, tenantID := range tenantIDs {
+		statuses := make([]domain.TenantAppStatus, 0, len(d.apps))
+		for _, app := range d.apps {
+			record, found := byKey[key{app.ID, tenantID}]
+			statuses = append(statuses, domain.StatusOf(app, record, found))
+		}
+		result[tenantID] = statuses
+	}
+	return result, nil
 }
 
 // Overview reads every application concurrently. It never fails as a whole:

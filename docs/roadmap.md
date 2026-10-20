@@ -1,6 +1,6 @@
 # Roadmap: the control plane by functional slice
 
-Status: plan, 2026-10-19. Slices 0 and 1 are implemented.
+Status: plan, 2026-10-19. Slices 0 to 2 are implemented.
 
 This plan brings the control-plane capabilities of [Vision](vision.md) into the
 console. `../demo/console-demo` (`docs/demo.md`, slices 2, 3, 6, 8 and 10) is
@@ -104,6 +104,65 @@ Suspending in the console suspends in every application.
 - Check: create a tenant, then `GET /v1/tenants/{id}` on each application with
   the console certificate returns it; suspend its domain, each returns
   `suspended`. Logs contain no email.
+- Differences from the plan: the console deletes organization memberships,
+  teams and team memberships as rows, which a snapshot cannot show. After the
+  planned writes, the worker lists these collections in the application and
+  suspends every active item the console no longer declares, so a removal in
+  the console is a suspension everywhere (D1) without storing what was sent.
+  The migration is `000018_app_sync`; `RecordTenant` drops the outcome of a
+  tenant purged during its reconciliation.
+- A purge removes what is left to suspend, so migration `000018` makes the
+  purge hook wait until every application that received the tenant has synced
+  a snapshot read after the deletion. `synced_at` is that snapshot time, read
+  under the lifecycle lock.
+- Content errors without an HTTP status (`invalid_response`,
+  `response_too_large`, `invalid_request`, `invalid_destination`) are
+  rejections, not transient: they no longer block an application's pass.
+- The syncer records the tenant (`BeginTenant`) under the lifecycle lock
+  before reading its snapshot, so an interrupted sync, or a child deleted
+  after the snapshot, still holds the purge back. Only one worker syncs an
+  application, through a PostgreSQL session lock checked every second with a
+  one-second deadline; a new holder waits the client timeout plus three
+  seconds before writing.
+- A `429` is retried in place after its `Retry-After`, up to five times. A full
+  pass stopped by an application-wide failure resumes at the first tenant left
+  unfinished.
+- Purges waiting for a sync are left out of the purge batch, the worker warns
+  about undeclared applications that still hold purges back, and rolling back
+  `000018` refuses while a suspension is undelivered.
+- A rejected write never stops the tenant's other writes. A write refused with
+  `conflict` is retried after them, in rounds while a round makes progress; a
+  `parent_not_found` that follows a rejection is set aside and sent again once
+  the conflicts are resolved. The first rejection is recorded and stale
+  suspensions are still sent, except below an organization the console does
+  not declare active: applications refuse to suspend its last owner
+  membership, and its children grant no access.
+- A deleted tenant's application hostnames are suspended before its purge, so
+  a purged UUID provisioned again under another slug finds its old host
+  suspended.
+- The contract has no domain list, so `app_tenant_sync.hostnames` keeps every
+  hostname sent: a slug change suspends the previous ones.
+  `tenant_domain_history`, filled by a trigger on `tenant_domains`, records
+  that a tenant has had a console hostname; deleting its last one suspends the
+  application host, because a deleted domain leaves no status to tell a
+  suspended one from an active one. A tenant that never had a console
+  hostname keeps an active host.
+- A tenant-level transient failure is retried on its own backoff by the
+  incremental passes; the pass and the cursor go on. Only a failure of the
+  whole application stops a pass.
+- Stale suspensions are sent even when a planned write is rejected. The
+  syncer also lists the tenant's organizations and members, so a purged
+  tenant whose UUID is provisioned again has its previous incarnation
+  suspended. A console failure before any write is recorded as
+  `console_error`.
+- Open: an owner transfer combined with an email move between the same two
+  members may be refused by an application's last-owner rule; done in two
+  steps in the console, it converges.
+- Open: App Covenant keeps a suspended resource's slug or email reserved and
+  has no release operation. Reusing a deleted team's slug, or a purged
+  resource's slug or email, in the console leaves `Error conflict` in the
+  applications that still hold the old resource. Recovery: give the new
+  resource another slug or email.
 
 ## Slice 3: launcher and settings links (1.5 days)
 
@@ -176,6 +235,9 @@ Outcome: proof of the out-of-band argument without a demo stack.
 1. The console reads the application list dynamically (`CONSOLE_APP_<ID>_*`);
    every field keeps a default and a validation rule. Documented in
    `README.md` and `internal/config/doc.go` (slice 1).
-2. The provisioner role also runs outbound sync and observation.
+2. The provisioner role also runs outbound sync and observation. Documented
+   in `README.md` and `internal/cli/doc.go` (slice 2).
 3. `app_tenant_sync`, `app_sync_cursors` and the observation tables carry no
    RLS, like `tenants`, because they hold identifiers and codes only.
+   Documented in migration `000018_app_sync` and
+   `internal/adapter/driven/persistence/doc.go` (slice 2).

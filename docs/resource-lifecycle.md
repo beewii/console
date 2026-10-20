@@ -141,6 +141,36 @@ forget the scope and re-read if its keys have been recreated. Subscriptions
 behind removed history receive the existing sticky history-loss marker.
 In-flight HTTP notifications cannot be recalled; receivers reconcile via reads.
 
+With applications declared (`CONSOLE_APPS`), a purge also waits until every
+application that ever received the tenant has been reconciled from a snapshot
+read after the deletion, because only then has it received the suspension
+(migration `000018_app_sync`). Such a purge is deferred, not failed: it is
+left out of the purge batch, so it never delays purges that are ready, and the
+loop logs `resource purge waits for application sync` with a count on every
+poll. The platform page shows which application is behind. The worker warns
+at startup about applications that still have rows but are no longer
+declared, since their rows hold their tenants' purges back.
+
+An application that keeps rejecting a tenant, for example over a value it
+refuses, holds that tenant's purges back for as long as it rejects. The
+platform page shows `Error <code>` for it. Fix the cause in the console or in
+the application. To purge anyway, knowingly leaving the suspension
+undelivered, record the application as synced through the owner connection:
+`UPDATE app_tenant_sync SET synced_at = now(), error_code = NULL WHERE app_id
+= '<id>' AND tenant_id = '<tenant>'`.
+
+To retire an application:
+
+1. Decide whether its pending suspensions still matter. If the application
+   will keep serving users, wait until the platform page shows every tenant
+   synced in it, so it holds every suspension sent so far.
+2. Remove it from `CONSOLE_APPS` and restart the worker and the server.
+3. Through the owner connection, run
+   `DELETE FROM app_tenant_sync WHERE app_id = '<id>'` and
+   `DELETE FROM app_sync_cursors WHERE app_id = '<id>'`. Deferred purges
+   that only waited for it run on the next poll. Rolling back `000018` refuses while any
+deletion still waits for an application.
+
 A blocked purge logs `resource purge failed`; successful batches log a count.
 Use the deletion metadata to detect overdue confirmed work. An operator may
 inspect `resource_deletions` and `resource_purge_events` through the owner
@@ -157,7 +187,9 @@ before the control plane sends its acknowledgement.
 
 A product migration replaces `purge_product_resources(kind, scope, target)` to
 delete its own descendants in dependency order within the caller's transaction.
-The built-in implementation has nothing to remove. Keep the fixed search path
+The built-in implementation removes nothing; migration `000018_app_sync` makes
+it defer the purge (`P7520`) until the applications have the suspension, and a
+replacement must keep that guard. Keep the fixed search path
 and revoke PUBLIC execution. Never make external calls or commit from this hook.
 Unknown product foreign keys make purge fail closed. Tests exercise a real
 product FK, prove rollback, replace the hook and retry successfully. Product

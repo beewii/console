@@ -254,7 +254,7 @@ func TestTeamConsoleFactsAndOrganizationPurge(t *testing.T) {
 	if _, err := owner.Exec(ctx, `UPDATE resource_deletions SET deleted_at=clock_timestamp()-interval '2 hours',purge_after=clock_timestamp()-interval '1 hour' WHERE resource_id=$1`, orgID); err != nil {
 		t.Fatal(err)
 	}
-	if count, err := NewLifecycleStore(worker).PurgeDue(ctx); err != nil || count != 1 {
+	if count, _, err := NewLifecycleStore(worker).PurgeDue(ctx); err != nil || count != 1 {
 		t.Fatalf("organization purge=%d %v", count, err)
 	}
 	var remaining int

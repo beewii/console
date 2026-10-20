@@ -34,6 +34,10 @@
 // The applications page applies its own shorter overall budget; the range stays
 // wider for outbound provisioning. Declared applications are validated in every
 // mode because outbound provisioning runs in both.
+// AppSyncPollInterval (2s, 100ms to one minute) paces the worker's change-feed
+// reads; AppSyncFullInterval (5m, one minute to 24 hours) paces full passes and
+// must exceed the poll interval. These application sync settings are validated
+// only when applications are declared, because nothing reads them otherwise.
 // DeletionRetention defaults to 30 days (one second through ten years); it is
 // persisted when deletion is scheduled. PurgePollInterval defaults to one minute
 // (one second through one hour). Expiry alone never authorizes a purge.

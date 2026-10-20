@@ -2,6 +2,7 @@ package httpadapter
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,8 +16,18 @@ import (
 )
 
 type fakeDirectory struct {
-	states   []appsyncdomain.AppState
-	deadline *time.Time
+	states      []appsyncdomain.AppState
+	deadline    *time.Time
+	tenantApps  map[string][]appsyncdomain.TenantAppStatus
+	statusError error
+	asked       *[]string
+}
+
+func (f fakeDirectory) TenantStatuses(_ context.Context, tenantIDs []string) (map[string][]appsyncdomain.TenantAppStatus, error) {
+	if f.asked != nil {
+		*f.asked = tenantIDs
+	}
+	return f.tenantApps, f.statusError
 }
 
 func (f fakeDirectory) Overview(ctx context.Context) []appsyncdomain.AppState {
@@ -150,5 +161,56 @@ func TestApplicationsPageBoundsReadsBelowWriteTimeout(t *testing.T) {
 	rec := request(t, newApplicationsTestHandler(fakeDirectory{deadline: &deadline}, "admin:platform"), http.MethodGet, "http://app.localhost:8080/platform/applications", nil, &http.Cookie{Name: developmentSessionCookieName, Value: "valid"})
 	if rec.Code != http.StatusOK || deadline.Before(start.Add(applicationsReadBudget)) || deadline.After(time.Now().Add(applicationsReadBudget)) || applicationsReadBudget >= 30*time.Second {
 		t.Fatalf("status=%d deadline in %s", rec.Code, deadline.Sub(start))
+	}
+}
+
+func TestPlatformPageShowsTenantSyncPerApplication(t *testing.T) {
+	session := &http.Cookie{Name: developmentSessionCookieName, Value: "valid"}
+	var asked []string
+	directory := fakeDirectory{asked: &asked, tenantApps: map[string][]appsyncdomain.TenantAppStatus{
+		httpTenantID: {
+			{AppID: "chat", AppName: "Chat", State: appsyncdomain.SyncSynced, SyncedAt: time.Date(2026, 10, 19, 22, 15, 0, 0, time.FixedZone("CEST", 7200))},
+			{AppID: "xolo", AppName: "Xolo", State: appsyncdomain.SyncError, ErrorCode: "last_owner"},
+			{AppID: "other", AppName: "Other <app>", State: appsyncdomain.SyncPending},
+		},
+	}}
+	handler := newApplicationsTestHandler(directory, "admin:platform")
+	contents := []string{`>Applications</th>`, `<li>Chat: Synced 20:15 UTC</li>`, `<li>Xolo: Error last_owner</li>`, `<li>Other &lt;app&gt;: Pending</li>`}
+	full := request(t, handler, http.MethodGet, "http://app.localhost:8080/platform", nil, session)
+	if full.Code != http.StatusOK || !strings.Contains(full.Body.String(), "<!doctype html>") {
+		t.Fatalf("full document status=%d", full.Code)
+	}
+	if len(asked) != 1 || asked[0] != httpTenantID {
+		t.Fatalf("asked statuses for %v", asked)
+	}
+	fragmentRequest := httptest.NewRequest(http.MethodGet, "http://app.localhost:8080/platform", nil)
+	fragmentRequest.Header.Set("HX-Request", "true")
+	fragmentRequest.AddCookie(session)
+	fragment := httptest.NewRecorder()
+	handler.ServeHTTP(fragment, fragmentRequest)
+	if fragment.Code != http.StatusOK || strings.Contains(fragment.Body.String(), "<!doctype html>") {
+		t.Fatalf("fragment status=%d", fragment.Code)
+	}
+	for _, content := range contents {
+		if !strings.Contains(full.Body.String(), content) {
+			t.Errorf("full document missing %q", content)
+		}
+		if !strings.Contains(fragment.Body.String(), content) {
+			t.Errorf("fragment missing %q", content)
+		}
+	}
+
+	failing := fakeDirectory{statusError: errors.New("database down")}
+	rec := request(t, newApplicationsTestHandler(failing, "admin:platform"), http.MethodGet, "http://app.localhost:8080/platform", nil, session)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `>Applications</th>`) || !strings.Contains(rec.Body.String(), "Application sync status is unavailable right now.") {
+		t.Fatalf("status read failure: code=%d", rec.Code)
+	}
+	if strings.Contains(full.Body.String(), "Application sync status is unavailable") {
+		t.Fatal("unavailable notice shown although statuses were read")
+	}
+
+	none := request(t, newApplicationsTestHandler(nil, "admin:platform"), http.MethodGet, "http://app.localhost:8080/platform", nil, session)
+	if none.Code != http.StatusOK || strings.Contains(none.Body.String(), `>Applications</th>`) {
+		t.Fatal("applications column rendered without declared applications")
 	}
 }

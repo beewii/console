@@ -5,4 +5,51 @@
 // budget, and stores nothing. An unreachable application never hides the
 // others. The context knows App Covenant only through the narrow AppReader
 // port; transport, TLS and response decoding belong to an adapter.
+//
+// The Syncer reconciles the console's tenants into one application as
+// idempotent whole-tenant PUTs planned by domain.Plan: parents first, active
+// owners first, teams last, suspension instead of removal, never an identity.
+// The console deletes organization memberships, teams and team memberships as
+// rows, and a purged tenant's UUID may come back, so after the plan the Syncer
+// lists the tenant's organizations and members and the child collections of
+// every organization either side has, and suspends every active item the
+// console no longer declares (domain.Stale), even when a write of the plan was
+// rejected; a list whose parent is missing holds nothing. Children of an
+// organization the console does not declare active are left alone: they grant
+// no access, and suspending a last owner membership is always refused. Organizations and
+// members are never removed before their deleted status has been sent. A
+// console failure before any write is recorded as console_error. The Syncer follows the change feed between
+// full passes and only checkpoints after every touched tenant was handled.
+// A transient failure of one tenant is recorded and the tenant is retried on
+// its own backoff, from 2s to 60s and honoring Retry-After, by the following
+// incremental passes; the pass, the cursor and the other tenants go on. This
+// includes a console error confined to that tenant, such as its snapshot. A
+// failure of the whole application (no response, 429, incompatible contract)
+// stops the pass at once and backs off, as does a failure to save the cursor; the next attempt of
+// a full pass resumes at the tenant it stopped at. A 429 is first retried in
+// place, up to five times after its Retry-After, so a tenant larger than one
+// rate-limit window still completes. A rejected write never stops the
+// tenant's other writes; a write refused with a conflict is retried after them,
+// in rounds while one makes progress, which lets an email move between
+// members, and a parent_not_found that follows a rejection is set aside and
+// sent again once every conflict is resolved. The first rejection is recorded on the tenant and retried by
+// the next full pass. An owner transfer combined
+// with an email move between the same two members can still be refused by an
+// application's last-owner rule; it shows as an error on the platform page and
+// converges once done in two steps in the console.
+//
+// Before reading a tenant's snapshot, the Syncer records that the application
+// may hold it (BeginTenant), so the purges of the tenant and of its children
+// wait for a successful sync. It also keeps every hostname it sent, because
+// the contract has no domain list, so a slug change suspends the previous
+// hostnames. The console records every tenant that has had a console
+// hostname (tenant_domain_history), so deleting the last one suspends the
+// application host even when that domain's suspension was never sent, and
+// even before the application first synced the tenant. Only one worker syncs
+// an application at a time (AppLease):
+// writes are idempotent, but snapshots read at different times are not safe
+// to interleave, since an older one could undo a newer suspension. Each lease
+// check has its own one-second deadline, so a lost or hung lock connection
+// cancels the pass within LeaseLossDetection; a new holder waits the client
+// timeout plus LeaseLossDetection plus one second before its first write.
 package appsync

@@ -54,7 +54,7 @@ func TestOverviewReportsEachApplicationIndependently(t *testing.T) {
 		{ID: "noauth", OwnershipPath: "/ownership"},
 		{ID: "slow"},
 	}
-	states := NewDirectory(apps, reader, 50*time.Millisecond).Overview(context.Background())
+	states := NewDirectory(apps, reader, nil, 50*time.Millisecond).Overview(context.Background())
 
 	want := []struct {
 		status domain.Status
@@ -87,7 +87,7 @@ func TestOverviewReportsEachApplicationIndependently(t *testing.T) {
 }
 
 func TestOverviewWithoutApplications(t *testing.T) {
-	if states := NewDirectory(nil, fakeReader{}, time.Second).Overview(context.Background()); len(states) != 0 {
+	if states := NewDirectory(nil, fakeReader{}, nil, time.Second).Overview(context.Background()); len(states) != 0 {
 		t.Fatalf("states = %+v", states)
 	}
 }
@@ -95,7 +95,7 @@ func TestOverviewWithoutApplications(t *testing.T) {
 func TestOverviewHonorsAShorterCallerDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	states := NewDirectory([]domain.App{{ID: "slow"}}, fakeReader{block: map[string]bool{"slow": true}}, time.Hour).Overview(ctx)
+	states := NewDirectory([]domain.App{{ID: "slow"}}, fakeReader{block: map[string]bool{"slow": true}}, nil, time.Hour).Overview(ctx)
 	if len(states) != 1 || states[0].Status != domain.StatusUnreachable || states[0].Code != "timeout" {
 		t.Fatalf("states = %+v", states)
 	}
@@ -107,8 +107,31 @@ func TestOverviewKeepsUnhealthyStatusWhenOwnershipFails(t *testing.T) {
 		health:    map[string]error{"app": &domain.RequestError{Code: "http_503"}},
 		ownerErr:  map[string]error{"app": &domain.RequestError{Code: "http_404"}},
 	}
-	states := NewDirectory([]domain.App{{ID: "app", HealthPath: "/health", OwnershipPath: "/ownership"}}, reader, time.Second).Overview(context.Background())
+	states := NewDirectory([]domain.App{{ID: "app", HealthPath: "/health", OwnershipPath: "/ownership"}}, reader, nil, time.Second).Overview(context.Background())
 	if states[0].Status != domain.StatusUnhealthy || states[0].Code != "http_503" || states[0].OwnershipCode != "http_404" {
 		t.Fatalf("state = %+v", states[0])
+	}
+}
+
+type fakeStatuses []domain.TenantSync
+
+func (f fakeStatuses) TenantSyncs(context.Context, []string) ([]domain.TenantSync, error) {
+	return f, nil
+}
+
+func TestTenantStatusesFillPendingInDeclarationOrder(t *testing.T) {
+	at := time.Date(2026, 10, 9, 20, 0, 0, 0, time.UTC)
+	apps := []domain.App{{ID: "chat", Name: "Chat"}, {ID: "xolo", Name: "Xolo"}}
+	records := fakeStatuses{{AppID: "xolo", TenantID: "t1", SyncedAt: at}, {AppID: "chat", TenantID: "t2", ErrorCode: "conflict"}}
+	statuses, err := NewDirectory(apps, fakeReader{}, records, time.Second).TenantStatuses(context.Background(), []string{"t1", "t2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t1, t2 := statuses["t1"], statuses["t2"]
+	if len(t1) != 2 || t1[0].AppID != "chat" || t1[0].State != domain.SyncPending || t1[1].State != domain.SyncSynced {
+		t.Errorf("t1 = %+v", t1)
+	}
+	if t2[0].State != domain.SyncError || t2[0].ErrorCode != "conflict" || t2[1].State != domain.SyncPending {
+		t.Errorf("t2 = %+v", t2)
 	}
 }

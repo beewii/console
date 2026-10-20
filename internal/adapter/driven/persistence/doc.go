@@ -40,6 +40,30 @@
 // Rollout stops old writers; rollback discards URI audit and all publication.
 // ChangeStore refreshes the horizon in a separate committed transaction, then
 // reads the floor, horizon and rows in one read-only repeatable-read snapshot.
+// AppSyncStore reads whole-tenant snapshots, teams included, under the
+// tenant's RLS context in one repeatable-read, read-only transaction, reduces
+// change pages to touched tenants, and keeps per-application cursors and
+// per-tenant outcomes in the RLS-free bookkeeping tables of migration 000018,
+// which hold identifiers, times and codes only. The provisioner role writes
+// them; the application role only reads outcomes. An outcome for a tenant
+// purged meanwhile is dropped, and a purge removes a tenant's outcomes.
+// BeginTenant inserts the tenant's row under the shared lifecycle lock before
+// the snapshot and any remote write, and returns the hostnames already sent;
+// AddHostname appends the one about to be sent. A trigger records in
+// tenant_domain_history every tenant that has ever had a console hostname,
+// whatever the syncs saw, and the snapshot reads it. AcquireApp holds a
+// session advisory lock keyed by hashtextextended('appsync:' || app_id) on a
+// dedicated connection outside the pool, so a standby worker waits without
+// consuming the pool: one extra connection per worker and declared
+// application.
+// A snapshot's ReadAt is read under the shared lifecycle lock before the
+// snapshot itself, so every deletion stamped earlier is in it. The purge hook
+// of migration 000018 raises P7520 while an application holding the tenant has
+// no successful sync newer than the deletion. pending_resource_purges leaves
+// such deletions out of the batch so they cannot starve ready ones, and
+// PurgeDue reports their count from deferred_resource_purges. The 000018 down
+// migration refuses while one is waiting. RecordedAppIDs lets the worker warn
+// about undeclared applications whose rows hold purges back.
 // Migration 000010 persists the feed UUID shared by replicas; rolling it back
 // and reapplying changes the source without deleting publication rows.
 // Conditional Ensure writes check the existing row timestamp under FOR UPDATE

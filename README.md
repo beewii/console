@@ -240,6 +240,42 @@ unreachable application never hides the others. The page belongs to the
 platform pages, so it exists only with local administration; otherwise
 `serve` logs that the declared applications are not listed.
 
+The worker reconciles every console tenant into each declared application, in
+both deployment modes, with the provisioner role: the tenant, one domain
+`<slug>.<application public host>`, its organizations, members, organization
+memberships, teams and team memberships, as idempotent PUTs over mutual TLS.
+It runs a full pass at start and every `CONSOLE_APPSYNC_FULL_INTERVAL`, and
+between passes follows the change publication feed from a cursor stored per
+application (migration `000018_app_sync`). Suspension and deletion are always
+sent as `status: suspended`; a membership, team or team membership removed in
+the console is found in the application's lists and suspended there, as is
+the previous incarnation of a purged tenant whose UUID is provisioned again.
+Identities are never sent, and logs carry identifiers and codes, never emails.
+Network errors, `429`, `5xx` and `parent_not_found` back off from 2 to 60
+seconds; other rejections are recorded on the tenant and retried by the next
+full pass. A tenant that fails transiently is retried on its own backoff while
+the other tenants and newer changes go on; a failure of the whole application
+stops the pass, which then resumes where it stopped. Only one worker syncs an application at a time:
+another `worker` process waits on a PostgreSQL session lock, on one dedicated
+provisioner connection per declared application outside the pool, and takes over
+when the first stops, after `CONSOLE_APPSYNC_TIMEOUT` plus three seconds.
+A `429` is retried in place after its `Retry-After` before the pass stops. A
+slug change suspends the previous application hostnames. Deleting a tenant's
+last console domain suspends its application host; a tenant that never had a
+console domain keeps an active one. Content errors without a response status, such as an invalid list
+page, are rejections too, so one tenant never blocks an application. The
+platform page shows each tenant's last outcome per application: `Synced HH:MM
+UTC`, `Pending`, or `Error <code>`. A purge waits until every application that
+received the tenant has its suspension; see
+[Resource lifecycle](docs/resource-lifecycle.md).
+
+Applications keep a suspended resource's slug or email reserved, as App
+Covenant requires. Reusing, in the console, the slug of a deleted team, or the
+slug or email of a purged tenant, organization or member, or a tenant slug
+another tenant used before, makes that write fail with `Error conflict` in
+every application that still holds the old resource. To recover, give the new
+resource another slug or email in the console; the next pass succeeds.
+
 The shared layout mounts `@components.Scripts()` exactly once and serves the
 matching templUI bundle from `/components/`. Edit `.templ` and
 `assets/css/globals.css`, then use repository generation targets; do not edit
@@ -306,6 +342,10 @@ Important variables:
 | `CONSOLE_WORKER_MAX_ATTEMPTS` | `5` |
 | `CONSOLE_ACCESS_EMAIL_RETENTION` | `720h` |
 | `CONSOLE_ORPHAN_PRINCIPAL_RETENTION` | `720h` |
+| `CONSOLE_APPS` | empty; declared application IDs, see `.env.dist` |
+| `CONSOLE_APPSYNC_TIMEOUT` | `10s`; one second through one minute |
+| `CONSOLE_APPSYNC_POLL_INTERVAL` | `2s`; 100ms through one minute |
+| `CONSOLE_APPSYNC_FULL_INTERVAL` | `5m`; one minute through 24 hours, above the poll interval |
 
 Provider variables are listed in `.env.dist`. Empty complete credential sets
 disable providers; partial sets fail startup. Production requires HTTPS for

@@ -111,6 +111,8 @@ type Config struct {
 	AppSyncClientKeyFile  string        `env:"APPSYNC_CLIENT_KEY_FILE"`
 	AppSyncCAFile         string        `env:"APPSYNC_CA_FILE"`
 	AppSyncTimeout        time.Duration `env:"APPSYNC_TIMEOUT" envDefault:"10s"`
+	AppSyncPollInterval   time.Duration `env:"APPSYNC_POLL_INTERVAL" envDefault:"2s"`
+	AppSyncFullInterval   time.Duration `env:"APPSYNC_FULL_INTERVAL" envDefault:"5m"`
 }
 
 // Application is one entry of Apps. An empty Name defaults to the ID.
@@ -455,11 +457,17 @@ func (c Config) Validate() error {
 // console base URL, which may be nil or invalid when BaseURL is rejected.
 func (c Config) validateApplications(baseURL *url.URL) []error {
 	var errs []error
+	if len(c.Applications) == 0 {
+		return errs
+	}
 	if c.AppSyncTimeout < time.Second || c.AppSyncTimeout > time.Minute {
 		errs = append(errs, errors.New("application sync timeout must be between one second and one minute"))
 	}
-	if len(c.Applications) == 0 {
-		return errs
+	if c.AppSyncPollInterval < 100*time.Millisecond || c.AppSyncPollInterval > time.Minute {
+		errs = append(errs, errors.New("application sync poll interval must be between 100ms and one minute"))
+	}
+	if c.AppSyncFullInterval < time.Minute || c.AppSyncFullInterval > 24*time.Hour || c.AppSyncFullInterval <= c.AppSyncPollInterval {
+		errs = append(errs, errors.New("application sync full interval must be between one minute and 24 hours and exceed the poll interval"))
 	}
 	if len(c.Applications) > maxApplications {
 		errs = append(errs, fmt.Errorf("at most %d applications may be declared", maxApplications))

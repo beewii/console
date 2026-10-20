@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // SupportedContract is the App Covenant contract line this console speaks.
@@ -27,8 +28,13 @@ type Manifest struct {
 }
 
 // RequestError reports a failed call with a fixed code, never a URL, a
-// response body or a credential.
-type RequestError struct{ Code string }
+// response body or a credential. Status is the HTTP status, 0 when no
+// response arrived. RetryAfter is the delay the application asked for.
+type RequestError struct {
+	Code       string
+	Status     int
+	RetryAfter time.Duration
+}
 
 func (e *RequestError) Error() string { return "application request failed: " + e.Code }
 
@@ -72,9 +78,12 @@ func CompatibleContract(version string) bool {
 	return parts[0]+"."+parts[1] == SupportedContract
 }
 
-// CodeOf returns the fixed code of a RequestError, or "request_failed" for
-// any other error.
+// CodeOf returns the fixed code of a RequestError, "unsupported_contract" for
+// ErrIncompatible, or "request_failed" for any other error.
 func CodeOf(err error) string {
+	if errors.Is(err, ErrIncompatible) {
+		return "unsupported_contract"
+	}
 	var requestErr *RequestError
 	if errors.As(err, &requestErr) && requestErr.Code != "" {
 		return requestErr.Code

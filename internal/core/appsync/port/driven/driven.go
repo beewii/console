@@ -1,8 +1,10 @@
-// Package driven declares how the directory reads a declared application.
+// Package driven declares what the directory and the syncer need from the
+// applications and from the console's own storage.
 package driven
 
 import (
 	"context"
+	"time"
 
 	"github.com/beewii/console/internal/core/appsync/domain"
 )
@@ -15,4 +17,62 @@ type AppReader interface {
 	Health(context.Context, domain.App) error
 	// Ownership maps each resource family to its write authority.
 	Ownership(context.Context, domain.App) (map[string]string, error)
+}
+
+// AppWriter applies idempotent writes to an application and reads back the
+// child lists that only the application can still show.
+type AppWriter interface {
+	Manifest(context.Context, domain.App) (domain.Manifest, error)
+	Put(context.Context, domain.App, domain.Write) error
+	// ListPage reads one page of a collection, the first when cursor is
+	// empty, so that a rate-limited page can be retried on its own.
+	ListPage(ctx context.Context, app domain.App, collection domain.Collection, cursor string) (domain.ListPage, error)
+}
+
+// DesiredState reads the console's own tenants.
+type DesiredState interface {
+	// TenantIDs lists every tenant in ascending order, so an interrupted
+	// full pass can resume after the tenants it already handled.
+	TenantIDs(context.Context) ([]string, error)
+	// Snapshot returns domain.ErrTenantNotFound for a purged tenant.
+	Snapshot(ctx context.Context, tenantID string) (domain.TenantSnapshot, error)
+}
+
+// ChangeFeed reads the console's change publication.
+type ChangeFeed interface {
+	// Position is the current end of the feed.
+	Position(context.Context) (int64, error)
+	// TouchedTenants returns domain.ErrHistoryExpired when after has been pruned.
+	TouchedTenants(ctx context.Context, after int64, limit int) (domain.TouchedTenants, error)
+}
+
+// AppLease is the exclusive right to sync one application.
+type AppLease interface {
+	// Check fails once the lease may have been lost.
+	Check(context.Context) error
+	Release()
+}
+
+// SyncStore keeps each application's feed position and per-tenant outcome.
+type SyncStore interface {
+	// AcquireApp waits until no other worker syncs the application.
+	AcquireApp(ctx context.Context, appID string) (AppLease, error)
+	// BeginTenant records, before the tenant's snapshot is read and before
+	// any remote write, that the application may hold the tenant, so that its
+	// purges and its children's wait for a successful sync. It returns the
+	// hostnames already sent; found is false when the tenant has been purged.
+	BeginTenant(ctx context.Context, appID, tenantID string, at time.Time) (sent []string, found bool, err error)
+	// AddHostname adds the hostname about to be sent; found is false when the
+	// tenant has been purged since BeginTenant.
+	AddHostname(ctx context.Context, appID, tenantID, hostname string) (found bool, err error)
+	Cursor(ctx context.Context, appID string) (position int64, found bool, err error)
+	SaveCursor(ctx context.Context, appID string, position int64) error
+	// RecordTenant stores an attempt. A SyncedAt other than zero marks it
+	// synced as of that snapshot time and is kept across later failures.
+	RecordTenant(context.Context, domain.TenantSync) error
+}
+
+// SyncStatusReader reads the recorded outcomes of some tenants.
+type SyncStatusReader interface {
+	TenantSyncs(ctx context.Context, tenantIDs []string) ([]domain.TenantSync, error)
 }

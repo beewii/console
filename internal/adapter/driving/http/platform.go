@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 )
 
@@ -18,6 +19,13 @@ type platformManager interface {
 type platformState struct {
 	Tenants                                  []platformdomain.Tenant
 	Create, TenantsWritable, DomainsWritable bool
+	// ApplicationColumn shows the sync status column: applications are
+	// declared and their statuses were read into TenantApps.
+	// StatusUnavailable reports that they could not be read, as opposed to a
+	// tenant never synced.
+	ApplicationColumn bool
+	TenantApps        map[string][]appsyncdomain.TenantAppStatus
+	StatusUnavailable bool
 }
 
 func oppositePlatformStatus(status platformdomain.Status) string {
@@ -57,6 +65,18 @@ func (h *handler) platformOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := platformState{Tenants: items, Create: h.localBootstrap(), TenantsWritable: h.localResource("tenant"), DomainsWritable: h.localResource("tenant_domain")}
+	if h.applications != nil {
+		tenantIDs := make([]string, 0, len(items))
+		for _, tenant := range items {
+			tenantIDs = append(tenantIDs, tenant.ID)
+		}
+		statuses, err := h.applications.TenantStatuses(r.Context(), tenantIDs)
+		if err != nil {
+			h.logger.WarnContext(r.Context(), "read tenant application status", "error", err)
+		}
+		// Without statuses the column would only say Unknown; the notice says why.
+		state.ApplicationColumn, state.TenantApps, state.StatusUnavailable = err == nil, statuses, err != nil
+	}
 	h.renderPageOrFragment(w, r, http.StatusOK, platformPage(state), platformMain(state))
 }
 

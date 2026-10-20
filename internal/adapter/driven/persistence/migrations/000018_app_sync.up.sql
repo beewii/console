@@ -16,7 +16,8 @@ CREATE TABLE app_tenant_sync (
     attempted_at timestamptz NOT NULL,
     synced_at    timestamptz,
     error_code   text CHECK (error_code ~ '^[a-z0-9_]{1,64}$'),
-    -- Every application hostname ever sent for the tenant, so that a slug
+    -- Every application hostname the syncer was about to send for the
+    -- tenant, recorded before the write so none is ever missed, so that a slug
     -- change can suspend the previous ones: the contract has no domain list.
     hostnames    text[] NOT NULL DEFAULT '{}',
     PRIMARY KEY (app_id, tenant_id)

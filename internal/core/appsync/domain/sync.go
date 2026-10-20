@@ -107,8 +107,10 @@ type Hosts struct {
 // hostnames have all been deleted is suspended too: the console keeps no
 // trace of a deleted domain's status, so it cannot tell a suspended one from
 // an active one, and removing the last hostname removes the tenant's host. A
-// tenant that never had a console hostname keeps an active host. Every
-// previous hostname is suspended. Identities are never sent: members are
+// tenant that never had a console hostname keeps an active host. A deleted
+// tenant's host is suspended before its purge can erase the hostnames sent,
+// so a purged UUID provisioned again under another slug finds its old host
+// suspended. Every previous hostname is suspended. Identities are never sent: members are
 // linked by verified email (decision D5).
 func Plan(snapshot TenantSnapshot, app App, hosts Hosts) []Write {
 	tenant := tenantPath(snapshot.ID)
@@ -116,7 +118,8 @@ func Plan(snapshot TenantSnapshot, app App, hosts Hosts) []Write {
 
 	host := TenantHostname(snapshot.Slug, app)
 	domainStatus := ResourceActive
-	if (len(snapshot.DomainStatuses) > 0 && !slices.Contains(snapshot.DomainStatuses, ResourceActive)) ||
+	if snapshot.Status == "deleted" ||
+		(len(snapshot.DomainStatuses) > 0 && !slices.Contains(snapshot.DomainStatuses, ResourceActive)) ||
 		(len(snapshot.DomainStatuses) == 0 && snapshot.HadConsoleDomain) {
 		domainStatus = ResourceSuspended
 	}
@@ -270,6 +273,13 @@ func AppWide(err error) bool {
 func Conflict(err error) bool {
 	var requestErr *RequestError
 	return errors.As(err, &requestErr) && requestErr.Status == http.StatusConflict && requestErr.Code == "conflict"
+}
+
+// ParentMissing reports a write refused because its parent is not stored in
+// the application, such as a membership whose team was refused.
+func ParentMissing(err error) bool {
+	var requestErr *RequestError
+	return errors.As(err, &requestErr) && requestErr.Code == "parent_not_found"
 }
 
 // Transient reports whether a failed call may succeed unchanged later: no

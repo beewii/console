@@ -74,20 +74,32 @@ func TestPlanOrdersParentsAndActiveOwnersFirst(t *testing.T) {
 
 func TestPlanDomainStatus(t *testing.T) {
 	for name, tt := range map[string]struct {
+		tenant  string
 		console []string
 		want    string
 	}{
-		"no console domain":      {nil, "active"},
-		"one active":             {[]string{"suspended", "active"}, "active"},
-		"all suspended":          {[]string{"suspended", "suspended"}, "suspended"},
-		"deleted tenant, active": {[]string{"active"}, "active"},
+		"no console domain":               {"active", nil, "active"},
+		"one active":                      {"active", []string{"suspended", "active"}, "active"},
+		"all suspended":                   {"active", []string{"suspended", "suspended"}, "suspended"},
+		"suspended tenant, active domain": {"suspended", []string{"active"}, "active"},
+		"deleted tenant, active domain":   {"deleted", []string{"active"}, "suspended"},
+		"deleted tenant, no domain":       {"deleted", nil, "suspended"},
 	} {
-		writes := Plan(TenantSnapshot{ID: "t1", Slug: "acme", Status: "deleted", DomainStatuses: tt.console}, testApp, Hosts{})
+		writes := Plan(TenantSnapshot{ID: "t1", Slug: "acme", Status: tt.tenant, DomainStatuses: tt.console}, testApp, Hosts{})
 		if got := writes[1].Body["status"]; got != tt.want {
 			t.Errorf("%s: domain status = %q, want %q", name, got, tt.want)
 		}
-		if writes[0].Body["status"] != "suspended" {
-			t.Errorf("%s: a deleted tenant must be sent as suspended", name)
+		if tt.tenant != "active" && writes[0].Body["status"] != "suspended" {
+			t.Errorf("%s: a tenant that is not active must be sent as suspended", name)
+		}
+	}
+}
+
+func TestDeletedTenantSuspendsEveryHostname(t *testing.T) {
+	writes := Plan(TenantSnapshot{ID: "t1", Slug: "acme", Status: "deleted", DomainStatuses: []string{"active"}}, testApp, Hosts{Previous: []string{"old.xolo.example.com"}})
+	for _, write := range writes[1:3] {
+		if write.Body["status"] != "suspended" {
+			t.Errorf("%s = %v, want suspended", write.Path, write.Body)
 		}
 	}
 }

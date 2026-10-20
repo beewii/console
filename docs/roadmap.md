@@ -129,8 +129,14 @@ Suspending in the console suspends in every application.
   unfinished.
 - Purges waiting for a sync are left out of the purge batch, the worker warns
   about undeclared applications that still hold purges back, and rolling back
-  `000018` refuses while a suspension is undelivered. A write refused with `conflict` is retried once
-  after the tenant's other writes.
+  `000018` refuses while a suspension is undelivered.
+- A rejected write never stops the tenant's other writes. A write refused with
+  `conflict` is retried after them, in rounds while a round makes progress; a
+  `parent_not_found` that follows a rejection is taken as its consequence. The
+  first rejection is recorded and stale suspensions are still sent.
+- A deleted tenant's application hostnames are suspended before its purge, so
+  a purged UUID provisioned again under another slug finds its old host
+  suspended.
 - The contract has no domain list, so `app_tenant_sync.hostnames` keeps every
   hostname sent: a slug change suspends the previous ones.
   `tenant_domain_history`, filled by a trigger on `tenant_domains`, records

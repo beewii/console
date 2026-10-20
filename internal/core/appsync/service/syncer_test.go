@@ -927,3 +927,52 @@ func TestMissingParentListMeansNothingHeld(t *testing.T) {
 		t.Fatalf("resources = %v, %v", resources, err)
 	}
 }
+
+func TestConflictingTeamAndItsMembershipDoNotHoldBackRevocations(t *testing.T) {
+	snapshot := tenant("a")
+	snapshot.Organizations = []domain.Organization{{ID: "o1", Slug: "home", Name: "Home", Status: "active"}}
+	snapshot.Memberships = []domain.Membership{{OrganizationID: "o1", MemberID: "a-owner", Role: "owner", Status: "active"}}
+	snapshot.Teams = []domain.Team{{OrganizationID: "o1", ID: "t2", Slug: "reused", Name: "Reused", Status: "active"}}
+	snapshot.TeamMemberships = []domain.TeamMembership{{OrganizationID: "o1", TeamID: "t2", MemberID: "a-owner", Status: "active"}}
+	org := "/v1/tenants/a/organizations/o1"
+	writer := &fakeWriter{contract: "0.1.0-draft.2",
+		fail: map[string]error{
+			org + "/teams/t2":                 &domain.RequestError{Code: "conflict", Status: http.StatusConflict},
+			org + "/teams/t2/members/a-owner": &domain.RequestError{Code: "parent_not_found", Status: http.StatusNotFound},
+		},
+		held: map[string][]domain.Resource{org + "/members": {{Path: org + "/members/removed", ID: "removed", Representation: map[string]string{"role": "member", "status": "active"}}}},
+	}
+	store := &fakeStore{}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": snapshot}}, &fakeFeed{}, store, writer)
+	if err := syncer.reconcile(context.Background(), "a"); err != nil {
+		t.Fatalf("reconcile = %v, want the conflict recorded, not a retry", err)
+	}
+	if writer.bodies[org+"/members/removed"]["status"] != "suspended" {
+		t.Fatalf("removed membership was not suspended: puts = %v", writer.puts)
+	}
+	if !slices.Equal(store.records, []record{{"a", "conflict"}}) {
+		t.Fatalf("records = %v", store.records)
+	}
+}
+
+func TestRejectedWriteDoesNotStopTheRestOfThePlan(t *testing.T) {
+	snapshot := tenant("a")
+	snapshot.Members = append(snapshot.Members,
+		domain.Member{ID: "invalid", Email: "invalid@a.test", TenantRole: "member", Status: "active"},
+		domain.Member{ID: "leaving", Email: "leaving@a.test", TenantRole: "member", Status: "suspended"},
+	)
+	writer := &fakeWriter{contract: "0.1.0-draft.2", fail: map[string]error{
+		"/members/invalid": &domain.RequestError{Code: "invalid_representation", Status: http.StatusBadRequest},
+	}}
+	store := &fakeStore{}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": snapshot}}, &fakeFeed{}, store, writer)
+	if err := syncer.reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if writer.bodies["/v1/tenants/a/members/leaving"]["status"] != "suspended" {
+		t.Fatalf("a later suspension was not sent: puts = %v", writer.puts)
+	}
+	if !slices.Equal(store.records, []record{{"a", "invalid_representation"}}) {
+		t.Fatalf("records = %v", store.records)
+	}
+}

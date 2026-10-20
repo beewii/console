@@ -26,10 +26,12 @@
 // stops the pass at once and backs off, as does a failure to save the cursor; the next attempt of
 // a full pass resumes at the tenant it stopped at. A 429 is first retried in
 // place, up to five times after its Retry-After, so a tenant larger than one
-// rate-limit window still completes. A write refused with a conflict is
-// retried after the tenant's other writes, in rounds while one makes
-// progress, which lets an email move between members. Rejections are recorded
-// on the tenant and retried by the next full pass. An owner transfer combined
+// rate-limit window still completes. A rejected write never stops the
+// tenant's other writes; a write refused with a conflict is retried after them,
+// in rounds while one makes progress, which lets an email move between
+// members, and a parent_not_found that follows a rejection is taken as its
+// consequence. The first rejection is recorded on the tenant and retried by
+// the next full pass. An owner transfer combined
 // with an email move between the same two members can still be refused by an
 // application's last-owner rule; it shows as an error on the platform page and
 // converges once done in two steps in the console.

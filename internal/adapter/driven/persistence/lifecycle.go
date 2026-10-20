@@ -130,7 +130,8 @@ func (s *LifecycleStore) PurgeDue(ctx context.Context) (purged, deferred int, er
 		var removed bool
 		err := s.pool.QueryRow(ctx, `SELECT purge_resource($1,$2,$3)`, k.kind, k.tenant, k.id).Scan(&removed)
 		switch {
-		// The hook caught a sync begun after the batch was selected.
+		// purge_awaits_app_sync now holds: a sync began, or recorded an
+		// error, after the batch was selected.
 		case pgCode(err, "P7520"):
 		case err != nil:
 			failures = append(failures, fmt.Errorf("purge %s: %w", k.kind, err))

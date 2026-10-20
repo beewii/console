@@ -401,47 +401,66 @@ func (s *Syncer) consoleFailure(ctx context.Context, tenantID string, err error)
 	return err
 }
 
-// put sends writes in order. A write refused with a conflict is retried after
-// the others, in rounds while a round makes progress, because a later write of
-// the same tenant may release the value it needs, as when an email moves from
-// one member to another. A later rejection of content is most likely caused
-// by the pending conflict and reports it; a transient or application-wide
-// failure is returned as it is, so the tenant is retried.
+// put sends every write, in order, and returns the first rejection. A
+// rejected write never stops the others, so a later suspension still goes
+// out. A write refused with a conflict is retried after the others, in rounds
+// while a round makes progress, because a later write of the same tenant may
+// release the value it needs, as when an email moves from one member to
+// another; a conflict left after the rounds is reported. While a write is
+// rejected or in conflict, a parent_not_found is most likely its child and is
+// skipped. Any other transient or application-wide failure is returned at
+// once, so the tenant is retried.
 func (s *Syncer) put(ctx context.Context, writes []domain.Write) error {
+	var rejected error
 	var deferred []domain.Write
-	var conflict error
-	for _, write := range writes {
+	conflicts := map[string]error{}
+	send := func(write domain.Write) error {
 		err := s.retry(ctx, func() error { return s.client.Put(ctx, s.app, write) })
 		switch {
 		case err == nil:
+			delete(conflicts, write.Path)
 		case domain.Conflict(err):
-			deferred = append(deferred, write)
-			if conflict == nil {
-				conflict = err
+			if _, pending := conflicts[write.Path]; !pending {
+				deferred = append(deferred, write)
+				conflicts[write.Path] = err
 			}
-		case conflict != nil && !domain.Transient(err):
-			s.logger.WarnContext(ctx, "application rejection reported as the pending conflict", "code", domain.CodeOf(err))
-			return conflict
+		case !domain.Transient(err):
+			if rejected == nil {
+				rejected = err
+			} else {
+				s.logger.WarnContext(ctx, "application rejected another tenant write", "code", domain.CodeOf(err))
+			}
+		case (rejected != nil || len(conflicts) > 0) && domain.ParentMissing(err) && ctx.Err() == nil:
 		default:
+			return err
+		}
+		return nil
+	}
+	for _, write := range writes {
+		if err := send(write); err != nil {
 			return err
 		}
 	}
 	for len(deferred) > 0 {
-		var remaining []domain.Write
-		for _, write := range deferred {
-			err := s.retry(ctx, func() error { return s.client.Put(ctx, s.app, write) })
-			switch {
-			case err == nil:
-			case domain.Conflict(err):
-				remaining, conflict = append(remaining, write), err
-			default:
+		round, before := deferred, len(conflicts)
+		deferred = nil
+		for _, write := range round {
+			delete(conflicts, write.Path)
+			if err := send(write); err != nil {
 				return err
 			}
 		}
-		if len(remaining) == len(deferred) {
-			return conflict
+		if len(conflicts) == before {
+			break
 		}
-		deferred = remaining
+	}
+	if rejected != nil {
+		return rejected
+	}
+	for _, write := range writes {
+		if err, pending := conflicts[write.Path]; pending {
+			return err
+		}
 	}
 	return nil
 }

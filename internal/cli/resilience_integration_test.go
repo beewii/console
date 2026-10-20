@@ -370,12 +370,15 @@ func TestApplicationsKeepServingWhileTheConsoleIsDown(t *testing.T) {
 
 	// After a restart the pending member arrives, through the full pass every
 	// new lease starts with.
+	// A restart keeps the stored event cursor, so only a sync completed after
+	// it tells the restart's pass from the first run's.
+	restarted := databaseNow()
 	startWorker(t, cfg)
 	eventually(t, "the pending member reaches the application", func() bool {
 		member, ok := application.unit(tenantPath + "/members/" + pendingID)
 		return ok && member["email"] == "pending@resilient.test" && member["status"] == "active"
 	})
-	eventually(t, "the console observes the restart's sync", func() bool { return observed(time.Time{}) })
+	eventually(t, "the console observes the restart's sync", func() bool { return observed(restarted) })
 
 	// With the restart's full pass done, a later member can only arrive
 	// through the change feed, the full interval being an hour.

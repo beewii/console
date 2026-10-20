@@ -16,9 +16,14 @@ import (
 // report a timeout; the others are listed.
 const applicationsReadBudget = 20 * time.Second
 
+// launcherReadBudget bounds the launcher's read of the console's own sync
+// records; past it the organization page renders without the launcher.
+const launcherReadBudget = 5 * time.Second
+
 type applicationDirectory interface {
 	Overview(context.Context) []appsyncdomain.AppState
 	TenantStatuses(context.Context, []string) (map[string][]appsyncdomain.TenantAppStatus, error)
+	Launches(ctx context.Context, tenantID, tenantSlug, organizationSlug string, withSettings bool) ([]appsyncdomain.Launch, error)
 }
 
 // tenantAppLabel renders one tenant's status in one application, with the

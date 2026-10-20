@@ -16,11 +16,21 @@ import (
 )
 
 type fakeDirectory struct {
+	launches    []appsyncdomain.Launch
+	launchArgs  *[]any
+	launchError error
 	states      []appsyncdomain.AppState
 	deadline    *time.Time
 	tenantApps  map[string][]appsyncdomain.TenantAppStatus
 	statusError error
 	asked       *[]string
+}
+
+func (f fakeDirectory) Launches(_ context.Context, tenantID, tenantSlug, organizationSlug string, withSettings bool) ([]appsyncdomain.Launch, error) {
+	if f.launchArgs != nil {
+		*f.launchArgs = []any{tenantID, tenantSlug, organizationSlug, withSettings}
+	}
+	return f.launches, f.launchError
 }
 
 func (f fakeDirectory) TenantStatuses(_ context.Context, tenantIDs []string) (map[string][]appsyncdomain.TenantAppStatus, error) {

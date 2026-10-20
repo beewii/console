@@ -1,6 +1,7 @@
 package httpadapter
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -72,6 +73,20 @@ func (h *handler) organization(w http.ResponseWriter, r *http.Request) {
 		Administrative: actorFromRequest(r).TenantRole.Permits(tenantdomain.PermissionManageOrganizations),
 		CanManage:      access.Role.Permits(tenantdomain.PermissionManageOrganizationMembers),
 		CanManageTeams: h.teamConsole != nil && access.Role.Permits(tenantdomain.PermissionManageTeams),
+	}
+	// Application URLs derive from the tenant slug, which only a tenant host
+	// resolves; the shared base origin keeps the plain landing page. A failed
+	// read leaves the rest of the organization page usable.
+	if h.applications != nil && tenant.Slug != "" {
+		ctx, cancel := context.WithTimeout(r.Context(), launcherReadBudget)
+		launches, err := h.applications.Launches(ctx, tenant.ID, tenant.Slug, access.Organization.Slug, state.Administrative)
+		cancel()
+		if err != nil {
+			h.logger.ErrorContext(r.Context(), "read application launcher", "error", err)
+			state.LauncherUnavailable = true
+		} else {
+			state.Launches = launches
+		}
 	}
 	h.renderPageOrFragment(w, r, http.StatusOK, organizationPage(state), organizationMain(state))
 }

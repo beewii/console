@@ -332,6 +332,8 @@ func TestPlatformFormDocumentsAndNoJavaScriptFallback(t *testing.T) {
 		`id="initial-organization-help"`,
 		`aria-describedby="initial-organization-help"`,
 		`Every tenant starts with a Home organization. The first owner receives owner access to it.`,
+		`aria-describedby="tenant-domain-help"`,
+		`Defaults to <span class="font-mono">&lt;slug&gt;.app.localhost</span>.`,
 	} {
 		if !strings.Contains(full.Body.String(), content) {
 			t.Fatalf("full document missing %q", content)
@@ -348,6 +350,9 @@ func TestPlatformFormDocumentsAndNoJavaScriptFallback(t *testing.T) {
 	}
 	if !strings.Contains(fragment.Body.String(), `aria-describedby="initial-organization-help"`) {
 		t.Fatal("fragment missing initial organization help association")
+	}
+	if !strings.Contains(fragment.Body.String(), `&lt;slug&gt;.app.localhost`) {
+		t.Fatal("fragment missing default tenant domain")
 	}
 
 	form := url.Values{

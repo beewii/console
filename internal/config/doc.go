@@ -34,6 +34,9 @@
 // The applications page applies its own shorter overall budget; the range stays
 // wider for outbound provisioning. Declared applications are validated in every
 // mode because outbound provisioning runs in both.
+// LaunchPath defaults to / and must be an absolute path; SettingsLinks entries
+// are label=path with a 1 to 40 character label and an absolute path whose only
+// placeholder is {organization}.
 // AppSyncPollInterval (2s, 100ms to one minute) paces the worker's change-feed
 // reads; AppSyncFullInterval (5m, one minute to 24 hours) paces full passes and
 // must exceed the poll interval. These application sync settings are validated

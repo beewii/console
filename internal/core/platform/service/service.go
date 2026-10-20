@@ -41,6 +41,13 @@ func (s *Service) CreateTenant(ctx context.Context, actor domain.Actor, input do
 	if err != nil {
 		return domain.Tenant{}, err
 	}
+	// A tenant without an explicit console domain gets <slug>.<shared host>,
+	// so it always has a tenant host for sign-in and the application launcher.
+	if input.Domain == "" && s.reservedHostname != "" {
+		if input.Domain, err = domain.NormalizeHostname(input.Slug + "." + s.reservedHostname); err != nil {
+			return domain.Tenant{}, err
+		}
+	}
 	if input.Domain != "" && input.Domain == s.reservedHostname {
 		return domain.Tenant{}, &domain.ValidationError{Field: "domain", Message: "is reserved by the shared application origin"}
 	}

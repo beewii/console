@@ -20,7 +20,14 @@ type App struct {
 	PublicURL       string
 	HealthPath      string
 	OwnershipPath   string
+	// LaunchPath and SettingsLinks drive the launcher; see Launches.
+	LaunchPath    string
+	SettingsLinks []SettingsLink
 }
+
+// SettingsLink is a deep link into an application's settings. Path may
+// contain {organization}, replaced by the organization slug.
+type SettingsLink struct{ Label, Path string }
 
 type Manifest struct {
 	Name, Version, ContractVersion string

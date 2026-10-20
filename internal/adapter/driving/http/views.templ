@@ -4,7 +4,9 @@ import (
 	"time"
 
 	"github.com/templui/templui/v2/components"
+	"github.com/templui/templui/v2/components/badge"
 	"github.com/templui/templui/v2/components/button"
+	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
@@ -76,8 +78,13 @@ templ organizationMain(state organizationState) {
 		@applicationHeader(state.Administrative)
 		<main id="main-content" class="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-16">
 			<div class="max-w-2xl">
-				<h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">Set up your application</h1>
-				<p class="mt-3 text-base leading-7 text-zinc-600">You are working in { state.Access.Organization.Name } as { string(state.Access.Role) }. Install the pinned tools and verify the baseline before adding product code.</p>
+				if state.Launches != nil || state.LauncherUnavailable {
+					<h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">{ state.Access.Organization.Name }</h1>
+					<p class="mt-3 text-base leading-7 text-zinc-600">You are working as { string(state.Access.Role) }. Open an application below; it starts in a new tab.</p>
+				} else {
+					<h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">Set up your application</h1>
+					<p class="mt-3 text-base leading-7 text-zinc-600">You are working in { state.Access.Organization.Name } as { string(state.Access.Role) }. Install the pinned tools and verify the baseline before adding product code.</p>
+				}
 				if state.CanManage {
 					<p class="mt-3 text-sm"><a class="underline underline-offset-4" href={ "/o/" + state.Access.Organization.Slug + "/members" }>Manage members</a></p>
 				}
@@ -85,13 +92,56 @@ templ organizationMain(state organizationState) {
 					<p class="mt-3 text-sm"><a class="underline underline-offset-4" href={ "/o/" + state.Access.Organization.Slug + "/teams" }>Manage teams</a></p>
 				}
 			</div>
-			<ol aria-label="Application setup" class="mt-10 border-y border-zinc-200">
-				@setupStep("1", "Install dependencies", "make setup", "Creates the local environment file and installs the pinned Go and Node dependencies.")
-				@setupStep("2", "Verify the baseline", "make verify", "Runs integration tests, generation, static analysis, vulnerability checks, tests, and the build.")
-				@setupStep("3", "Start development", "make dev", "Starts PostgreSQL, Mailpit, provisioning, the asset pipeline, and the application server.")
-			</ol>
+			if state.LauncherUnavailable {
+				<p role="status" class="mt-10 text-sm text-zinc-600">Applications are unavailable right now. Reload the page in a moment.</p>
+			} else if state.Launches != nil {
+				@applicationLauncher(state.Launches)
+			} else {
+				<ol aria-label="Application setup" class="mt-10 border-y border-zinc-200">
+					@setupStep("1", "Install dependencies", "make setup", "Creates the local environment file and installs the pinned Go and Node dependencies.")
+					@setupStep("2", "Verify the baseline", "make verify", "Runs integration tests, generation, static analysis, vulnerability checks, tests, and the build.")
+					@setupStep("3", "Start development", "make dev", "Starts PostgreSQL, Mailpit, provisioning, the asset pipeline, and the application server.")
+				</ol>
+			}
 		</main>
 	</div>
+}
+
+// applicationLauncher lists the tenant's applications. Each opens in a new
+// tab on the tenant host; the console is not involved afterwards.
+templ applicationLauncher(launches []appsyncdomain.Launch) {
+	<section aria-labelledby="launcher-title" class="mt-10">
+		<h2 id="launcher-title" class="text-lg font-semibold">Applications</h2>
+		if len(launches) == 0 {
+			<p class="mt-3 text-sm text-zinc-600">No application is available for this tenant.</p>
+		} else {
+			<ul class="mt-4 grid gap-4 sm:grid-cols-2">
+				for _, launch := range launches {
+					<li class="rounded-lg border border-zinc-200 bg-white p-5">
+						<div class="flex items-center justify-between gap-3">
+							<h3 class="font-semibold">{ launch.Name }</h3>
+							@badge.Badge(badge.Props{Variant: launchVariant(launch)}) { { launchStatus(launch) } }
+						</div>
+						if launch.URL != "" {
+							<p class="mt-4"><a href={ templ.SafeURL(launch.URL) } target="_blank" rel="noopener noreferrer" class="text-sm font-medium underline underline-offset-4">Open { launch.Name }<span class="sr-only"> (opens in a new tab)</span></a></p>
+							if len(launch.Settings) > 0 {
+								<p class="mt-3 text-sm text-zinc-600">Settings:</p>
+								<ul class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+									for _, link := range launch.Settings {
+										<li><a href={ templ.SafeURL(link.URL) } target="_blank" rel="noopener noreferrer" class="underline underline-offset-4">{ link.Label }<span class="sr-only"> in { launch.Name } (opens in a new tab)</span></a></li>
+									}
+								</ul>
+							}
+						} else if launch.Status.State == appsyncdomain.SyncError {
+							<p class="mt-4 text-sm text-zinc-600">Setup failed in this application. Your platform administrator can see why.</p>
+						} else {
+							<p class="mt-4 text-sm text-zinc-600">Being prepared for this tenant. Reload in a few seconds.</p>
+						}
+					</li>
+				}
+			</ul>
+		}
+	</section>
 }
 
 templ setupStep(number, title, command, description string) {

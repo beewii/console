@@ -23,7 +23,7 @@ templ platformMain(state platformState) {
 				<form method="post" action="/platform/tenants" hx-boost="false" aria-describedby="initial-organization-help" class="mt-4 grid gap-4 border border-zinc-200 bg-white p-4 sm:grid-cols-2">
 					<label class="text-sm font-medium">Name<input class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2" name="name" required maxlength="200"/></label>
 					<label class="text-sm font-medium">Slug<input class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2" name="slug" required maxlength="63" pattern="[a-z0-9]+(?:-[a-z0-9]+)*"/></label>
-					<label class="text-sm font-medium">Domain (optional)<input class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2" name="domain" maxlength="253"/></label>
+					<div><label class="text-sm font-medium">Domain (optional)<input class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2" name="domain" maxlength="253" aria-describedby="tenant-domain-help"/></label><p id="tenant-domain-help" class="mt-1 text-xs text-zinc-600">Defaults to <span class="font-mono">{ "<slug>." + state.SharedHostname }</span>.</p></div>
 					<label class="text-sm font-medium">First owner email<input class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2" type="email" name="owner_email" required maxlength="320"/></label>
 					<div class="sm:col-span-2">@button.Button(button.Props{Type:button.TypeSubmit}) { Create tenant }</div>
 				</form>

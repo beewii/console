@@ -257,9 +257,11 @@ Outcome: proof of the out-of-band argument without a demo stack.
   provisions a tenant; with the worker stopped, a member added in the console
   stays pending while the application keeps its state; after restart the
   member is provisioned from the change feed.
-- Differences from the plan: the test, in `internal/cli` and part of
-  `make test-integration`, also proves that a later member arrives through the
-  change feed alone (the full interval is an hour), that the console's own
+- Differences from the plan: a new lease always starts with a full pass, so
+  the pending member arrives through the restart's full pass; the change feed
+  is proven by a later member added once that pass is observed, the full
+  interval being an hour. The test, in `internal/cli` and part of
+  `make test-integration`, also proves that the console's own
   writes are not taken for drift and that a change made in the application is
   flagged and reconciled. The worker is stopped only once its last sync is
   observed: request IDs are kept in memory, so events left unread at a stop

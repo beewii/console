@@ -15,6 +15,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -54,7 +55,7 @@ func (a *coveredApplication) unit(path string) (map[string]string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	body, ok := a.units[path]
-	return body, ok
+	return maps.Clone(body), ok
 }
 
 // change applies a write and publishes its event when it changes something.
@@ -154,22 +155,34 @@ func (a *coveredApplication) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // client certificate, and writes the files the worker loads.
 func certificates(t *testing.T) (serverTLS *tls.Config, certFile, keyFile, caFile string) {
 	t.Helper()
-	caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	caTemplate := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "resilience CA"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
 	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ca, _ := x509.ParseCertificate(caDER)
+	ca, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
 	issue := func(serial int64, template *x509.Certificate) (tls.Certificate, []byte, []byte) {
-		key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
 		template.SerialNumber = big.NewInt(serial)
 		template.NotBefore, template.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
 		der, err := x509.CreateCertificate(rand.Reader, template, ca, &key.PublicKey, caKey)
 		if err != nil {
 			t.Fatal(err)
 		}
-		keyDER, _ := x509.MarshalPKCS8PrivateKey(key)
+		keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
 		return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 	}
 	server, _, _ := issue(2, &x509.Certificate{IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
@@ -209,24 +222,27 @@ func eventually(t *testing.T, what string, condition func() bool) {
 }
 
 // startWorker runs the application sync worker of the console until the
-// returned function stops it and waits for it to return.
+// returned function, also registered as a cleanup, stops it and waits for it
+// to return.
 func startWorker(t *testing.T, cfg config.Config) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- appSyncWorker(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
-	return func() {
+	stop = sync.OnceFunc(func() {
 		cancel()
 		if err := <-done; err != nil {
 			t.Errorf("worker returned %v", err)
 		}
-	}
+	})
+	t.Cleanup(stop)
+	return stop
 }
 
 // TestApplicationsKeepServingWhileTheConsoleIsDown proves the out-of-band
 // argument end to end: the worker provisions a tenant, the application keeps
 // its state while the worker is stopped and a member added meanwhile stays
-// pending, and after a restart the member arrives. A later change then reaches
+// pending, and the restart's full pass delivers that member. A later change reaches
 // the application through the change feed alone, the console's own writes are
 // never taken for drift, and a change made in the application is.
 func TestApplicationsKeepServingWhileTheConsoleIsDown(t *testing.T) {
@@ -242,9 +258,12 @@ func TestApplicationsKeepServingWhileTheConsoleIsDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Rolling back migration 000004 is refused once tenants exist.
 	t.Cleanup(func() {
 		for _, statement := range []string{`DELETE FROM team_memberships`, `DELETE FROM teams`, `DELETE FROM tenancy_events`, `DELETE FROM organization_memberships`, `DELETE FROM organizations`, `DELETE FROM users`, `DELETE FROM tenant_domains`, `DELETE FROM tenants`, `DELETE FROM app_sync_cursors`, `DELETE FROM app_event_cursors`} {
-			_, _ = owner.Exec(context.Background(), statement)
+			if _, err := owner.Exec(context.Background(), statement); err != nil {
+				t.Errorf("%s: %v", statement, err)
+			}
 		}
 		owner.Close()
 		if _, err := persistence.Migrate(context.Background(), databaseURL, persistence.MigrationDownAll); err != nil {
@@ -303,7 +322,7 @@ func TestApplicationsKeepServingWhileTheConsoleIsDown(t *testing.T) {
 	// sync, completed after since and after the last observation restart.
 	observed := func(since time.Time) bool {
 		var ready bool
-		err := provisioner.QueryRow(ctx, `SELECT s.completed_at > greatest(c.restarted_at, $2) AND c.observed_until > s.completed_at
+		err := provisioner.QueryRow(ctx, `SELECT coalesce(s.completed_at > greatest(c.restarted_at, $2) AND c.observed_until > s.completed_at, false)
 			FROM app_tenant_sync s JOIN app_event_cursors c USING (app_id) WHERE s.app_id = 'covered' AND s.tenant_id = $1`, tenantID, since).Scan(&ready)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			t.Fatalf("read observation progress: %v", err)
@@ -349,9 +368,9 @@ func TestApplicationsKeepServingWhileTheConsoleIsDown(t *testing.T) {
 		t.Fatalf("the application lost its tenant while the console was down: %v", tenant)
 	}
 
-	// After a restart the pending member arrives.
-	stop = startWorker(t, cfg)
-	defer stop()
+	// After a restart the pending member arrives, through the full pass every
+	// new lease starts with.
+	startWorker(t, cfg)
 	eventually(t, "the pending member reaches the application", func() bool {
 		member, ok := application.unit(tenantPath + "/members/" + pendingID)
 		return ok && member["email"] == "pending@resilient.test" && member["status"] == "active"

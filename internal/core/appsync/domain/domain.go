@@ -23,6 +23,8 @@ type App struct {
 	// LaunchPath and SettingsLinks drive the launcher; see Launches.
 	LaunchPath    string
 	SettingsLinks []SettingsLink
+	// SupportReads are the settings the support view reads; see SupportRead.
+	SupportReads []SupportRead
 }
 
 // SettingsLink is a deep link into an application's settings. Path may

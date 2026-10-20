@@ -1,6 +1,6 @@
 # Roadmap: the control plane by functional slice
 
-Status: plan, 2026-10-19. Slices 0 to 4 are implemented.
+Status: plan, 2026-10-19. Slices 0 to 5 are implemented.
 
 This plan brings the control-plane capabilities of [Vision](vision.md) into the
 console. `../demo/console-demo` (`docs/demo.md`, slices 2, 3, 6, 8 and 10) is
@@ -240,6 +240,14 @@ application, sync errors, health and readable settings, without any content.
   `GET /v1/tenants/{id}`, member count, and the application reads its manifest
   declares (for Xolo, quotas and alerts). Spend stays absent (D4).
 - Check: page tests prove no content field is rendered.
+- Differences from the plan: the minimal manifest declares no reads, so each
+  application's readable settings are declared in configuration,
+  `CONSOLE_APP_<ID>_SUPPORT_READS=label=path|field|...`. A path must contain
+  `{tenant}` and may contain `{organization}`; only the named fields' scalar
+  values are shown. The tenant's representation is reduced to slug, name and
+  status, and members are counted from their status alone. The no-content
+  guarantee is enforced where values leave the App Covenant adapter, and the
+  page tests render exactly those values.
 
 ## Slice 6: resilience (0.5 day)
 

@@ -47,7 +47,7 @@ templ platformMain(state platformState) {
 						<tbody>
 							for _, tenant := range state.Tenants {
 								<tr class="border-b border-zinc-200 align-top">
-									<td class="py-4 pr-4"><span class="font-medium">{ tenant.Name }</span><br/><span class="text-zinc-600">{ tenant.Slug } &middot; { string(tenant.Status) }</span></td>
+									<td class="py-4 pr-4"><a href={ templ.SafeURL("/platform/tenants/" + tenant.ID) } class="font-medium underline underline-offset-4">{ tenant.Name }</a><br/><span class="text-zinc-600">{ tenant.Slug } &middot; { string(tenant.Status) }</span></td>
 									<td class="py-4 pr-4">
 										if tenant.Domain == "" {
 											<span class="text-zinc-500">None</span>

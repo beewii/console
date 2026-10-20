@@ -10,11 +10,29 @@ import (
 )
 
 type fakeReader struct {
-	manifests map[string]domain.Manifest
-	health    map[string]error
-	ownership map[string]map[string]string
-	ownerErr  map[string]error
-	block     map[string]bool
+	manifests   map[string]domain.Manifest
+	health      map[string]error
+	ownership   map[string]map[string]string
+	ownerErr    map[string]error
+	block       map[string]bool
+	tenants     map[string]domain.RemoteTenant
+	tenantErr   error
+	lists       map[string][]domain.Resource
+	settings    map[string]domain.SettingRows
+	settingsErr map[string]error
+}
+
+func (f fakeReader) Tenant(_ context.Context, app domain.App, _ string) (domain.RemoteTenant, bool, error) {
+	tenant, ok := f.tenants[app.ID]
+	return tenant, ok, f.tenantErr
+}
+
+func (f fakeReader) ListPage(_ context.Context, _ domain.App, collection domain.Collection, _ string) (domain.ListPage, error) {
+	return domain.ListPage{Resources: f.lists[collection.Path]}, nil
+}
+
+func (f fakeReader) Settings(_ context.Context, _ domain.App, path string, _ []string) (domain.SettingRows, error) {
+	return f.settings[path], f.settingsErr[path]
 }
 
 func (f fakeReader) Manifest(ctx context.Context, app domain.App) (domain.Manifest, error) {

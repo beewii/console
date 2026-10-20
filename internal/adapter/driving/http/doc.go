@@ -43,6 +43,11 @@
 // admin:platform permission. Tenant/domain mutations check their own resource;
 // bootstrap requires all five resource families to be local. Views hide forms
 // using the same policy as the corresponding route, including HTMX fragments.
+// /platform/tenants/{tenantID} is the read-only support view of one tenant:
+// per application, its reachability, sync status, the tenant as the
+// application holds it, member counts and the declared support reads, read
+// within the same 20-second budget. It renders only the values the directory
+// returns, which never include content, and has no form.
 // /platform/applications lists the declared applications (Options.Applications)
 // as the directory reads them on each request, within a 20-second budget below
 // the server write timeout; nothing is stored, and a nil directory renders the

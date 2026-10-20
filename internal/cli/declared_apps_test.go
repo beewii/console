@@ -14,12 +14,13 @@ import (
 
 func TestDeclaredAppsKeepDeclarationOrderAndFields(t *testing.T) {
 	apps := declaredApps([]config.Application{
-		{ID: "xolo", Name: "Xolo", ProvisioningURL: "https://xolo.internal:8443", PublicURL: "https://xolo.example.com", HealthPath: "/v1/xolo/healthz", OwnershipPath: "/v1/xolo/ownership", LaunchPath: "/usage", SettingsLinks: []string{"Quotas=/orgs/{organization}/admin/quota"}},
+		{ID: "xolo", Name: "Xolo", ProvisioningURL: "https://xolo.internal:8443", PublicURL: "https://xolo.example.com", HealthPath: "/v1/xolo/healthz", OwnershipPath: "/v1/xolo/ownership", LaunchPath: "/usage", SettingsLinks: []string{"Quotas=/orgs/{organization}/admin/quota"}, SupportReads: []string{"Quotas=/v1/xolo/tenants/{tenant}/quotas|scope|currency"}},
 		{ID: "chat", Name: "chat", ProvisioningURL: "https://chat.internal:8443", PublicURL: "https://chat.example.com", LaunchPath: "/"},
 	})
 	want := []appsyncdomain.App{
-		{ID: "xolo", Name: "Xolo", ProvisioningURL: "https://xolo.internal:8443", PublicURL: "https://xolo.example.com", HealthPath: "/v1/xolo/healthz", OwnershipPath: "/v1/xolo/ownership", LaunchPath: "/usage", SettingsLinks: []appsyncdomain.SettingsLink{{Label: "Quotas", Path: "/orgs/{organization}/admin/quota"}}},
-		{ID: "chat", Name: "chat", ProvisioningURL: "https://chat.internal:8443", PublicURL: "https://chat.example.com", LaunchPath: "/", SettingsLinks: []appsyncdomain.SettingsLink{}},
+		{ID: "xolo", Name: "Xolo", ProvisioningURL: "https://xolo.internal:8443", PublicURL: "https://xolo.example.com", HealthPath: "/v1/xolo/healthz", OwnershipPath: "/v1/xolo/ownership", LaunchPath: "/usage", SettingsLinks: []appsyncdomain.SettingsLink{{Label: "Quotas", Path: "/orgs/{organization}/admin/quota"}},
+			SupportReads: []appsyncdomain.SupportRead{{Label: "Quotas", Path: "/v1/xolo/tenants/{tenant}/quotas", Fields: []string{"scope", "currency"}}}},
+		{ID: "chat", Name: "chat", ProvisioningURL: "https://chat.internal:8443", PublicURL: "https://chat.example.com", LaunchPath: "/", SettingsLinks: []appsyncdomain.SettingsLink{}, SupportReads: []appsyncdomain.SupportRead{}},
 	}
 	if !reflect.DeepEqual(apps, want) {
 		t.Fatalf("apps = %+v", apps)

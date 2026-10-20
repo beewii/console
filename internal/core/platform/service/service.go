@@ -33,6 +33,23 @@ func (s *Service) ListTenants(ctx context.Context, actor domain.Actor) ([]domain
 	}
 	return items, nil
 }
+
+// Tenant reads one tenant for the platform's support view.
+func (s *Service) Tenant(ctx context.Context, actor domain.Actor, tenantID string) (domain.Tenant, error) {
+	if err := domain.Authorize(actor); err != nil {
+		return domain.Tenant{}, err
+	}
+	tenantID, err := domain.NormalizeID(tenantID)
+	if err != nil {
+		return domain.Tenant{}, err
+	}
+	item, err := s.store.Tenant(ctx, tenantID)
+	if err != nil {
+		return domain.Tenant{}, fmt.Errorf("read platform tenant: %w", err)
+	}
+	return item, nil
+}
+
 func (s *Service) CreateTenant(ctx context.Context, actor domain.Actor, input domain.CreateTenant) (domain.Tenant, error) {
 	if err := domain.Authorize(actor); err != nil {
 		return domain.Tenant{}, err

@@ -17,6 +17,15 @@ type AppReader interface {
 	Health(context.Context, domain.App) error
 	// Ownership maps each resource family to its write authority.
 	Ownership(context.Context, domain.App) (map[string]string, error)
+	// Tenant reads the application's representation of a tenant; found is
+	// false when the application does not hold it.
+	Tenant(ctx context.Context, app domain.App, tenantID string) (tenant domain.RemoteTenant, found bool, err error)
+	// ListPage reads one page of a collection, the first when cursor is
+	// empty.
+	ListPage(ctx context.Context, app domain.App, collection domain.Collection, cursor string) (domain.ListPage, error)
+	// Settings reads the rows of a support read's resolved path, keeping only
+	// the named fields, as scalar values.
+	Settings(ctx context.Context, app domain.App, path string, fields []string) (domain.SettingRows, error)
 }
 
 // AppWriter applies idempotent writes to an application and reads back the

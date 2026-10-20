@@ -481,3 +481,71 @@ func TestEventFailures(t *testing.T) {
 		t.Fatalf("empty captured cursor: %v", err)
 	}
 }
+
+var _ driven.AppReader = (*Client)(nil)
+
+func TestTenantKeepsOnlySlugNameAndStatus(t *testing.T) {
+	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/tenants/"+memberA {
+			_, _ = w.Write([]byte(`{"slug":"acme","name":"Acme\u0007 Corp","status":"active","secret_note":"never shown"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"code":"not_found"}}`))
+	}), authority{})
+	tenant, found, err := client.Tenant(context.Background(), app, memberA)
+	if err != nil || !found || tenant != (domain.RemoteTenant{Slug: "acme", Name: "Acme Corp", Status: "active"}) {
+		t.Fatalf("tenant = %+v %v %v", tenant, found, err)
+	}
+	if _, found, err := client.Tenant(context.Background(), app, memberB); err != nil || found {
+		t.Fatalf("missing tenant found=%v err=%v", found, err)
+	}
+}
+
+func TestSettingsShowOnlyNamedScalarFields(t *testing.T) {
+	queries := make(chan string, 2)
+	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries <- r.URL.RawQuery
+		if r.URL.Query().Get("cursor") == "" {
+			_, _ = w.Write([]byte(`{"items":[{"key":{},"representation":{"scope":"tenant","monthly_budget":120.5,"daily_budget":null,"cascade":true,"rules":{"a":1},"description":"private note"}}],"next_cursor":"p2"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[{"representation":{"scope":"` + strings.Repeat("x", 200) + `"}}],"next_cursor":null}`))
+	}), authority{})
+	rows, err := client.Settings(context.Background(), app, "/v1/xolo/tenants/t/quotas?view=all", []string{"scope", "monthly_budget", "daily_budget", "cascade", "rules", "missing"})
+	if err != nil || len(rows.Rows) != 2 || rows.Truncated {
+		t.Fatalf("rows = %+v %v", rows, err)
+	}
+	first := rows.Rows[0]
+	want := []domain.Field{{Name: "scope", Value: "tenant"}, {Name: "monthly_budget", Value: "120.5"}, {Name: "daily_budget", Value: "none"}, {Name: "cascade", Value: "true"}, {Name: "rules", Value: "(structured)"}, {Name: "missing", Value: ""}}
+	for i := range want {
+		if first[i] != want[i] {
+			t.Errorf("field %d = %+v, want %+v", i, first[i], want[i])
+		}
+	}
+	for _, field := range first {
+		if strings.Contains(field.Value, "private note") {
+			t.Fatal("an unnamed field was shown")
+		}
+	}
+	if long := rows.Rows[1][0].Value; len(long) != maxDisplayRunes+3 || !strings.HasSuffix(long, "...") {
+		t.Fatalf("long value = %d characters", len(long))
+	}
+	if first, second := <-queries, <-queries; first != "view=all&limit=100" || second != "view=all&cursor=p2&limit=100" {
+		t.Fatalf("queries = %q, %q", first, second)
+	}
+}
+
+func TestSettingsBounds(t *testing.T) {
+	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		items := make([]string, listPageSize)
+		for i := range items {
+			items[i] = `{"representation":{"scope":"tenant"}}`
+		}
+		_, _ = w.Write([]byte(`{"items":[` + strings.Join(items, ",") + `],"next_cursor":"p` + r.URL.Query().Get("cursor") + `x"}`))
+	}), authority{})
+	rows, err := client.Settings(context.Background(), app, "/v1/xolo/tenants/t/quotas", []string{"scope"})
+	if err != nil || !rows.Truncated || len(rows.Rows) != maxSettingRows {
+		t.Fatalf("rows = %d truncated=%v %v", len(rows.Rows), rows.Truncated, err)
+	}
+}

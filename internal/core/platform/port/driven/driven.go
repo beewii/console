@@ -9,6 +9,8 @@ import (
 
 type Store interface {
 	ListTenants(context.Context) ([]domain.Tenant, error)
+	// Tenant returns domain.ErrNotFound for an unknown tenant.
+	Tenant(ctx context.Context, tenantID string) (domain.Tenant, error)
 	CreateTenant(context.Context, domain.Actor, domain.CreateTenant) (domain.Tenant, error)
 	SetTenantStatus(context.Context, domain.Actor, string, domain.Status) error
 	SetDomainStatus(context.Context, domain.Actor, string, string, domain.Status) error

@@ -523,41 +523,47 @@ func TestLoadWithoutApplicationsNeedsNoCertificates(t *testing.T) {
 
 func TestLoadRejectsInvalidApplications(t *testing.T) {
 	tests := map[string]map[string]string{
-		"ID pattern":                   {"APPS": "Chat"},
-		"ID length":                    {"APPS": "abcdefghijklmnopq"},
-		"duplicate ID":                 {"APPS": "chat,xolo,chat"},
-		"too many":                     {"APPS": "a,b,c,d,e,f,g,h,i"},
-		"missing certificate":          {"APPSYNC_CLIENT_CERT_FILE": ""},
-		"missing key":                  {"APPSYNC_CLIENT_KEY_FILE": " "},
-		"missing CA":                   {"APPSYNC_CA_FILE": ""},
-		"short timeout":                {"APPSYNC_TIMEOUT": "999ms"},
-		"long timeout":                 {"APPSYNC_TIMEOUT": "61s"},
-		"short poll":                   {"APPSYNC_POLL_INTERVAL": "99ms"},
-		"long poll":                    {"APPSYNC_POLL_INTERVAL": "61s"},
-		"short full pass":              {"APPSYNC_FULL_INTERVAL": "59s"},
-		"long full pass":               {"APPSYNC_FULL_INTERVAL": "25h"},
-		"full pass not above poll":     {"APPSYNC_POLL_INTERVAL": "1m", "APPSYNC_FULL_INTERVAL": "1m"},
-		"name control character":       {"APP_CHAT_NAME": "Chat\napp"},
-		"missing provisioning URL":     {"APP_CHAT_PROVISIONING_URL": ""},
-		"http provisioning URL":        {"APP_CHAT_PROVISIONING_URL": "http://localhost:18443"},
-		"provisioning URL path":        {"APP_CHAT_PROVISIONING_URL": "https://localhost:18443/v1"},
-		"provisioning URL credentials": {"APP_CHAT_PROVISIONING_URL": "https://user:pass@localhost:18443"},
-		"missing public URL":           {"APP_XOLO_PUBLIC_URL": ""},
-		"public URL path":              {"APP_XOLO_PUBLIC_URL": "http://xolo.localhost:13002/app"},
-		"public URL query":             {"APP_XOLO_PUBLIC_URL": "http://xolo.localhost:13002?x=1"},
-		"public URL scheme":            {"APP_XOLO_PUBLIC_URL": "ftp://xolo.localhost"},
-		"public URL IP address":        {"APP_XOLO_PUBLIC_URL": "http://127.0.0.1:13002"},
-		"public URL console host":      {"APP_XOLO_PUBLIC_URL": "http://CONSOLE.localhost:13002"},
-		"relative health path":         {"APP_CHAT_HEALTH_PATH": "health"},
-		"network health path":          {"APP_CHAT_HEALTH_PATH": "//evil.example/health"},
-		"health path fragment":         {"APP_CHAT_HEALTH_PATH": "/health#x"},
-		"absolute ownership URL":       {"APP_XOLO_OWNERSHIP_PATH": "https://evil.example/v1/xolo/ownership"},
-		"relative launch path":         {"APP_XOLO_LAUNCH_PATH": "usage"},
-		"empty launch path":            {"APP_XOLO_LAUNCH_PATH": " "},
-		"settings without label":       {"APP_XOLO_SETTINGS_LINKS": "/orgs/{organization}/admin/quota"},
-		"settings unknown placeholder": {"APP_XOLO_SETTINGS_LINKS": "Quota=/orgs/{tenant}/admin/quota"},
-		"settings absolute URL":        {"APP_XOLO_SETTINGS_LINKS": "Quota=https://evil.example/quota"},
-		"settings network path":        {"APP_XOLO_SETTINGS_LINKS": "Quota=//evil.example/quota"},
+		"ID pattern":                       {"APPS": "Chat"},
+		"ID length":                        {"APPS": "abcdefghijklmnopq"},
+		"duplicate ID":                     {"APPS": "chat,xolo,chat"},
+		"too many":                         {"APPS": "a,b,c,d,e,f,g,h,i"},
+		"missing certificate":              {"APPSYNC_CLIENT_CERT_FILE": ""},
+		"missing key":                      {"APPSYNC_CLIENT_KEY_FILE": " "},
+		"missing CA":                       {"APPSYNC_CA_FILE": ""},
+		"short timeout":                    {"APPSYNC_TIMEOUT": "999ms"},
+		"long timeout":                     {"APPSYNC_TIMEOUT": "61s"},
+		"short poll":                       {"APPSYNC_POLL_INTERVAL": "99ms"},
+		"long poll":                        {"APPSYNC_POLL_INTERVAL": "61s"},
+		"short full pass":                  {"APPSYNC_FULL_INTERVAL": "59s"},
+		"long full pass":                   {"APPSYNC_FULL_INTERVAL": "25h"},
+		"full pass not above poll":         {"APPSYNC_POLL_INTERVAL": "1m", "APPSYNC_FULL_INTERVAL": "1m"},
+		"name control character":           {"APP_CHAT_NAME": "Chat\napp"},
+		"missing provisioning URL":         {"APP_CHAT_PROVISIONING_URL": ""},
+		"http provisioning URL":            {"APP_CHAT_PROVISIONING_URL": "http://localhost:18443"},
+		"provisioning URL path":            {"APP_CHAT_PROVISIONING_URL": "https://localhost:18443/v1"},
+		"provisioning URL credentials":     {"APP_CHAT_PROVISIONING_URL": "https://user:pass@localhost:18443"},
+		"missing public URL":               {"APP_XOLO_PUBLIC_URL": ""},
+		"public URL path":                  {"APP_XOLO_PUBLIC_URL": "http://xolo.localhost:13002/app"},
+		"public URL query":                 {"APP_XOLO_PUBLIC_URL": "http://xolo.localhost:13002?x=1"},
+		"public URL scheme":                {"APP_XOLO_PUBLIC_URL": "ftp://xolo.localhost"},
+		"public URL IP address":            {"APP_XOLO_PUBLIC_URL": "http://127.0.0.1:13002"},
+		"public URL console host":          {"APP_XOLO_PUBLIC_URL": "http://CONSOLE.localhost:13002"},
+		"relative health path":             {"APP_CHAT_HEALTH_PATH": "health"},
+		"network health path":              {"APP_CHAT_HEALTH_PATH": "//evil.example/health"},
+		"health path fragment":             {"APP_CHAT_HEALTH_PATH": "/health#x"},
+		"absolute ownership URL":           {"APP_XOLO_OWNERSHIP_PATH": "https://evil.example/v1/xolo/ownership"},
+		"relative launch path":             {"APP_XOLO_LAUNCH_PATH": "usage"},
+		"empty launch path":                {"APP_XOLO_LAUNCH_PATH": " "},
+		"settings without label":           {"APP_XOLO_SETTINGS_LINKS": "/orgs/{organization}/admin/quota"},
+		"settings unknown placeholder":     {"APP_XOLO_SETTINGS_LINKS": "Quota=/orgs/{tenant}/admin/quota"},
+		"settings absolute URL":            {"APP_XOLO_SETTINGS_LINKS": "Quota=https://evil.example/quota"},
+		"settings network path":            {"APP_XOLO_SETTINGS_LINKS": "Quota=//evil.example/quota"},
+		"support read without tenant":      {"APP_XOLO_SUPPORT_READS": "Quotas=/v1/xolo/quotas|scope"},
+		"support read unknown placeholder": {"APP_XOLO_SUPPORT_READS": "Quotas=/v1/xolo/tenants/{tenant}/{user}|scope"},
+		"support read absolute URL":        {"APP_XOLO_SUPPORT_READS": "Quotas=https://evil.example/{tenant}|scope"},
+		"support read without fields":      {"APP_XOLO_SUPPORT_READS": "Quotas=/v1/xolo/tenants/{tenant}/quotas"},
+		"support read bad field":           {"APP_XOLO_SUPPORT_READS": "Quotas=/v1/xolo/tenants/{tenant}/quotas|Scope"},
+		"support read too many fields":     {"APP_XOLO_SUPPORT_READS": "Quotas=/v1/xolo/tenants/{tenant}/quotas|a|b|c|d|e|f|g|h|i|j|k|l|m"},
 	}
 	for name, overrides := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -596,5 +602,22 @@ func TestLoadLauncherSettings(t *testing.T) {
 	links, err := xolo.ParsedSettingsLinks()
 	if err != nil || xolo.LaunchPath != "/usage" || len(links) != 2 || links[1] != (SettingsLink{Label: "Quotas", Path: "/orgs/{organization}/admin/quota"}) {
 		t.Fatalf("launch=%q links=%+v err=%v", xolo.LaunchPath, links, err)
+	}
+}
+
+func TestLoadSupportReads(t *testing.T) {
+	values := validApplicationEnvironment()
+	values["APP_XOLO_SUPPORT_READS"] = "Quotas=/v1/xolo/tenants/{tenant}/quotas|scope|currency|monthly_budget, Alerts = /v1/xolo/tenants/{tenant}/organizations/{organization}/alerts | name | enabled"
+	setEnvironment(t, values)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	reads, err := cfg.Applications[1].ParsedSupportReads()
+	if err != nil || len(reads) != 2 {
+		t.Fatalf("reads = %+v, %v", reads, err)
+	}
+	if !reflect.DeepEqual(reads[1], SupportRead{Label: "Alerts", Path: "/v1/xolo/tenants/{tenant}/organizations/{organization}/alerts", Fields: []string{"name", "enabled"}}) {
+		t.Fatalf("alerts = %+v", reads[1])
 	}
 }

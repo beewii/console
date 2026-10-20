@@ -81,4 +81,10 @@
 // changed nothing. The horizon only covers what the application has published:
 // an event held behind one of its unsettled lower sequences may arrive after a
 // tenant is ready.
+//
+// Support reads one tenant's state in every application for the platform's
+// support view: reachability, the tenant's representation reduced to slug,
+// name and status, its member count by status, and the support reads an
+// application is declared with, each showing only its named fields' scalar
+// values. Every read is tenant-scoped, bounded and read-only.
 package appsync

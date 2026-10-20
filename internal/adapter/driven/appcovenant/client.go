@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/beewii/console/internal/core/appsync/domain"
 )
@@ -199,6 +200,132 @@ func (c *Client) Events(ctx context.Context, app domain.App, cursor string) (dom
 		page.Events = append(page.Events, event)
 	}
 	return page, nil
+}
+
+// Tenant reads the application's representation of a tenant and keeps its
+// slug, name and status only. A missing tenant is reported as not found.
+func (c *Client) Tenant(ctx context.Context, app domain.App, tenantID string) (domain.RemoteTenant, bool, error) {
+	var body struct {
+		Slug   string `json:"slug"`
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	}
+	err := c.get(ctx, app, "/v1/tenants/"+url.PathEscape(tenantID), &body)
+	var requestErr *domain.RequestError
+	if errors.As(err, &requestErr) && requestErr.Status == http.StatusNotFound {
+		return domain.RemoteTenant{}, false, nil
+	}
+	if err != nil {
+		return domain.RemoteTenant{}, false, err
+	}
+	if body.Status == "" {
+		return domain.RemoteTenant{}, false, &domain.RequestError{Code: "invalid_response"}
+	}
+	return domain.RemoteTenant{Slug: displayValue(body.Slug), Name: displayValue(body.Name), Status: displayValue(body.Status)}, true, nil
+}
+
+const (
+	// maxSettingRows and maxSettingPages bound what one support read shows.
+	maxSettingRows  = 200
+	maxSettingPages = 5
+	// maxDisplayRunes bounds one shown value.
+	maxDisplayRunes = 120
+)
+
+// Settings reads a support read's collection, following its cursors within
+// bounds, and keeps the named fields of each item's representation only.
+// Strings are cleaned of control characters and shortened, numbers and
+// booleans are shown as written, null as "none", and an object or array as
+// "(structured)", never its content. A missing field is empty.
+func (c *Client) Settings(ctx context.Context, app domain.App, path string, fields []string) (domain.SettingRows, error) {
+	var result domain.SettingRows
+	cursor := ""
+	for range maxSettingPages {
+		target := path
+		query := url.Values{"limit": {strconv.Itoa(listPageSize)}}
+		if cursor != "" {
+			query.Set("cursor", cursor)
+		}
+		separator := "?"
+		if strings.Contains(target, "?") {
+			separator = "&"
+		}
+		var body struct {
+			Items *[]struct {
+				Representation map[string]json.RawMessage `json:"representation"`
+			} `json:"items"`
+			NextCursor *string `json:"next_cursor"`
+		}
+		if err := c.get(ctx, app, target+separator+query.Encode(), &body); err != nil {
+			return domain.SettingRows{}, err
+		}
+		if body.Items == nil {
+			return domain.SettingRows{}, &domain.RequestError{Code: "invalid_response"}
+		}
+		for _, item := range *body.Items {
+			if len(result.Rows) == maxSettingRows {
+				result.Truncated = true
+				return result, nil
+			}
+			row := make([]domain.Field, len(fields))
+			for i, field := range fields {
+				row[i] = domain.Field{Name: field, Value: scalarValue(item.Representation[field])}
+			}
+			result.Rows = append(result.Rows, row)
+		}
+		if body.NextCursor == nil {
+			return result, nil
+		}
+		if *body.NextCursor == "" || *body.NextCursor == cursor {
+			return domain.SettingRows{}, &domain.RequestError{Code: "invalid_response"}
+		}
+		cursor = *body.NextCursor
+	}
+	result.Truncated = true
+	return result, nil
+}
+
+// scalarValue renders one JSON value of a representation for display.
+func scalarValue(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	switch {
+	case trimmed == "":
+		return ""
+	case trimmed == "null":
+		return "none"
+	case trimmed[0] == '{' || trimmed[0] == '[':
+		return "(structured)"
+	case trimmed[0] == '"':
+		var value string
+		if json.Unmarshal(raw, &value) != nil {
+			return ""
+		}
+		return displayValue(value)
+	default:
+		var value json.Number
+		if trimmed == "true" || trimmed == "false" {
+			return trimmed
+		}
+		if json.Unmarshal(raw, &value) != nil {
+			return ""
+		}
+		return value.String()
+	}
+}
+
+// displayValue drops control characters and shortens a value an application
+// returned before it is shown.
+func displayValue(value string) string {
+	value = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, value)
+	if runes := []rune(value); len(runes) > maxDisplayRunes {
+		return string(runes[:maxDisplayRunes]) + "..."
+	}
+	return value
 }
 
 // validCursor bounds an opaque cursor before it is stored and sent back.

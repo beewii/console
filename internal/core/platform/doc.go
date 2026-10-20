@@ -10,6 +10,7 @@
 // first account, organization and membership in the same transaction; request
 // IDs connect their facts without exposing the actor in the publication data.
 // Deleted tenants remain visible without mutation actions until scheduled purge.
+// Tenant reads one tenant for the platform's support view.
 // The provisioning lifecycle owns deletion and export acknowledgement; platform
 // status changes never reactivate a resource pending deletion.
 package platform

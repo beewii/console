@@ -170,7 +170,12 @@ func declaredApps(applications []config.Application) []appsyncdomain.App {
 		for _, link := range parsed {
 			links = append(links, appsyncdomain.SettingsLink{Label: link.Label, Path: link.Path})
 		}
-		apps = append(apps, appsyncdomain.App{ID: app.ID, Name: app.Name, ProvisioningURL: app.ProvisioningURL, PublicURL: app.PublicURL, HealthPath: app.HealthPath, OwnershipPath: app.OwnershipPath, LaunchPath: app.LaunchPath, SettingsLinks: links})
+		parsedReads, _ := app.ParsedSupportReads()
+		reads := make([]appsyncdomain.SupportRead, 0, len(parsedReads))
+		for _, read := range parsedReads {
+			reads = append(reads, appsyncdomain.SupportRead{Label: read.Label, Path: read.Path, Fields: read.Fields})
+		}
+		apps = append(apps, appsyncdomain.App{ID: app.ID, Name: app.Name, ProvisioningURL: app.ProvisioningURL, PublicURL: app.PublicURL, HealthPath: app.HealthPath, OwnershipPath: app.OwnershipPath, LaunchPath: app.LaunchPath, SettingsLinks: links, SupportReads: reads})
 	}
 	return apps
 }

@@ -24,6 +24,7 @@ type applicationDirectory interface {
 	Overview(context.Context) []appsyncdomain.AppState
 	TenantStatuses(context.Context, []string) (map[string][]appsyncdomain.TenantAppStatus, error)
 	Launches(ctx context.Context, tenantID, tenantSlug, organizationSlug string, withSettings bool) ([]appsyncdomain.Launch, error)
+	Support(ctx context.Context, tenantID string) ([]appsyncdomain.TenantSupport, error)
 }
 
 // tenantAppLabel renders one tenant's status in one application, with the

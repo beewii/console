@@ -11,6 +11,7 @@ import (
 
 type platformManager interface {
 	ListTenants(context.Context, platformdomain.Actor) ([]platformdomain.Tenant, error)
+	Tenant(context.Context, platformdomain.Actor, string) (platformdomain.Tenant, error)
 	CreateTenant(context.Context, platformdomain.Actor, platformdomain.CreateTenant) (platformdomain.Tenant, error)
 	SetTenantStatus(context.Context, platformdomain.Actor, string, platformdomain.Status) error
 	SetDomainStatus(context.Context, platformdomain.Actor, string, string, platformdomain.Status) error

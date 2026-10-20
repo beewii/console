@@ -8,6 +8,13 @@
 // invalid_response, plus the HTTP status and a Retry-After delay in seconds.
 // Errors never carry URLs, response bodies or credentials.
 //
+// Tenant reads GET /v1/tenants/{id} and keeps slug, name and status only.
+// Settings reads a support read's collection within 5 pages and 200 rows and
+// keeps the named fields as display values: cleaned, shortened strings,
+// numbers and booleans as written, null as "none", and "(structured)" in
+// place of any object or array. Nothing else of a representation leaves the
+// adapter.
+//
 // Put sends the caller's request ID as X-Request-ID when it has the contract's
 // syntax, a random one otherwise. EventCursor captures the end of the event
 // feed; Events reads one page after a cursor and keeps each event's type,

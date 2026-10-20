@@ -34,6 +34,9 @@
 // The applications page applies its own shorter overall budget; the range stays
 // wider for outbound provisioning. Declared applications are validated in every
 // mode because outbound provisioning runs in both.
+// SupportReads entries are label=path|field|... with a 1 to 40 character
+// label, an absolute path that must contain {tenant} and whose only other
+// placeholder is {organization}, and 1 to 12 lowercase field names.
 // LaunchPath defaults to / and must be an absolute path; SettingsLinks entries
 // are label=path with a 1 to 40 character label and an absolute path whose only
 // placeholder is {organization}.

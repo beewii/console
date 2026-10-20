@@ -324,14 +324,16 @@ func (s *Syncer) checkManifest(ctx context.Context) error {
 }
 
 // reconcile sends a whole tenant, then suspends what the application still
-// holds but the console removed. It records that the application may hold the
-// tenant before reading the snapshot, so a child deleted after the snapshot
-// cannot be purged before its suspension is sent. A rejected call, including
-// a 401 or 403 of a misconfigured certificate, is recorded and the tenant is
-// skipped until the next full pass, at most one full interval later; its
-// purges keep waiting until then. A transient failure is recorded and
-// returned, and the tenant is retried on its own backoff. A failed list
-// leaves the tenant's stale suspensions for the retry.
+// holds but the console no longer declares. It records that the application
+// may hold the tenant before reading the snapshot, so a child deleted after
+// the snapshot cannot be purged before its suspension is sent. A rejected
+// call, including a 401 or 403 of a misconfigured certificate, is recorded
+// and the tenant is skipped until the next full pass, at most one full
+// interval later; its purges keep waiting until then. Stale suspensions are
+// still sent after a rejected write, so one refused resource never holds back
+// the tenant's revocations. A transient failure is recorded and returned, and
+// the tenant is retried on its own backoff. A console failure before any
+// write is recorded as console_error.
 func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 	sent, found, err := s.store.BeginTenant(ctx, s.app.ID, tenantID, s.now())
 	if err != nil {
@@ -345,20 +347,23 @@ func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read tenant snapshot: %w", err)
+		return s.consoleFailure(ctx, tenantID, fmt.Errorf("read tenant snapshot: %w", err))
 	}
 	host := domain.TenantHostname(snapshot.Slug, s.app)
 	if found, err = s.store.AddHostname(ctx, s.app.ID, tenantID, host); err != nil {
-		return fmt.Errorf("record tenant hostname: %w", err)
+		return s.consoleFailure(ctx, tenantID, fmt.Errorf("record tenant hostname: %w", err))
 	}
 	if !found {
 		return nil
 	}
 	err = s.put(ctx, domain.Plan(snapshot, s.app, domain.Hosts{Previous: sent}))
-	if err == nil {
-		var held []domain.Resource
-		if held, err = s.held(ctx, snapshot); err == nil {
-			err = s.put(ctx, domain.Stale(snapshot, s.app, held))
+	if err == nil || !domain.Transient(err) {
+		held, staleErr := s.held(ctx, snapshot)
+		if staleErr == nil {
+			staleErr = s.put(ctx, domain.Stale(snapshot, s.app, held))
+		}
+		if staleErr != nil && (err == nil || domain.Transient(staleErr)) {
+			err = staleErr
 		}
 	}
 	outcome := domain.TenantSync{AppID: s.app.ID, TenantID: tenantID, AttemptedAt: s.now()}
@@ -381,6 +386,19 @@ func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 		return fmt.Errorf("record tenant sync: %w", err)
 	}
 	return nil
+}
+
+// consoleFailure records a failure of the console itself, so the platform page
+// stops showing an older success, and returns it for a retry.
+func (s *Syncer) consoleFailure(ctx context.Context, tenantID string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	outcome := domain.TenantSync{AppID: s.app.ID, TenantID: tenantID, AttemptedAt: s.now(), ErrorCode: "console_error"}
+	if recordErr := s.store.RecordTenant(ctx, outcome); recordErr != nil {
+		return errors.Join(err, fmt.Errorf("record tenant sync: %w", recordErr))
+	}
+	return err
 }
 
 // put sends writes in order. A write refused with a conflict is retried after
@@ -458,6 +476,12 @@ func (s *Syncer) list(ctx context.Context, collection domain.Collection) ([]doma
 			page, callErr = s.client.ListPage(ctx, s.app, collection, cursor)
 			return callErr
 		})
+		var requestErr *domain.RequestError
+		if cursor == "" && errors.As(err, &requestErr) && requestErr.Status == http.StatusNotFound {
+			// No parent, such as a tenant the application never received:
+			// nothing is held below it.
+			return nil, nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -474,26 +498,44 @@ func (s *Syncer) list(ctx context.Context, collection domain.Collection) ([]doma
 	return nil, &domain.RequestError{Code: "response_too_large"}
 }
 
-// held lists the memberships, teams and team memberships the application
-// holds below the tenant's organizations, including teams only it still has.
+// held lists what the application holds below the tenant: its organizations
+// and members, and the memberships, teams and team memberships of every
+// organization the snapshot or the application has, so a purged tenant's
+// previous incarnation is found when its UUID comes back.
 func (s *Syncer) held(ctx context.Context, snapshot domain.TenantSnapshot) ([]domain.Resource, error) {
-	var held []domain.Resource
+	organizations, err := s.list(ctx, domain.OrganizationCollection(snapshot.ID))
+	if err != nil {
+		return nil, err
+	}
+	members, err := s.list(ctx, domain.MemberCollection(snapshot.ID))
+	if err != nil {
+		return nil, err
+	}
+	held := append(slices.Clone(organizations), members...)
+	organizationIDs := make([]string, 0, len(snapshot.Organizations)+len(organizations))
 	for _, organization := range snapshot.Organizations {
-		memberships, err := s.list(ctx, domain.MembershipCollection(snapshot.ID, organization.ID))
+		organizationIDs = append(organizationIDs, organization.ID)
+	}
+	for _, organization := range organizations {
+		organizationIDs = append(organizationIDs, organization.ID)
+	}
+	slices.Sort(organizationIDs)
+	for _, organizationID := range slices.Compact(organizationIDs) {
+		memberships, err := s.list(ctx, domain.MembershipCollection(snapshot.ID, organizationID))
 		if err != nil {
 			return nil, err
 		}
-		teams, err := s.list(ctx, domain.TeamCollection(snapshot.ID, organization.ID))
+		teams, err := s.list(ctx, domain.TeamCollection(snapshot.ID, organizationID))
 		if err != nil {
 			return nil, err
 		}
 		held = append(append(held, memberships...), teams...)
 		for _, team := range teams {
-			members, err := s.list(ctx, domain.TeamMembershipCollection(snapshot.ID, organization.ID, team.ID))
+			teamMembers, err := s.list(ctx, domain.TeamMembershipCollection(snapshot.ID, organizationID, team.ID))
 			if err != nil {
 				return nil, err
 			}
-			held = append(held, members...)
+			held = append(held, teamMembers...)
 		}
 	}
 	return held, nil

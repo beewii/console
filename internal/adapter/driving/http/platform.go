@@ -19,10 +19,11 @@ type platformManager interface {
 type platformState struct {
 	Tenants                                  []platformdomain.Tenant
 	Create, TenantsWritable, DomainsWritable bool
-	// Applications is set when applications are declared and their statuses
-	// were read into TenantApps. StatusUnavailable reports that they could not
-	// be read, as opposed to a tenant never synced.
-	Applications      bool
+	// ApplicationColumn shows the sync status column: applications are
+	// declared and their statuses were read into TenantApps.
+	// StatusUnavailable reports that they could not be read, as opposed to a
+	// tenant never synced.
+	ApplicationColumn bool
 	TenantApps        map[string][]appsyncdomain.TenantAppStatus
 	StatusUnavailable bool
 }
@@ -74,7 +75,7 @@ func (h *handler) platformOverview(w http.ResponseWriter, r *http.Request) {
 			h.logger.WarnContext(r.Context(), "read tenant application status", "error", err)
 		}
 		// Without statuses the column would only say Unknown; the notice says why.
-		state.Applications, state.TenantApps, state.StatusUnavailable = err == nil, statuses, err != nil
+		state.ApplicationColumn, state.TenantApps, state.StatusUnavailable = err == nil, statuses, err != nil
 	}
 	h.renderPageOrFragment(w, r, http.StatusOK, platformPage(state), platformMain(state))
 }

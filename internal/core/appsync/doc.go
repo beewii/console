@@ -10,10 +10,13 @@
 // idempotent whole-tenant PUTs planned by domain.Plan: parents first, active
 // owners first, teams last, suspension instead of removal, never an identity.
 // The console deletes organization memberships, teams and team memberships as
-// rows, so after the plan the Syncer lists those collections in the
-// application and suspends every active item the console no longer declares
-// (domain.Stale); organizations and members are never removed before their
-// deleted status has been sent. The Syncer follows the change feed between
+// rows, and a purged tenant's UUID may come back, so after the plan the Syncer
+// lists the tenant's organizations and members and the child collections of
+// every organization either side has, and suspends every active item the
+// console no longer declares (domain.Stale), even when a write of the plan was
+// rejected; a list whose parent is missing holds nothing. Organizations and
+// members are never removed before their deleted status has been sent. A
+// console failure before any write is recorded as console_error. The Syncer follows the change feed between
 // full passes and only checkpoints after every touched tenant was handled.
 // A transient failure of one tenant is recorded and the tenant is retried on
 // its own backoff, from 2s to 60s and honoring Retry-After, by the following

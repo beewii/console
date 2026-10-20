@@ -375,3 +375,22 @@ func TestListPageRejectsInvalidPages(t *testing.T) {
 		})
 	}
 }
+
+func TestListPageKeepsPresentOptionalFields(t *testing.T) {
+	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[` +
+			`{"key":{"member_id":"` + memberA + `"},"representation":{"email":"a@x.test","display_name":"A","tenant_role":"owner","status":"active"}},` +
+			`{"key":{"member_id":"` + memberB + `"},"representation":{"email":"b@x.test","tenant_role":"member","status":"active"}}` +
+			`],"next_cursor":null}`))
+	}), authority{})
+	page, err := client.ListPage(context.Background(), app, domain.MemberCollection("t"), "")
+	if err != nil || len(page.Resources) != 2 {
+		t.Fatalf("page = %+v, %v", page, err)
+	}
+	if page.Resources[0].Representation["display_name"] != "A" || len(page.Resources[0].Representation) != 4 {
+		t.Fatalf("first = %v", page.Resources[0].Representation)
+	}
+	if _, present := page.Resources[1].Representation["display_name"]; present || len(page.Resources[1].Representation) != 3 {
+		t.Fatalf("second = %v", page.Resources[1].Representation)
+	}
+}

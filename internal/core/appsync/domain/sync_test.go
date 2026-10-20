@@ -177,6 +177,8 @@ func TestCollections(t *testing.T) {
 	}{
 		{MembershipCollection("t1", "o1"), Collection{Path: "/v1/tenants/t1/organizations/o1/members", KeyField: "member_id", Fields: []string{"role", "status"}}},
 		{TeamCollection("t1", "o1"), Collection{Path: "/v1/tenants/t1/organizations/o1/teams", KeyField: "team_id", Fields: []string{"slug", "name", "status"}}},
+		{OrganizationCollection("t1"), Collection{Path: "/v1/tenants/t1/organizations", KeyField: "organization_id", Fields: []string{"slug", "name", "status"}}},
+		{MemberCollection("t1"), Collection{Path: "/v1/tenants/t1/members", KeyField: "member_id", Fields: []string{"email", "tenant_role", "status"}, Optional: []string{"display_name"}}},
 		{TeamMembershipCollection("t1", "o1", "team1"), Collection{Path: "/v1/tenants/t1/organizations/o1/teams/team1/members", KeyField: "member_id", Fields: []string{"status"}}},
 	} {
 		if fmt.Sprintf("%+v", tt.got) != fmt.Sprintf("%+v", tt.want) {

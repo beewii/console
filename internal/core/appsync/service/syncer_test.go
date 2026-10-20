@@ -386,7 +386,7 @@ func TestContentErrorsSkipTheTenantInsteadOfBlockingTheApplication(t *testing.T)
 	if _, err := syncer.incremental(context.Background()); err != nil {
 		t.Fatalf("error = %v", err)
 	}
-	if store.cursor != 2 || !slices.Equal(store.records, []record{{"a", "invalid_response"}, {"b", ""}}) {
+	if store.cursor != 2 || !slices.Equal(store.records, []record{{"a", "invalid_response"}, {"b", "invalid_response"}}) {
 		t.Fatalf("cursor=%d records=%v", store.cursor, store.records)
 	}
 }
@@ -827,7 +827,7 @@ func TestConsoleErrorOnOneTenantDoesNotStopTheApplication(t *testing.T) {
 	if _, err := syncer.incremental(context.Background()); err != nil {
 		t.Fatalf("error = %v", err)
 	}
-	if store.cursor != 2 || !slices.Equal(store.records, []record{{"a", ""}, {"c", ""}}) {
+	if store.cursor != 2 || !slices.Equal(store.records, []record{{"a", ""}, {"b", "console_error"}, {"c", ""}}) {
 		t.Fatalf("cursor=%d records=%v", store.cursor, store.records)
 	}
 	if _, retried := syncer.retries["b"]; !retried {
@@ -861,5 +861,69 @@ func TestTenantCreatedDuringAnInterruptedPassIsSyncedFromTheFeed(t *testing.T) {
 	}
 	if store.cursor != 8 || store.records[len(store.records)-1] != (record{"a", ""}) {
 		t.Fatalf("cursor=%d records=%v", store.cursor, store.records)
+	}
+}
+
+func TestStaleSuspensionsAreSentDespiteARejectedWrite(t *testing.T) {
+	snapshot := tenant("a")
+	snapshot.Organizations = []domain.Organization{{ID: "o1", Slug: "home", Name: "Home", Status: "active"}}
+	snapshot.Teams = []domain.Team{{OrganizationID: "o1", ID: "t2", Slug: "reused", Name: "Reused", Status: "active"}}
+	org := "/v1/tenants/a/organizations/o1"
+	writer := &fakeWriter{contract: "0.1.0-draft.2",
+		fail: map[string]error{org + "/teams/t2": &domain.RequestError{Code: "conflict", Status: http.StatusConflict}},
+		held: map[string][]domain.Resource{org + "/members": {{Path: org + "/members/removed", ID: "removed", Representation: map[string]string{"role": "member", "status": "active"}}}},
+	}
+	store := &fakeStore{}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": snapshot}}, &fakeFeed{}, store, writer)
+	if err := syncer.reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if writer.bodies[org+"/members/removed"]["status"] != "suspended" {
+		t.Fatalf("removed membership was not suspended: puts = %v", writer.puts)
+	}
+	if !slices.Equal(store.records, []record{{"a", "conflict"}}) {
+		t.Fatalf("records = %v, want the original rejection", store.records)
+	}
+}
+
+func TestReusedTenantUUIDSuspendsThePreviousIncarnation(t *testing.T) {
+	tenantPath := "/v1/tenants/a"
+	old := tenantPath + "/organizations/old"
+	writer := &fakeWriter{contract: "0.1.0-draft.2", held: map[string][]domain.Resource{
+		tenantPath + "/organizations": {{Path: old, ID: "old", Representation: map[string]string{"slug": "legacy", "name": "Legacy", "status": "active"}}},
+		tenantPath + "/members": {
+			{Path: tenantPath + "/members/a-owner", ID: "a-owner", Representation: map[string]string{"email": "owner@a.test", "tenant_role": "owner", "status": "active"}},
+			{Path: tenantPath + "/members/ghost", ID: "ghost", Representation: map[string]string{"email": "ghost@a.test", "display_name": "Ghost", "tenant_role": "owner", "status": "active"}},
+		},
+		old + "/members": {{Path: old + "/members/ghost", ID: "ghost", Representation: map[string]string{"role": "owner", "status": "active"}}},
+	}}
+	store := &fakeStore{}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, store, writer)
+	if err := syncer.reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{old, tenantPath + "/members/ghost", old + "/members/ghost"} {
+		if writer.bodies[path]["status"] != "suspended" {
+			t.Errorf("%s = %v, want suspended", path, writer.bodies[path])
+		}
+	}
+	if body := writer.bodies[tenantPath+"/members/ghost"]; body["email"] != "ghost@a.test" || body["display_name"] != "Ghost" {
+		t.Errorf("ghost body = %v, want its representation kept", body)
+	}
+	if writer.bodies[tenantPath+"/members/a-owner"]["status"] != "active" {
+		t.Errorf("declared owner = %v", writer.bodies[tenantPath+"/members/a-owner"])
+	}
+}
+
+type missingParentWriter struct{ fakeWriter }
+
+func (*missingParentWriter) ListPage(context.Context, domain.App, domain.Collection, string) (domain.ListPage, error) {
+	return domain.ListPage{}, &domain.RequestError{Code: "parent_not_found", Status: http.StatusNotFound}
+}
+
+func TestMissingParentListMeansNothingHeld(t *testing.T) {
+	syncer := newTestSyncer(t, fakeDesired{}, &fakeFeed{}, &fakeStore{}, &missingParentWriter{})
+	if resources, err := syncer.list(context.Background(), domain.OrganizationCollection("t")); err != nil || resources != nil {
+		t.Fatalf("resources = %v, %v", resources, err)
 	}
 }

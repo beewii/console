@@ -170,14 +170,26 @@ func sent(status string) string {
 func activeOwner(role, status string) bool { return role == "owner" && status == ResourceActive }
 
 // Collection is a child list of an application. The console deletes
-// organization memberships, teams and team memberships as rows, so a snapshot
-// cannot show them; the syncer lists these collections to find what an
-// application still holds. KeyField names the item key that completes a unit
-// path. Fields are the contract's PUT fields; an application's extension
-// fields are never read, so they are never written back.
+// organization memberships, teams and team memberships as rows, and a purged
+// tenant's UUID may be provisioned again, so a snapshot cannot show what an
+// application still holds; the syncer lists these collections to find it.
+// KeyField names the item key that completes a unit path. Fields are the
+// contract's required PUT fields and Optional its optional ones; an
+// application's extension fields are never read, so never written back.
 type Collection struct {
 	Path, KeyField string
 	Fields         []string
+	Optional       []string
+}
+
+// OrganizationCollection lists the organizations of one tenant.
+func OrganizationCollection(tenantID string) Collection {
+	return Collection{Path: tenantPath(tenantID) + "/organizations", KeyField: "organization_id", Fields: []string{"slug", "name", "status"}}
+}
+
+// MemberCollection lists the members of one tenant.
+func MemberCollection(tenantID string) Collection {
+	return Collection{Path: tenantPath(tenantID) + "/members", KeyField: "member_id", Fields: []string{"email", "tenant_role", "status"}, Optional: []string{"display_name"}}
 }
 
 // MembershipCollection lists the memberships of one organization.
@@ -209,8 +221,9 @@ type Resource struct {
 }
 
 // Stale returns a suspension for every active resource an application holds
-// that Plan no longer declares, such as a membership removed in the console.
-// The representation is sent back unchanged except for its status.
+// that Plan no longer declares, such as a membership removed in the console or
+// an organization or member of a purged tenant whose UUID was provisioned
+// again. The representation is sent back unchanged except for its status.
 func Stale(snapshot TenantSnapshot, app App, held []Resource) []Write {
 	declared := make(map[string]struct{})
 	for _, write := range Plan(snapshot, app, Hosts{}) {

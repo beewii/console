@@ -168,9 +168,20 @@ func (c *Client) ListPage(ctx context.Context, app domain.App, collection domain
 		if !canonicalUUID.MatchString(id) {
 			return domain.ListPage{}, &domain.RequestError{Code: "invalid_response"}
 		}
-		representation := make(map[string]string, len(collection.Fields))
+		representation := make(map[string]string, len(collection.Fields)+len(collection.Optional))
 		for _, field := range collection.Fields {
 			value, ok := item.Representation[field].(string)
+			if !ok {
+				return domain.ListPage{}, &domain.RequestError{Code: "invalid_response"}
+			}
+			representation[field] = value
+		}
+		for _, field := range collection.Optional {
+			raw, present := item.Representation[field]
+			if !present {
+				continue
+			}
+			value, ok := raw.(string)
 			if !ok {
 				return domain.ListPage{}, &domain.RequestError{Code: "invalid_response"}
 			}

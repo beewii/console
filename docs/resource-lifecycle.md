@@ -151,6 +151,14 @@ poll. The platform page shows which application is behind. The worker warns
 at startup about applications that still have rows but are no longer
 declared, since their rows hold their tenants' purges back.
 
+An application that keeps rejecting a tenant, for example over a value it
+refuses, holds that tenant's purges back for as long as it rejects. The
+platform page shows `Error <code>` for it. Fix the cause in the console or in
+the application. To purge anyway, knowingly leaving the suspension
+undelivered, record the application as synced through the owner connection:
+`UPDATE app_tenant_sync SET synced_at = now(), error_code = NULL WHERE app_id
+= '<id>' AND tenant_id = '<tenant>'`.
+
 To retire an application:
 
 1. Decide whether its pending suspensions still matter. If the application

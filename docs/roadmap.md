@@ -141,6 +141,11 @@ Suspending in the console suspends in every application.
 - A tenant-level transient failure is retried on its own backoff by the
   incremental passes; the pass and the cursor go on. Only a failure of the
   whole application stops a pass.
+- Stale suspensions are sent even when a planned write is rejected. The
+  syncer also lists the tenant's organizations and members, so a purged
+  tenant whose UUID is provisioned again has its previous incarnation
+  suspended. A console failure before any write is recorded as
+  `console_error`.
 - Open: an owner transfer combined with an email move between the same two
   members may be refused by an application's last-owner rule; done in two
   steps in the console, it converges.

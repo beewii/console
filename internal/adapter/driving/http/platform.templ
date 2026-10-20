@@ -40,7 +40,7 @@ templ platformMain(state platformState) {
 				<div class="mt-4 overflow-x-auto">
 					<table class="w-full border-collapse text-left text-sm">
 						<thead><tr class="border-b border-zinc-300"><th scope="col" class="py-3 pr-4 font-medium">Tenant</th><th scope="col" class="py-3 pr-4 font-medium">Domain</th><th scope="col" class="py-3 pr-4 font-medium">Access email</th>
-							if state.Applications {
+							if state.ApplicationColumn {
 								<th scope="col" class="py-3 pr-4 font-medium">Applications</th>
 							}
 							<th scope="col" class="py-3 font-medium">Actions</th></tr></thead>
@@ -56,7 +56,7 @@ templ platformMain(state platformState) {
 										}
 									</td>
 									<td class="py-4 pr-4">{ tenant.InitialEmailStatus }</td>
-									if state.Applications {
+									if state.ApplicationColumn {
 										<td class="py-4 pr-4">
 											if statuses, ok := state.TenantApps[tenant.ID]; ok {
 												<ul>

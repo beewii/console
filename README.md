@@ -248,7 +248,8 @@ It runs a full pass at start and every `CONSOLE_APPSYNC_FULL_INTERVAL`, and
 between passes follows the change publication feed from a cursor stored per
 application (migration `000018_app_sync`). Suspension and deletion are always
 sent as `status: suspended`; a membership, team or team membership removed in
-the console is found in the application's lists and suspended there.
+the console is found in the application's lists and suspended there, as is
+the previous incarnation of a purged tenant whose UUID is provisioned again.
 Identities are never sent, and logs carry identifiers and codes, never emails.
 Network errors, `429`, `5xx` and `parent_not_found` back off from 2 to 60
 seconds; other rejections are recorded on the tenant and retried by the next

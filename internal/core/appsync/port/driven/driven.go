@@ -83,10 +83,14 @@ type SyncStore interface {
 // observations read from its feed.
 type ObservationStore interface {
 	EventCursor(ctx context.Context, appID string) (cursor string, found bool, err error)
+	// ObservationClock reads the store's time, which the sync records use.
+	ObservationClock(context.Context) (time.Time, error)
 	// ApplyEvents records the observations of one page and moves the cursor
 	// in the same transaction, so a page is never checkpointed unapplied.
-	// Observations of tenants the console does not have are dropped.
-	ApplyEvents(ctx context.Context, appID string, observations []domain.Observation, next string) error
+	// Observations of tenants the console does not have are dropped. A
+	// non-zero caughtUpAt, the store time taken before requesting a page that
+	// caught up with the feed, moves the observation horizon forward.
+	ApplyEvents(ctx context.Context, appID string, observations []domain.Observation, next string, caughtUpAt time.Time) error
 }
 
 // SyncStatusReader reads the recorded outcomes and observations of some
@@ -94,7 +98,7 @@ type ObservationStore interface {
 type SyncStatusReader interface {
 	TenantSyncs(ctx context.Context, tenantIDs []string) ([]domain.TenantSync, error)
 	TenantObservations(ctx context.Context, tenantIDs []string) ([]domain.TenantObservation, error)
-	// ObservedUntil returns, per application, when its observer last
-	// checkpointed the event feed.
+	// ObservedUntil returns, per application, its observation horizon: every
+	// event published by then has been read.
 	ObservedUntil(context.Context) (map[string]time.Time, error)
 }

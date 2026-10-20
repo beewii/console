@@ -330,10 +330,21 @@ func (s *AppSyncStore) EventCursor(ctx context.Context, appID string) (string, b
 	return cursor, true, nil
 }
 
+// ObservationClock reads the database time, so that an observation horizon
+// compares with the snapshot times of the sync records.
+func (s *AppSyncStore) ObservationClock(ctx context.Context) (time.Time, error) {
+	var now time.Time
+	if err := s.pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return time.Time{}, fmt.Errorf("read database time: %w", err)
+	}
+	return now, nil
+}
+
 // ApplyEvents records a page's observations and its next cursor in one
 // transaction. Observed and external times are the database's, comparable
-// with the snapshot times of the sync records.
-func (s *AppSyncStore) ApplyEvents(ctx context.Context, appID string, observations []appsyncdomain.Observation, next string) error {
+// with the snapshot times of the sync records. A non-zero caughtUpAt moves
+// the observation horizon forward, never back.
+func (s *AppSyncStore) ApplyEvents(ctx context.Context, appID string, observations []appsyncdomain.Observation, next string, caughtUpAt time.Time) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		for _, observation := range observations {
 			if _, err := tx.Exec(ctx, `INSERT INTO app_tenant_observation (app_id, tenant_id, last_event_type, last_event_at, observed_at, external_at)
@@ -344,8 +355,13 @@ func (s *AppSyncStore) ApplyEvents(ctx context.Context, appID string, observatio
 				return fmt.Errorf("record observation: %w", err)
 			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO app_event_cursors (app_id, cursor, updated_at) VALUES ($1, $2, now())
-			ON CONFLICT (app_id) DO UPDATE SET cursor = EXCLUDED.cursor, updated_at = EXCLUDED.updated_at`, appID, next); err != nil {
+		var horizon any
+		if !caughtUpAt.IsZero() {
+			horizon = caughtUpAt
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO app_event_cursors (app_id, cursor, updated_at, observed_until) VALUES ($1, $2, now(), $3)
+			ON CONFLICT (app_id) DO UPDATE SET cursor = EXCLUDED.cursor, updated_at = EXCLUDED.updated_at,
+				observed_until = GREATEST(app_event_cursors.observed_until, EXCLUDED.observed_until)`, appID, next, horizon); err != nil {
 			return fmt.Errorf("save event cursor: %w", err)
 		}
 		return nil
@@ -375,10 +391,10 @@ func (s *AppSyncStore) TenantObservations(ctx context.Context, tenantIDs []strin
 	return observations, nil
 }
 
-// ObservedUntil reads when each application's observer last checkpointed its
-// feed, in database time like the sync records.
+// ObservedUntil reads each application's observation horizon, in database
+// time like the sync records; an application not caught up yet is absent.
 func (s *AppSyncStore) ObservedUntil(ctx context.Context) (map[string]time.Time, error) {
-	rows, err := s.pool.Query(ctx, `SELECT app_id, updated_at FROM app_event_cursors`)
+	rows, err := s.pool.Query(ctx, `SELECT app_id, observed_until FROM app_event_cursors WHERE observed_until IS NOT NULL`)
 	if err != nil {
 		return nil, fmt.Errorf("query observation progress: %w", err)
 	}

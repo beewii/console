@@ -373,8 +373,8 @@ type TenantAppStatus struct {
 }
 
 // StatusOf turns a recorded outcome and observation into a displayed status;
-// a missing record is pending. observedUntil is when the application's
-// observer last checkpointed its feed, zero before it ever has.
+// a missing record is pending. observedUntil is the application's observation
+// horizon, zero before its observer first caught up with the feed.
 func StatusOf(app App, record TenantSync, found bool, observation TenantObservation, observedUntil time.Time) TenantAppStatus {
 	status := TenantAppStatus{AppID: app.ID, AppName: app.Name, State: SyncPending, LastEventType: observation.LastEventType, LastEventAt: observation.LastEventAt}
 	switch {
@@ -385,7 +385,7 @@ func StatusOf(app App, record TenantSync, found bool, observation TenantObservat
 		status.State, status.SyncedAt = SyncSynced, record.SyncedAt
 	}
 	status.Ready = !status.SyncedAt.IsZero() && (!observation.ObservedAt.IsZero() || observedUntil.After(status.SyncedAt))
-	status.Drift = !observation.ExternalAt.IsZero() && observation.ExternalAt.After(status.SyncedAt)
+	status.Drift = !status.SyncedAt.IsZero() && !observation.ExternalAt.IsZero() && observation.ExternalAt.After(status.SyncedAt)
 	return status
 }
 

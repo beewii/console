@@ -428,14 +428,27 @@ func TestAppSyncStoreAppliesEventPagesAtomically(t *testing.T) {
 	if err := store.ApplyEvents(ctx, "chat", []appsyncdomain.Observation{
 		{TenantID: tenant.ID, Type: "member.updated.v1", Time: at, External: true},
 		{TenantID: unknown, Type: "tenant.created.v1", Time: at},
-	}, "c1"); err != nil {
+	}, "c1", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if cursor, found, err := store.EventCursor(ctx, "chat"); err != nil || !found || cursor != "c1" {
 		t.Fatalf("event cursor = %q %v %v", cursor, found, err)
 	}
-	if until, err := appStore.ObservedUntil(ctx); err != nil || until["chat"].IsZero() {
-		t.Fatalf("observed until = %v %v", until, err)
+	if until, err := appStore.ObservedUntil(ctx); err != nil || !until["chat"].IsZero() {
+		t.Fatalf("a page that did not catch up set the horizon: %v %v", until, err)
+	}
+	horizon, err := store.ObservationClock(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyEvents(ctx, "chat", nil, "c1", horizon); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyEvents(ctx, "chat", nil, "c1", horizon.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if until, err := appStore.ObservedUntil(ctx); err != nil || !until["chat"].Equal(horizon) {
+		t.Fatalf("observed until = %v %v, want %v kept", until, err, horizon)
 	}
 	if _, _, err := appStore.EventCursor(ctx, "chat"); err == nil {
 		t.Fatal("application role read the opaque event cursor")
@@ -448,23 +461,23 @@ func TestAppSyncStoreAppliesEventPagesAtomically(t *testing.T) {
 	if first.AppID != "chat" || first.LastEventType != "member.updated.v1" || !first.LastEventAt.Equal(at) || first.ObservedAt.IsZero() || first.ExternalAt.IsZero() {
 		t.Fatalf("observation = %+v", first)
 	}
-	if err := store.ApplyEvents(ctx, "chat", []appsyncdomain.Observation{{TenantID: tenant.ID, Type: "member.created.v1", Time: at.Add(time.Minute)}}, "c2"); err != nil {
+	if err := store.ApplyEvents(ctx, "chat", []appsyncdomain.Observation{{TenantID: tenant.ID, Type: "member.created.v1", Time: at.Add(time.Minute)}}, "c2", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	observations, err = appStore.TenantObservations(ctx, []string{tenant.ID})
 	if err != nil || observations[0].LastEventType != "member.created.v1" || !observations[0].ExternalAt.Equal(first.ExternalAt) {
 		t.Fatalf("an own change must keep the last external time: %+v %v", observations, err)
 	}
-	if err := store.ApplyEvents(ctx, "chat", []appsyncdomain.Observation{{TenantID: tenant.ID, Type: "Not A Type", Time: at}}, "c3"); err == nil {
+	if err := store.ApplyEvents(ctx, "chat", []appsyncdomain.Observation{{TenantID: tenant.ID, Type: "Not A Type", Time: at}}, "c3", time.Time{}); err == nil {
 		t.Fatal("an invalid event type was stored")
 	}
 	if cursor, _, _ := store.EventCursor(ctx, "chat"); cursor != "c2" {
 		t.Fatalf("a failed page moved the cursor to %q", cursor)
 	}
-	if err := store.ApplyEvents(ctx, "chat", nil, "has space"); err == nil {
+	if err := store.ApplyEvents(ctx, "chat", nil, "has space", time.Time{}); err == nil {
 		t.Fatal("an invalid cursor was stored")
 	}
-	if err := appStore.ApplyEvents(ctx, "chat", nil, "c9"); err == nil {
+	if err := appStore.ApplyEvents(ctx, "chat", nil, "c9", time.Time{}); err == nil {
 		t.Fatal("application role wrote an event cursor")
 	}
 	cleanupTenantData(f.owner)

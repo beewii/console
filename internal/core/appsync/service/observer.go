@@ -96,7 +96,15 @@ func (s *Syncer) observeOnce(ctx context.Context) (time.Duration, error) {
 		return 0, fmt.Errorf("read event cursor: %w", err)
 	}
 	if !found {
-		return 0, s.restartObservation(ctx)
+		// Writes may have run without a cursor, so their events are lost to
+		// observation; a full pass makes up for it.
+		return 0, s.resumeObservation(ctx)
+	}
+	// Taken before the request, so a page that catches up covers every event
+	// published by then, including those of writes that finished earlier.
+	requestedAt, err := s.store.ObservationClock(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("read observation clock: %w", err)
 	}
 	var page domain.EventPage
 	err = s.retry(ctx, func() (callErr error) {
@@ -105,13 +113,17 @@ func (s *Syncer) observeOnce(ctx context.Context) (time.Duration, error) {
 	})
 	if errors.Is(err, domain.ErrCursorExpired) {
 		s.logger.WarnContext(ctx, "application event history expired; observation resumes from the current end of the feed")
-		return 0, s.restartObservation(ctx)
+		return 0, s.resumeObservation(ctx)
 	}
 	if err != nil {
 		return 0, err
 	}
+	caughtUpAt := requestedAt
+	if page.HasMore {
+		caughtUpAt = time.Time{}
+	}
 	observations := domain.Observe(page, s.sent.has)
-	if err := s.store.ApplyEvents(ctx, s.app.ID, observations, page.Next); err != nil {
+	if err := s.store.ApplyEvents(ctx, s.app.ID, observations, page.Next, caughtUpAt); err != nil {
 		return 0, fmt.Errorf("apply application events: %w", err)
 	}
 	for _, observation := range observations {
@@ -121,12 +133,27 @@ func (s *Syncer) observeOnce(ctx context.Context) (time.Duration, error) {
 		select {
 		case s.external <- observation.TenantID:
 		default:
+			s.logger.WarnContext(ctx, "too many external changes waiting; the tenant is reconciled by the next full pass", "tenant_id", observation.TenantID)
 		}
 	}
 	if page.HasMore {
 		return 0, nil
 	}
 	return s.poll, nil
+}
+
+// resumeObservation restarts from the current end of the feed after events
+// were missed, and asks the sync loop for a full pass, which reconciles
+// whatever changed meanwhile without being observed.
+func (s *Syncer) resumeObservation(ctx context.Context) error {
+	if err := s.restartObservation(ctx); err != nil {
+		return err
+	}
+	select {
+	case s.resync <- struct{}{}:
+	default:
+	}
+	return nil
 }
 
 // startObservation captures the end of the feed unless a cursor is stored.
@@ -141,7 +168,8 @@ func (s *Syncer) startObservation(ctx context.Context) error {
 	return s.restartObservation(ctx)
 }
 
-// restartObservation captures the current end of the feed as the cursor.
+// restartObservation captures the current end of the feed as the cursor. It
+// never moves the observation horizon: the events before it were not read.
 func (s *Syncer) restartObservation(ctx context.Context) error {
 	var cursor string
 	err := s.retry(ctx, func() (callErr error) {
@@ -151,23 +179,28 @@ func (s *Syncer) restartObservation(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.store.ApplyEvents(ctx, s.app.ID, nil, cursor); err != nil {
+	if err := s.store.ApplyEvents(ctx, s.app.ID, nil, cursor, time.Time{}); err != nil {
 		return fmt.Errorf("save event cursor: %w", err)
 	}
 	return nil
 }
 
 // takeExternal schedules an immediate reconciliation of the tenants changed
-// outside the console, so the drift lasts only until it succeeds.
-func (s *Syncer) takeExternal() {
+// outside the console, so the drift lasts only until it succeeds. A tenant
+// already waiting for a later retry, such as a Retry-After, keeps waiting.
+// It also reports whether the observer asked for a full pass.
+func (s *Syncer) takeExternal() (fullPass bool) {
 	for {
 		select {
 		case tenantID := <-s.external:
-			retry := s.retries[tenantID]
-			retry.due = s.now()
-			s.retries[tenantID] = retry
+			if retry, pending := s.retries[tenantID]; !pending || !retry.due.After(s.now()) {
+				retry.due = s.now()
+				s.retries[tenantID] = retry
+			}
+		case <-s.resync:
+			fullPass = true
 		default:
-			return
+			return fullPass
 		}
 	}
 }

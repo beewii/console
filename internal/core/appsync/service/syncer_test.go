@@ -79,6 +79,8 @@ type fakeStore struct {
 	purged       map[string]bool
 	eventCursor  string
 	observations []domain.Observation
+	clock        time.Time
+	caughtUpAt   time.Time
 	leases       int
 	lost         int
 }
@@ -133,11 +135,20 @@ func (f *fakeStore) EventCursor(context.Context, string) (string, bool, error) {
 	return f.eventCursor, f.eventCursor != "", nil
 }
 
-func (f *fakeStore) ApplyEvents(_ context.Context, _ string, observations []domain.Observation, next string) error {
+func (f *fakeStore) ObservationClock(context.Context) (time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.clock, nil
+}
+
+func (f *fakeStore) ApplyEvents(_ context.Context, _ string, observations []domain.Observation, next string, caughtUpAt time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.observations = append(f.observations, observations...)
 	f.eventCursor = next
+	if caughtUpAt.After(f.caughtUpAt) {
+		f.caughtUpAt = caughtUpAt
+	}
 	return nil
 }
 

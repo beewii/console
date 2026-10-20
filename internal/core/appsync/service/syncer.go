@@ -61,6 +61,9 @@ type Syncer struct {
 	// tenants changed outside the console from the observer to the sync loop.
 	sent     *sentRequests
 	external chan string
+	// resync carries the observer's request for a full pass after it missed
+	// events.
+	resync chan struct{}
 }
 
 type tenantRetry struct {
@@ -85,7 +88,7 @@ func NewSyncer(app domain.App, desired driven.DesiredState, changes driven.Chang
 		logger = slog.Default()
 	}
 	return &Syncer{app: app, desired: desired, changes: changes, store: store, client: client, logger: logger.With("app", app.ID), poll: poll, full: full, grace: grace, now: time.Now, retries: map[string]tenantRetry{},
-		sent: newSentRequests(), external: make(chan string, externalBuffer)}, nil
+		sent: newSentRequests(), external: make(chan string, externalBuffer), resync: make(chan struct{}, 1)}, nil
 }
 
 // Run returns only when ctx is cancelled. It first waits for the
@@ -166,9 +169,20 @@ func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error 
 	// the first pass of a new lease is a whole one.
 	s.pass = nil
 	// The feed's end is captured before the first write, so the observer
-	// reads every event this lease's writes cause.
-	if err := s.startObservation(ctx); err != nil && ctx.Err() == nil {
-		s.logger.WarnContext(ctx, "capture application event cursor failed; the observer retries", "code", domain.CodeOf(err))
+	// reads every event this lease's writes cause. Nothing is written until
+	// it is: events are part of the contract.
+	for backoff := minBackoff; ; backoff = min(2*backoff, maxBackoff) {
+		err := s.startObservation(ctx)
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		s.logger.WarnContext(ctx, "capture application event cursor failed; writes wait for it", "code", domain.CodeOf(err), "retry_in", backoff)
+		if !sleep(ctx, backoff) {
+			return context.Cause(ctx)
+		}
 	}
 	watcher.Go(func() { s.observe(ctx) })
 	var lastFull time.Time
@@ -182,7 +196,9 @@ func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error 
 			return context.Cause(ctx)
 		case <-timer.C:
 		}
-		s.takeExternal()
+		if s.takeExternal() {
+			needFull = true
+		}
 		var err error
 		more := false
 		if needFull || s.now().Sub(lastFull) >= s.full {

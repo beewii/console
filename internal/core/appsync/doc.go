@@ -67,9 +67,13 @@
 // an event with another request ID is a change the console did not make. It
 // marks the tenant as drifting and schedules its immediate reconciliation,
 // whose success ends the drift. The feed's end is captured before the first
-// write of a lease, so no event of the lease's writes is missed. A tenant is
-// ready in an application once it is synced there and observed: one of its
-// events was read back, or the observer has read the feed past its last
-// successful sync, which covers tenants synced before observation started and
-// syncs that changed nothing.
+// write of a lease, and writes wait until it is, so no event of the lease's
+// writes is missed; when events are missed anyway, after an expired cursor or
+// a lost one, observation restarts at the feed's end and a full pass
+// reconciles whatever changed unobserved. The observation horizon is the
+// store time taken before requesting a page that caught up with the feed: every
+// event published by then has been read. A tenant is ready in an application
+// once it is synced there and observed: one of its events was read back, or
+// the horizon is past its last successful sync, which covers tenants synced
+// before observation started and syncs that changed nothing.
 package appsync

@@ -7,7 +7,11 @@
 CREATE TABLE app_event_cursors (
     app_id     text PRIMARY KEY CHECK (app_id ~ '^[a-z][a-z0-9]{0,15}$'),
     cursor     text NOT NULL CHECK (length(cursor) BETWEEN 1 AND 2048 AND cursor ~ '^[!-~]+$'),
-    updated_at timestamptz NOT NULL DEFAULT now()
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    -- Every event the application had published by this database time has
+    -- been read: it is the time taken before the request of a page that
+    -- caught up with the feed. A cursor restart never advances it.
+    observed_until timestamptz
 );
 
 CREATE TABLE app_tenant_observation (
@@ -24,7 +28,7 @@ CREATE INDEX app_tenant_observation_tenant_idx ON app_tenant_observation (tenant
 
 REVOKE ALL ON app_event_cursors, app_tenant_observation FROM PUBLIC, console_app, console_provisioner, console_webhook;
 GRANT SELECT, INSERT, UPDATE ON app_event_cursors, app_tenant_observation TO console_provisioner;
--- The platform page reads when each observer last checkpointed, never the
--- opaque cursor itself.
+-- The platform page reads how far each observer has read, never the opaque
+-- cursor itself.
 GRANT SELECT ON app_tenant_observation TO console_app;
-GRANT SELECT (app_id, updated_at) ON app_event_cursors TO console_app;
+GRANT SELECT (app_id, observed_until) ON app_event_cursors TO console_app;

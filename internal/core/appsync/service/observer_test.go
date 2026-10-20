@@ -153,3 +153,87 @@ func TestEventCursorIsCapturedBeforeTheFirstWrite(t *testing.T) {
 		t.Fatal("the event cursor was never captured")
 	}
 }
+
+func TestHorizonAdvancesOnlyOnACaughtUpPageToTheTimeBeforeItsRequest(t *testing.T) {
+	requested := time.Date(2026, 10, 20, 11, 0, 0, 0, time.UTC)
+	store := &fakeStore{eventCursor: "c1", clock: requested}
+	writer := &fakeWriter{contract: "0.1.0-draft.2", feed: map[string]domain.EventPage{
+		"c1": {Next: "c2", HasMore: true},
+		"c2": {Next: "c3"},
+	}}
+	syncer := newTestSyncer(t, fakeDesired{}, &fakeFeed{}, store, writer)
+	if _, err := syncer.observeOnce(context.Background()); err != nil || !store.caughtUpAt.IsZero() {
+		t.Fatalf("a page with more to read moved the horizon: %v %v", store.caughtUpAt, err)
+	}
+	if _, err := syncer.observeOnce(context.Background()); err != nil || !store.caughtUpAt.Equal(requested) {
+		t.Fatalf("caught-up page horizon = %v %v, want %v", store.caughtUpAt, err, requested)
+	}
+}
+
+func TestMissedEventsKeepTheHorizonAndAskForAFullPass(t *testing.T) {
+	for name, store := range map[string]*fakeStore{
+		"expired cursor": {eventCursor: "old", clock: time.Now()},
+		"late capture":   {clock: time.Now()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			writer := &fakeWriter{contract: "0.1.0-draft.2", feedEnd: "now", feedExpired: map[string]bool{"old": true}}
+			syncer := newTestSyncer(t, fakeDesired{}, &fakeFeed{}, store, writer)
+			if _, err := syncer.observeOnce(context.Background()); err != nil || store.eventCursor != "now" || !store.caughtUpAt.IsZero() {
+				t.Fatalf("err=%v cursor=%q horizon=%v", err, store.eventCursor, store.caughtUpAt)
+			}
+			if !syncer.takeExternal() {
+				t.Fatal("no full pass was requested")
+			}
+		})
+	}
+}
+
+type flakyCursorWriter struct {
+	orderedWriter
+	failures int
+}
+
+func (f *flakyCursorWriter) EventCursor(ctx context.Context, app domain.App) (string, error) {
+	f.mu.Lock()
+	failing := f.failures > 0
+	if failing {
+		f.failures--
+	}
+	f.mu.Unlock()
+	if failing {
+		return "", &domain.RequestError{Code: "http_503", Status: 503}
+	}
+	return f.orderedWriter.EventCursor(ctx, app)
+}
+
+func TestWritesWaitForTheInitialEventCursor(t *testing.T) {
+	store := &fakeStore{}
+	writer := &flakyCursorWriter{orderedWriter: orderedWriter{fakeWriter: fakeWriter{contract: "0.1.0-draft.2", feedEnd: "c0"}, putsAtCursor: make(chan int, 1)}, failures: 1}
+	syncer := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{position: 1}, store, writer)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = syncer.Run(ctx) }()
+	select {
+	case puts := <-writer.putsAtCursor:
+		if puts != 0 {
+			t.Fatalf("%d writes ran before the cursor was captured", puts)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the event cursor was never captured")
+	}
+}
+
+func TestExternalChangeKeepsALaterRetry(t *testing.T) {
+	syncer := newTestSyncer(t, fakeDesired{}, &fakeFeed{}, &fakeStore{}, &fakeWriter{})
+	now := time.Date(2026, 10, 20, 11, 0, 0, 0, time.UTC)
+	syncer.now = func() time.Time { return now }
+	syncer.retries["limited"] = tenantRetry{due: now.Add(30 * time.Second), backoff: 30 * time.Second}
+	syncer.retries["overdue"] = tenantRetry{due: now.Add(-time.Second), backoff: minBackoff}
+	for _, tenantID := range []string{"limited", "overdue", "fresh"} {
+		syncer.external <- tenantID
+	}
+	syncer.takeExternal()
+	if !syncer.retries["limited"].due.Equal(now.Add(30*time.Second)) || !syncer.retries["overdue"].due.Equal(now) || !syncer.retries["fresh"].due.Equal(now) {
+		t.Fatalf("retries = %v", syncer.retries)
+	}
+}

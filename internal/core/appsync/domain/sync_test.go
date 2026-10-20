@@ -315,3 +315,11 @@ func TestRequestIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestNoDriftBeforeTheFirstSuccessfulSync(t *testing.T) {
+	at := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
+	observation := TenantObservation{LastEventType: "member.updated.v1", LastEventAt: at, ObservedAt: at, ExternalAt: at}
+	if s := StatusOf(App{ID: "chat"}, TenantSync{}, false, observation, time.Time{}); s.Drift {
+		t.Fatalf("status = %+v", s)
+	}
+}

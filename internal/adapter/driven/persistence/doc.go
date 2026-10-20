@@ -59,8 +59,10 @@
 // ApplyEvents records a page's observations and moves the event cursor of
 // migration 000019 in one transaction, with database times so that drift
 // compares with snapshot times; observations of tenants the console does not
-// have are dropped. ObservedUntil reads each cursor's checkpoint time, which
-// the application role may read without the opaque cursor. Like 000018, these
+// have are dropped. A page that caught up moves observed_until, the horizon,
+// to the database time taken before its request, never back and never on a
+// cursor restart; ObservedUntil reads it, and the application role may read
+// it without the opaque cursor. Like 000018, these
 // tables hold identifiers, times and event types only and carry no row-level
 // security.
 // A snapshot's ReadAt is read under the shared lifecycle lock before the

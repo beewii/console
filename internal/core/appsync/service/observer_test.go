@@ -180,8 +180,8 @@ func TestMissedEventsKeepTheHorizonAndAskForAFullPass(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			writer := &fakeWriter{contract: "0.1.0-draft.2", feedEnd: "now", feedExpired: map[string]bool{"old": true}}
 			syncer := newTestSyncer(t, fakeDesired{}, &fakeFeed{}, store, writer)
-			if _, err := syncer.observeOnce(context.Background()); err != nil || store.eventCursor != "now" || !store.caughtUpAt.IsZero() {
-				t.Fatalf("err=%v cursor=%q horizon=%v", err, store.eventCursor, store.caughtUpAt)
+			if _, err := syncer.observeOnce(context.Background()); err != nil || store.eventCursor != "now" || store.restarts != 1 {
+				t.Fatalf("err=%v cursor=%q restarts=%d", err, store.eventCursor, store.restarts)
 			}
 			if !syncer.takeExternal() {
 				t.Fatal("no full pass was requested")
@@ -257,12 +257,13 @@ func TestFullPassRequestedByTheObserverStartsOver(t *testing.T) {
 	}
 }
 
-func TestRestartClearsTheHorizon(t *testing.T) {
-	store := &fakeStore{eventCursor: "old", caughtUpAt: time.Now()}
+func TestRestartIsRecorded(t *testing.T) {
+	horizon := time.Now()
+	store := &fakeStore{eventCursor: "old", caughtUpAt: horizon}
 	writer := &fakeWriter{contract: "0.1.0-draft.2", feedEnd: "now", feedExpired: map[string]bool{"old": true}}
 	syncer := newTestSyncer(t, fakeDesired{}, &fakeFeed{}, store, writer)
-	if _, err := syncer.observeOnce(context.Background()); err != nil || !store.caughtUpAt.IsZero() {
-		t.Fatalf("horizon after restart = %v %v", store.caughtUpAt, err)
+	if _, err := syncer.observeOnce(context.Background()); err != nil || store.restarts != 1 || !store.caughtUpAt.Equal(horizon) {
+		t.Fatalf("restarts=%d horizon=%v err=%v", store.restarts, store.caughtUpAt, err)
 	}
 }
 

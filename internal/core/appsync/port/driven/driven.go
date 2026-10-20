@@ -83,8 +83,8 @@ type SyncStore interface {
 // observations read from its feed.
 type ObservationStore interface {
 	EventCursor(ctx context.Context, appID string) (cursor string, found bool, err error)
-	// RestartEvents stores a freshly captured cursor and clears the
-	// observation horizon, since the events before that cursor were not read.
+	// RestartEvents stores a freshly captured cursor and records the restart
+	// time, since the events before that cursor were not read.
 	RestartEvents(ctx context.Context, appID, cursor string) error
 	// ObservationClock reads the store's time, which the sync records use.
 	ObservationClock(context.Context) (time.Time, error)
@@ -101,7 +101,7 @@ type ObservationStore interface {
 type SyncStatusReader interface {
 	TenantSyncs(ctx context.Context, tenantIDs []string) ([]domain.TenantSync, error)
 	TenantObservations(ctx context.Context, tenantIDs []string) ([]domain.TenantObservation, error)
-	// ObservedUntil returns, per application, its observation horizon: every
-	// event published by then has been read.
-	ObservedUntil(context.Context) (map[string]time.Time, error)
+	// ObservationProgress returns, per application, how far its observer has
+	// read.
+	ObservationProgress(context.Context) (map[string]domain.ObservationProgress, error)
 }

@@ -434,8 +434,8 @@ func TestAppSyncStoreAppliesEventPagesAtomically(t *testing.T) {
 	if cursor, found, err := store.EventCursor(ctx, "chat"); err != nil || !found || cursor != "c1" {
 		t.Fatalf("event cursor = %q %v %v", cursor, found, err)
 	}
-	if until, err := appStore.ObservedUntil(ctx); err != nil || !until["chat"].IsZero() {
-		t.Fatalf("a page that did not catch up set the horizon: %v %v", until, err)
+	if progress, err := appStore.ObservationProgress(ctx); err != nil || !progress["chat"].Until.IsZero() || progress["chat"].RestartedAt.IsZero() {
+		t.Fatalf("a page that did not catch up set the horizon: %+v %v", progress, err)
 	}
 	horizon, err := store.ObservationClock(ctx)
 	if err != nil {
@@ -447,14 +447,15 @@ func TestAppSyncStoreAppliesEventPagesAtomically(t *testing.T) {
 	if err := store.ApplyEvents(ctx, "chat", nil, "c1", horizon.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if until, err := appStore.ObservedUntil(ctx); err != nil || !until["chat"].Equal(horizon) {
-		t.Fatalf("observed until = %v %v, want %v kept", until, err, horizon)
+	before, err := appStore.ObservationProgress(ctx)
+	if err != nil || !before["chat"].Until.Equal(horizon) {
+		t.Fatalf("observed until = %+v %v, want %v kept", before, err, horizon)
 	}
 	if err := store.RestartEvents(ctx, "chat", "c1"); err != nil {
 		t.Fatal(err)
 	}
-	if until, err := appStore.ObservedUntil(ctx); err != nil || !until["chat"].IsZero() {
-		t.Fatalf("a restart kept the horizon: %v %v", until, err)
+	if after, err := appStore.ObservationProgress(ctx); err != nil || !after["chat"].RestartedAt.After(before["chat"].RestartedAt) || !after["chat"].Until.Equal(horizon) {
+		t.Fatalf("restart progress = %+v %v", after, err)
 	}
 	if _, _, err := appStore.EventCursor(ctx, "chat"); err == nil {
 		t.Fatal("application role read the opaque event cursor")

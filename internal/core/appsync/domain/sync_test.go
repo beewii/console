@@ -231,16 +231,16 @@ func TestTransient(t *testing.T) {
 func TestStatusOf(t *testing.T) {
 	at := time.Date(2026, 10, 9, 20, 15, 0, 0, time.UTC)
 	app := App{ID: "chat", Name: "Chat"}
-	if s := StatusOf(app, TenantSync{}, false, TenantObservation{}, time.Time{}); s.State != SyncPending || s.AppName != "Chat" {
+	if s := StatusOf(app, TenantSync{}, false, TenantObservation{}, ObservationProgress{}); s.State != SyncPending || s.AppName != "Chat" {
 		t.Errorf("missing = %+v", s)
 	}
-	if s := StatusOf(app, TenantSync{SyncedAt: at}, true, TenantObservation{}, time.Time{}); s.State != SyncSynced || !s.SyncedAt.Equal(at) {
+	if s := StatusOf(app, TenantSync{SyncedAt: at}, true, TenantObservation{}, ObservationProgress{}); s.State != SyncSynced || !s.SyncedAt.Equal(at) {
 		t.Errorf("synced = %+v", s)
 	}
-	if s := StatusOf(app, TenantSync{SyncedAt: at, ErrorCode: "last_owner"}, true, TenantObservation{}, time.Time{}); s.State != SyncError || s.ErrorCode != "last_owner" {
+	if s := StatusOf(app, TenantSync{SyncedAt: at, ErrorCode: "last_owner"}, true, TenantObservation{}, ObservationProgress{}); s.State != SyncError || s.ErrorCode != "last_owner" {
 		t.Errorf("error = %+v", s)
 	}
-	if s := StatusOf(app, TenantSync{AttemptedAt: at}, true, TenantObservation{}, time.Time{}); s.State != SyncPending {
+	if s := StatusOf(app, TenantSync{AttemptedAt: at}, true, TenantObservation{}, ObservationProgress{}); s.State != SyncPending {
 		t.Errorf("attempted only = %+v", s)
 	}
 }
@@ -268,15 +268,15 @@ func TestStatusOfReadinessAndDrift(t *testing.T) {
 	app := App{ID: "chat", Name: "Chat"}
 	synced := TenantSync{SyncedAt: at, CompletedAt: at.Add(time.Second)}
 	observed := TenantObservation{LastEventType: "tenant.created.v1", LastEventAt: at, ObservedAt: at.Add(2 * time.Second)}
-	if s := StatusOf(app, synced, true, observed, time.Time{}); s.Ready || s.LastEventType != "tenant.created.v1" {
+	if s := StatusOf(app, synced, true, observed, ObservationProgress{}); s.Ready || s.LastEventType != "tenant.created.v1" {
 		t.Errorf("an event read back without a caught-up horizon = %+v", s)
 	}
 	drifted := observed
 	drifted.ExternalAt = at.Add(time.Minute)
-	if s := StatusOf(app, synced, true, drifted, time.Time{}); !s.Drift {
+	if s := StatusOf(app, synced, true, drifted, ObservationProgress{}); !s.Drift {
 		t.Errorf("external change after the sync = %+v", s)
 	}
-	if s := StatusOf(app, TenantSync{SyncedAt: at.Add(time.Hour)}, true, drifted, time.Time{}); s.Drift {
+	if s := StatusOf(app, TenantSync{SyncedAt: at.Add(time.Hour)}, true, drifted, ObservationProgress{}); s.Drift {
 		t.Errorf("a later sync clears the drift: %+v", s)
 	}
 }
@@ -286,18 +286,20 @@ func TestReadinessNeedsAHorizonPastTheEndOfTheSync(t *testing.T) {
 	completed := readAt.Add(5 * time.Second)
 	app := App{ID: "chat", Name: "Chat"}
 	synced := TenantSync{SyncedAt: readAt, CompletedAt: completed}
+	started := readAt.Add(-time.Hour)
 	for name, tt := range map[string]struct {
-		record  TenantSync
-		horizon time.Time
-		ready   bool
+		record   TenantSync
+		progress ObservationProgress
+		ready    bool
 	}{
-		"horizon after the writes":                        {synced, completed.Add(time.Second), true},
-		"horizon during the writes":                       {synced, readAt.Add(time.Second), false},
-		"horizon before the snapshot":                     {synced, readAt.Add(-time.Second), false},
-		"no horizon yet":                                  {synced, time.Time{}, false},
-		"sync recorded before completion times were kept": {TenantSync{SyncedAt: readAt}, completed.Add(time.Hour), false},
+		"horizon after the writes":                        {synced, ObservationProgress{Until: completed.Add(time.Second), RestartedAt: started}, true},
+		"horizon during the writes":                       {synced, ObservationProgress{Until: readAt.Add(time.Second), RestartedAt: started}, false},
+		"horizon before the snapshot":                     {synced, ObservationProgress{Until: readAt.Add(-time.Second), RestartedAt: started}, false},
+		"no horizon yet":                                  {synced, ObservationProgress{RestartedAt: started}, false},
+		"observation restarted after the sync":            {synced, ObservationProgress{Until: completed.Add(time.Hour), RestartedAt: completed.Add(time.Minute)}, false},
+		"sync recorded before completion times were kept": {TenantSync{SyncedAt: readAt}, ObservationProgress{Until: completed.Add(time.Hour), RestartedAt: started}, false},
 	} {
-		if s := StatusOf(app, tt.record, true, TenantObservation{}, tt.horizon); s.Ready != tt.ready {
+		if s := StatusOf(app, tt.record, true, TenantObservation{}, tt.progress); s.Ready != tt.ready {
 			t.Errorf("%s: ready = %v, want %v", name, s.Ready, tt.ready)
 		}
 	}
@@ -318,7 +320,7 @@ func TestRequestIDs(t *testing.T) {
 func TestNoDriftBeforeTheFirstSuccessfulSync(t *testing.T) {
 	at := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
 	observation := TenantObservation{LastEventType: "member.updated.v1", LastEventAt: at, ObservedAt: at, ExternalAt: at}
-	if s := StatusOf(App{ID: "chat"}, TenantSync{}, false, observation, time.Time{}); s.Drift {
+	if s := StatusOf(App{ID: "chat"}, TenantSync{}, false, observation, ObservationProgress{}); s.Drift {
 		t.Fatalf("status = %+v", s)
 	}
 }

@@ -366,9 +366,12 @@ type TenantAppStatus struct {
 	LastEventType string
 	LastEventAt   time.Time
 	// Ready reports that the tenant has been synced into the application and
-	// observed there: the observer has caught up with the feed past the end
-	// of the tenant's last successful sync, so whatever that sync changed has
-	// been read back, and a sync that changed nothing needed no event.
+	// observed there: its last successful sync completed after observation
+	// last restarted, and the observer has since caught up with the feed past
+	// that completion. Whatever the sync changed has then been read back, as
+	// far as the application has published it; an event held behind one of
+	// its unsettled lower sequences may still arrive. A sync that changed
+	// nothing needed no event.
 	Ready bool
 	// Drift reports a change the console did not make, observed after its
 	// last successful sync: the application differs from the console until
@@ -377,9 +380,9 @@ type TenantAppStatus struct {
 }
 
 // StatusOf turns a recorded outcome and observation into a displayed status;
-// a missing record is pending. observedUntil is the application's observation
-// horizon, zero before its observer first caught up with the feed.
-func StatusOf(app App, record TenantSync, found bool, observation TenantObservation, observedUntil time.Time) TenantAppStatus {
+// a missing record is pending. progress is how far the application's observer
+// has read, zero before it first caught up with the feed.
+func StatusOf(app App, record TenantSync, found bool, observation TenantObservation, progress ObservationProgress) TenantAppStatus {
 	status := TenantAppStatus{AppID: app.ID, AppName: app.Name, State: SyncPending, LastEventType: observation.LastEventType, LastEventAt: observation.LastEventAt}
 	switch {
 	case !found:
@@ -388,7 +391,7 @@ func StatusOf(app App, record TenantSync, found bool, observation TenantObservat
 	case !record.SyncedAt.IsZero():
 		status.State, status.SyncedAt = SyncSynced, record.SyncedAt
 	}
-	status.Ready = !record.CompletedAt.IsZero() && observedUntil.After(record.CompletedAt)
+	status.Ready = !record.CompletedAt.IsZero() && record.CompletedAt.After(progress.RestartedAt) && progress.Until.After(record.CompletedAt)
 	status.Drift = !status.SyncedAt.IsZero() && !observation.ExternalAt.IsZero() && observation.ExternalAt.After(status.SyncedAt)
 	return status
 }

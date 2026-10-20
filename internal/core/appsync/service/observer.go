@@ -182,9 +182,9 @@ func (s *Syncer) startObservation(ctx context.Context) error {
 }
 
 // restartObservation captures the current end of the feed as the cursor and
-// clears the observation horizon: the events before it were not read, so no
-// sync counts as observed until the feed has been caught up with again from
-// there.
+// records the restart: the events before it were not read, so only a sync
+// completed after it, such as that of the full pass it asks for, counts as
+// observed.
 func (s *Syncer) restartObservation(ctx context.Context) error {
 	var cursor string
 	err := s.retry(ctx, func() (callErr error) {

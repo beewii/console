@@ -219,7 +219,10 @@ state.
   write (the snapshot time precedes the writes), so tenants synced before
   observation started, and syncs that changed nothing, are ready too. The feed's end is captured before
   a lease's first write, which waits for it; an expired or missing cursor
-  restarts at the feed's end, clears the horizon and triggers a full pass. A
+  restarts at the feed's end, records `restarted_at` and triggers a full pass,
+  and only a sync completed after the restart counts as observed. Readiness
+  covers what the application has published: an event held behind one of its
+  unsettled lower sequences may still arrive after a tenant shows ready. A
   catch-up reads at most 100 pages before waiting one poll interval, and a page
   with more to read that keeps its cursor is rejected. The launcher shows
   `updating` while a drift waits for its reconciliation. The launcher badge shows `ready` once

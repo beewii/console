@@ -334,10 +334,10 @@ func (s *AppSyncStore) EventCursor(ctx context.Context, appID string) (string, b
 	return cursor, true, nil
 }
 
-// RestartEvents stores a freshly captured cursor and clears observed_until.
+// RestartEvents stores a freshly captured cursor and stamps restarted_at.
 func (s *AppSyncStore) RestartEvents(ctx context.Context, appID, cursor string) error {
-	if _, err := s.pool.Exec(ctx, `INSERT INTO app_event_cursors (app_id, cursor, updated_at, observed_until) VALUES ($1, $2, now(), NULL)
-		ON CONFLICT (app_id) DO UPDATE SET cursor = EXCLUDED.cursor, updated_at = EXCLUDED.updated_at, observed_until = NULL`, appID, cursor); err != nil {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO app_event_cursors (app_id, cursor, updated_at, restarted_at) VALUES ($1, $2, now(), clock_timestamp())
+		ON CONFLICT (app_id) DO UPDATE SET cursor = EXCLUDED.cursor, updated_at = EXCLUDED.updated_at, restarted_at = EXCLUDED.restarted_at`, appID, cursor); err != nil {
 		return fmt.Errorf("restart event cursor: %w", err)
 	}
 	return nil
@@ -404,25 +404,29 @@ func (s *AppSyncStore) TenantObservations(ctx context.Context, tenantIDs []strin
 	return observations, nil
 }
 
-// ObservedUntil reads each application's observation horizon, in database
-// time like the sync records; an application not caught up yet is absent.
-func (s *AppSyncStore) ObservedUntil(ctx context.Context) (map[string]time.Time, error) {
-	rows, err := s.pool.Query(ctx, `SELECT app_id, observed_until FROM app_event_cursors WHERE observed_until IS NOT NULL`)
+// ObservationProgress reads each application's horizon and last restart, in
+// database time like the sync records.
+func (s *AppSyncStore) ObservationProgress(ctx context.Context) (map[string]appsyncdomain.ObservationProgress, error) {
+	rows, err := s.pool.Query(ctx, `SELECT app_id, observed_until, restarted_at FROM app_event_cursors`)
 	if err != nil {
 		return nil, fmt.Errorf("query observation progress: %w", err)
 	}
 	defer rows.Close()
-	until := map[string]time.Time{}
+	progress := map[string]appsyncdomain.ObservationProgress{}
 	for rows.Next() {
 		var appID string
-		var at time.Time
-		if err := rows.Scan(&appID, &at); err != nil {
+		var until *time.Time
+		var item appsyncdomain.ObservationProgress
+		if err := rows.Scan(&appID, &until, &item.RestartedAt); err != nil {
 			return nil, fmt.Errorf("scan observation progress: %w", err)
 		}
-		until[appID] = at
+		if until != nil {
+			item.Until = *until
+		}
+		progress[appID] = item
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read observation progress: %w", err)
 	}
-	return until, nil
+	return progress, nil
 }

@@ -95,3 +95,12 @@ type TenantObservation struct {
 	// ExternalAt is when the console last observed a change it did not make.
 	ExternalAt time.Time
 }
+
+// ObservationProgress is how far an application's observer has read, in
+// store time. Until is the horizon: every event the application had
+// published by then has been read. RestartedAt is when observation last
+// restarted at the end of the feed; the events before it were never read, so
+// only a sync completed after it can count as observed.
+type ObservationProgress struct {
+	Until, RestartedAt time.Time
+}

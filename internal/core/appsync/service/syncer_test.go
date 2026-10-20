@@ -81,6 +81,7 @@ type fakeStore struct {
 	observations []domain.Observation
 	clock        time.Time
 	caughtUpAt   time.Time
+	restarts     int
 	leases       int
 	lost         int
 }
@@ -138,7 +139,8 @@ func (f *fakeStore) EventCursor(context.Context, string) (string, bool, error) {
 func (f *fakeStore) RestartEvents(_ context.Context, _, cursor string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.eventCursor, f.caughtUpAt = cursor, time.Time{}
+	f.eventCursor = cursor
+	f.restarts++
 	return nil
 }
 

@@ -69,13 +69,16 @@
 // whose success ends the drift. The feed's end is captured before the first
 // write of a lease, and writes wait until it is, so no event of the lease's
 // writes is missed; when events are missed anyway, after an expired cursor or
-// a lost one, observation restarts at the feed's end, clears the horizon and
+// a lost one, observation restarts at the feed's end, records the restart and
 // asks for a full pass, which reconciles whatever changed unobserved. A
 // catch-up reads at most 100 pages back to back before waiting one poll
 // interval, and a page that has more to read must move the cursor. The observation horizon is the
 // store time taken before requesting a page that caught up with the feed: every
 // event published by then has been read. A tenant is ready in an application
-// once the horizon is past the end of its last successful sync, recorded in
-// store time after the last write, which covers tenants synced before
-// observation started and syncs that changed nothing.
+// once its last successful sync completed after observation last restarted and
+// the horizon is past that completion, recorded in store time after the last
+// write. This covers tenants synced before observation started and syncs that
+// changed nothing. The horizon only covers what the application has published:
+// an event held behind one of its unsettled lower sequences may arrive after a
+// tenant is ready.
 package appsync

@@ -107,7 +107,7 @@ test-integration:
 	docker compose --profile test up -d --wait postgres-test; \
 	test_port="$${POSTGRES_TEST_PORT:-55439}"; \
 	CONSOLE_TEST_DATABASE_URL="postgres://console:console@localhost:$${test_port}/console?sslmode=disable" \
-		$(GO) test -tags=integration ./internal/adapter/driven/persistence
+		$(GO) test -p 1 -tags=integration ./internal/adapter/driven/persistence ./internal/cli
 
 COVENANT_DIR ?= ../app-covenant
 

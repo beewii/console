@@ -1,6 +1,6 @@
 # Roadmap: the control plane by functional slice
 
-Status: plan, 2026-10-19. Slices 0 to 5 are implemented.
+Status: plan, 2026-10-19. Slices 0 to 6 are implemented.
 
 This plan brings the control-plane capabilities of [Vision](vision.md) into the
 console. `../demo/console-demo` (`docs/demo.md`, slices 2, 3, 6, 8 and 10) is
@@ -257,6 +257,15 @@ Outcome: proof of the out-of-band argument without a demo stack.
   provisions a tenant; with the worker stopped, a member added in the console
   stays pending while the application keeps its state; after restart the
   member is provisioned from the change feed.
+- Differences from the plan: a new lease always starts with a full pass, so
+  the pending member arrives through the restart's full pass; the change feed
+  is proven by a later member added once that pass is observed, the full
+  interval being an hour. The test, in `internal/cli` and part of
+  `make test-integration`, also proves that the console's own
+  writes are not taken for drift and that a change made in the application is
+  flagged and reconciled. The worker is stopped only once its last sync is
+  observed: request IDs are kept in memory, so events left unread at a stop
+  read as external after the restart and cost one reconciliation.
 
 ## Order and effort
 

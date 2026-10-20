@@ -116,6 +116,13 @@ make verify
 
 `make test-integration` owns an isolated `postgres-test` Compose service with a
 tmpfs data directory and fixed test-only roles. It always removes the service.
+Both integration packages share that database, so they run one at a time. The
+`internal/cli` resilience test runs the real application sync worker against a
+controlled mTLS App Covenant server: the application keeps its state while the
+worker is stopped, a member added meanwhile stays pending and arrives after the
+restart, a later member arrives through the change feed alone, the console's
+own writes are never taken for drift, and a change made in the application is
+flagged and reconciled.
 `make verify` includes this gate, so Docker is an explicit verification
 dependency. The single GitHub Actions job calls the same repository targets.
 

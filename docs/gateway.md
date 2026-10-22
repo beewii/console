@@ -1,0 +1,180 @@
+# Gateway: generic App Covenant binding and an access token for Xolo
+
+Status: plan, 2026-10-22. Replaces decision D8 of `../demo/console-demo`.
+
+## Context
+
+In console-demo, D8 (`../demo/console-demo/docs/demo.md:105`) has the console
+write a chat-specific `gateway` resource for each tenant. Reviewing that design
+led to four conclusions:
+
+- Placement: a tenant may later be served by another Xolo instance (a cell, a
+  region, or a gateway the customer brings). The standard answer is a service
+  binding written by the control plane that decides placement (Open Service
+  Broker API, servicebinding.io). The binding is generic, not tied to chat.
+- Credential: chat's ID token is for chat (`aud` is the client), so presenting
+  it to Xolo is an anti-pattern. The standard is an access token whose
+  audience is Xolo (RFC 8707, RFC 8693). Xolo can already validate an opaque
+  access token by introspection with `REQUIRED_AUDIENCE`
+  (`../xolo/internal/config/http.go:99-105`).
+- Status: the callee enforces it. Xolo already refuses a tenant that the
+  console suspended there. A binding's `status` only revokes the link itself.
+- Routing: the contract forbids deriving a tenant from a hostname pattern
+  (`../app-covenant/contract/protocol.md`, R-03). The binding endpoint is
+  therefore the tenant host that the console wrote as a domain in the
+  provider, not a convention computed by chat.
+
+The work spans five repositories, in this order: IdP spike, `app-covenant`,
+`console`, `chat`, `xolo` (configuration), `demo-live`.
+
+## 0. Credential spike (blocking, before any code)
+
+Using the Dex image pinned in `../demo-live/compose.yaml`, find which mechanism
+gives chat a token whose `aud` contains `xolo`:
+
+1. RFC 8693 token exchange, with the member's token as the subject token and
+   `xolo` as the audience.
+2. Otherwise, Dex cross-client trust: the `audience:server:client_id:xolo`
+   scope and `trustedPeers` on the `xolo` client, giving a token with
+   `aud=xolo` and `azp=chat`.
+3. If Dex exposes RFC 7662 introspection, combining it with Xolo's
+   `OAuth2Token` path.
+
+Output: the chosen mechanism and its token lifetime. The result decides the
+chat work (step 3) and the Xolo configuration (step 4). Chat keeps the
+mechanism behind a port (`GatewayCredentials`) so another IdP, such as
+Keycloak or Entra, can replace it.
+
+## 1. App Covenant (`../app-covenant/contract`)
+
+A new, optional resource family, binding:
+
+| Resource | Unit path | Key | PUT fields |
+| --- | --- | --- | --- |
+| Binding | `/tenants/{tenantID}/bindings/{bindingID}` | `tenant_id`, `binding_id` | `service`, `endpoint`, `audience`, `status` |
+
+- `binding_id` and `service` are application IDs (`^[a-z][a-z0-9]{0,15}$`).
+- `endpoint` is an absolute URL: the provider's tenant host plus its API path.
+  It must be `https` outside development, because demo-live serves Xolo over
+  `http`.
+- `audience` is the value the provider expects in `aud`.
+- A binding never carries a credential.
+- An application declares that it serves the family through its ownership
+  endpoint (`binding=control_plane`). An application that does not declare it
+  receives no binding.
+- The event type is `binding.updated.v1`, added to the closed event profile.
+- Files to change: `protocol.md` (R-03), `openapi.yaml`,
+  `schemas/resources.schema.json`, `schemas/events.schema.json`, `examples/`,
+  `conformance.md`, and `evolution.md` (the new draft and a "Bindings"
+  decision). Update the runner as well if the family can be verified.
+- Version: a new draft. The draft requires an exact version match, so every
+  application's `SupportedContract` is updated at the same time.
+
+## 2. Console
+
+Configuration (`internal/config/config.go`, `Application`):
+
+- `CONSOLE_APP_<ID>_BINDINGS`: IDs of other declared applications that this
+  application calls (`CONSOLE_APP_CHAT_BINDINGS=xolo`). Each target must
+  exist, differ from `<ID>` and appear once.
+- `CONSOLE_APP_<ID>_API_PATH` (an absolute path) and
+  `CONSOLE_APP_<ID>_AUDIENCE` (not empty): required on any application that
+  is the target of a binding.
+- While each application has a single instance, placement is the target
+  application's configuration. With cells, a per-tenant placement table comes
+  later, and the binding resource does not change.
+
+Domain (`internal/core/appsync/domain`):
+
+- `App.Bindings []Binding{Service, PublicURL, APIPath, Audience}`.
+- After the domains, `Plan` adds `PUT .../bindings/<service>`:
+  - `endpoint` is the scheme and port of the provider's `PublicURL`, then
+    `TenantHostname(slug, provider)`, then `APIPath`;
+  - `status` is suspended whenever the tenant or its domain is not active,
+    the same rule as for the domain.
+- The binding is written without waiting for the provider's sync. Until the
+  provider has synced the tenant, chat's call gets a 404 from it, which chat
+  already explains. This avoids a `gateway_pending` state and the risk of
+  blocking the purge.
+- `BindingCollection`, so that `Stale` suspends a binding removed from the
+  configuration.
+
+Service (`internal/core/appsync/service/syncer.go`): write bindings only to an
+application whose ownership declares the `binding` family (already read into
+`AppState.Ownership`). Skip them for any other application, without recording
+an error.
+
+Wiring and docs:
+
+- Resolve binding targets in `internal/cli`, like
+  `../demo/console-demo/internal/cli/serve.go:168-170`.
+- Update `README.md`, `.env.dist`, and the `doc.go` files of `config`,
+  `appsync/domain` and `appsync/service`.
+- Add decision D6 to `docs/roadmap.md`, and remove "its gateway configuration"
+  from its introduction.
+
+Tests:
+
+- Configuration: a missing target, a self-reference, a duplicate, a missing
+  API path or audience.
+- `Plan`: write order, endpoint, suspension.
+- `Stale`: a binding removed from the configuration.
+- Syncer: an application that does not declare the family.
+
+## 3. Chat (`../chat`)
+
+- Replace the `gateway` resource (`internal/cli/gateway_resource.go`) with the
+  contract's `binding` resource. Its ownership is `control_plane` in managed
+  mode, and `local` read-only in standalone mode.
+- Migration `000022_tenant_bindings` (up and down) replaces `tenant_gateways`
+  with `tenant_bindings(tenant_id, binding_id, service, endpoint, audience,
+  disabled_at, updated_at)`, with forced RLS and an updated purge hook. As in
+  `000021`, the down migration refuses while bindings exist.
+- `GatewayDirectory` (`internal/core/chat/port/driven/driven.go`) reads the
+  binding whose `service` is `CHAT_XOLO_SERVICE` (default `xolo`).
+  `GatewayAccess` carries `Endpoint` and `Audience`. The demo's split between
+  the dial URL and the `Host` header goes away: chat calls the real endpoint.
+- Credential: replace `CHAT_XOLO_AUTH=id_token` with a delegated mode (name to
+  be confirmed). `GatewayCredentials` obtains a token for the binding's
+  audience, using the mechanism the spike chose.
+  - The session token is stored as it is today (`000021` stores the raw ID
+    token) and is never logged.
+  - The session ends no later than the token's expiry.
+- Docs: `docs/roadmap.md` (slice 9, differences), `docs/provisioning-resources.md`,
+  `docs/authentication.md`, `docs/security-privacy-checklist.md`, `README.md`,
+  and the affected `doc.go` files.
+
+## 4. Xolo (`../xolo`)
+
+If the spike confirms it, configuration only:
+
+- `ALLOWED_AUDIENCES=xolo` for a JWT with `aud=xolo`;
+- or `REQUIRED_AUDIENCE=xolo` on the introspection path.
+
+The `chat` audience is no longer accepted. Otherwise, make a focused change in
+`internal/http/middleware/authn/oidctoken`.
+
+## 5. demo-live (`../demo-live`)
+
+- `env/console.env`: `CONSOLE_APP_CHAT_BINDINGS=xolo`,
+  `CONSOLE_APP_XOLO_API_PATH=/api/v1`, `CONSOLE_APP_XOLO_AUDIENCE=xolo`.
+- `env/chat.env`: delegated mode.
+- `dex/config.yaml`: `trustedPeers`, or the equivalent the spike chose.
+- `docs/mvp.md`: replace the "Gateway D8" section with this model.
+
+## Verification
+
+- app-covenant: static validation of the contract (`contract/validation.md`)
+  and the runner.
+- console: `go test ./internal/config ./internal/core/appsync/...`, then
+  `make verify`.
+- chat: focused tests, `make verify`, and `make test-contract` against the new
+  draft.
+- demo-live: run `make up` and create `acme`, then check that:
+  - `GET /v1/tenants/{id}/bindings/xolo` on chat (mTLS) returns
+    `endpoint=http://acme.xolo.localhost:13002/api/v1`, `audience=xolo` and
+    `active`;
+  - the owner can chat;
+  - Xolo refuses a token with `aud=chat`;
+  - suspending the `acme` domain suspends the binding, and chat refuses with
+    an explanation.

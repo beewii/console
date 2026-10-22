@@ -569,8 +569,8 @@ func (c Config) validateApplications(baseURL *url.URL) []error {
 		if !isRequestPath(app.APIPath) || strings.Contains(app.APIPath, "?") {
 			errs = append(errs, fmt.Errorf("application %q is a binding target: its API path must be an absolute path without query", app.ID))
 		}
-		if app.Audience == "" || len(app.Audience) > 255 || !utf8.ValidString(app.Audience) || strings.IndexFunc(app.Audience, unicode.IsControl) >= 0 {
-			errs = append(errs, fmt.Errorf("application %q is a binding target: its audience must be 1 to 255 bytes without control characters", app.ID))
+		if app.Audience == "" || strings.TrimSpace(app.Audience) != app.Audience || len(app.Audience) > 255 || !utf8.ValidString(app.Audience) || strings.IndexFunc(app.Audience, unicode.IsControl) >= 0 {
+			errs = append(errs, fmt.Errorf("application %q is a binding target: its audience must be 1 to 255 bytes without surrounding spaces or control characters", app.ID))
 		}
 	}
 	return errs

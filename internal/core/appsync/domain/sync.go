@@ -99,9 +99,13 @@ func BindingPath(tenantID, serviceID string) string {
 
 // BindingEndpoint is where the tenant reaches the provider: the scheme and
 // port of its public URL, the tenant's host in it (TenantHostname), then its
-// API path.
+// API path, kept as configured: a percent-encoded segment is not escaped again.
 func BindingEndpoint(slug string, binding Binding) string {
 	public, err := url.Parse(binding.PublicURL)
+	if err != nil {
+		return ""
+	}
+	apiPath, err := url.Parse(binding.APIPath)
 	if err != nil {
 		return ""
 	}
@@ -109,7 +113,7 @@ func BindingEndpoint(slug string, binding Binding) string {
 	if port := public.Port(); port != "" {
 		host += ":" + port
 	}
-	return (&url.URL{Scheme: public.Scheme, Host: host, Path: binding.APIPath}).String()
+	return (&url.URL{Scheme: public.Scheme, Host: host, Path: apiPath.Path, RawPath: apiPath.RawPath}).String()
 }
 
 // Hosts is what the console recorded about the tenant's hostnames in one

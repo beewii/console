@@ -159,8 +159,9 @@ Configuration (`internal/config/config.go`, `Application`):
   application calls (`CONSOLE_APP_CHAT_BINDINGS=xolo`). Each target must
   exist, differ from `<ID>` and appear once.
 - `CONSOLE_APP_<ID>_API_PATH` (an absolute path without query) and
-  `CONSOLE_APP_<ID>_AUDIENCE` (1 to 255 bytes, no control characters):
-  required on any application that is the target of a binding.
+  `CONSOLE_APP_<ID>_AUDIENCE` (1 to 255 bytes, no surrounding spaces or
+  control characters): required on any application that is the target of a
+  binding.
 - While each application has a single instance, placement is the target
   application's configuration. With cells, a per-tenant placement table comes
   later, and the binding resource does not change.

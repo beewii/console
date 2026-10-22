@@ -167,6 +167,7 @@ func TestBindingEndpoint(t *testing.T) {
 		{Binding{PublicURL: "https://xolo.example.com", APIPath: "/api/v1"}, "https://acme.xolo.example.com/api/v1"},
 		{Binding{PublicURL: "http://Xolo.localhost:13002", APIPath: "/api/v1"}, "http://acme.xolo.localhost:13002/api/v1"},
 		{Binding{PublicURL: "https://xolo.example.com:8443", APIPath: "/"}, "https://acme.xolo.example.com:8443/"},
+		{Binding{PublicURL: "https://xolo.example.com", APIPath: "/api/service%2Bname/v1"}, "https://acme.xolo.example.com/api/service%2Bname/v1"},
 	} {
 		if got := BindingEndpoint("acme", tt.binding); got != tt.want {
 			t.Errorf("BindingEndpoint(%+v) = %q, want %q", tt.binding, got, tt.want)

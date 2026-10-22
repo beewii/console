@@ -575,6 +575,8 @@ func TestLoadRejectsInvalidApplications(t *testing.T) {
 		"binding target without audience":  withBinding(map[string]string{"APP_XOLO_AUDIENCE": ""}),
 		"binding target audience control":  withBinding(map[string]string{"APP_XOLO_AUDIENCE": "xo\x01lo"}),
 		"binding target audience too long": withBinding(map[string]string{"APP_XOLO_AUDIENCE": strings.Repeat("a", 256)}),
+		"binding target blank audience":    withBinding(map[string]string{"APP_XOLO_AUDIENCE": " "}),
+		"binding target padded audience":   withBinding(map[string]string{"APP_XOLO_AUDIENCE": " xolo"}),
 	}
 	for name, overrides := range tests {
 		t.Run(name, func(t *testing.T) {

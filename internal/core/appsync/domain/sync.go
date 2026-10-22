@@ -91,6 +91,31 @@ func DomainPath(tenantID, hostname string) string {
 	return tenantPath(tenantID) + "/domains/" + hostname
 }
 
+// BindingPath is the unit path of the tenant's service binding to the
+// provider serviceID.
+func BindingPath(tenantID, serviceID string) string {
+	return tenantPath(tenantID) + "/service-bindings/" + serviceID
+}
+
+// BindingEndpoint is where the tenant reaches the provider: the scheme and
+// port of its public URL, the tenant's host in it (TenantHostname), then its
+// API path, kept as configured: a percent-encoded segment is not escaped again.
+func BindingEndpoint(slug string, binding Binding) string {
+	public, err := url.Parse(binding.PublicURL)
+	if err != nil {
+		return ""
+	}
+	apiPath, err := url.Parse(binding.APIPath)
+	if err != nil {
+		return ""
+	}
+	host := TenantHostname(slug, App{PublicURL: binding.PublicURL})
+	if port := public.Port(); port != "" {
+		host += ":" + port
+	}
+	return (&url.URL{Scheme: public.Scheme, Host: host, Path: apiPath.Path, RawPath: apiPath.RawPath}).String()
+}
+
 // Hosts is what the console recorded about the tenant's hostnames in one
 // application. Previous lists every hostname sent before, so that a slug
 // change suspends the old ones.
@@ -115,6 +140,14 @@ type Hosts struct {
 // so a purged UUID provisioned again under another slug finds its old host
 // suspended. Every previous hostname is suspended. Identities are never sent: members are
 // linked by verified email (decision D5).
+//
+// After the domains comes one service binding per provider app calls, keyed by
+// the provider's ID: its endpoint on the tenant's host in the provider, its
+// audience, and a status suspended whenever the tenant or its host is, so
+// that the consumer explains the refusal before calling. A binding grants
+// nothing: the provider still enforces its own suspensions. It is written
+// without waiting for the provider's own sync, which the consumer explains as
+// a missing tenant meanwhile.
 func Plan(snapshot TenantSnapshot, app App, hosts Hosts) []Write {
 	tenant := tenantPath(snapshot.ID)
 	writes := []Write{{Path: tenant, Body: map[string]string{"slug": snapshot.Slug, "name": snapshot.Name, "status": sent(snapshot.Status)}}}
@@ -131,6 +164,13 @@ func Plan(snapshot TenantSnapshot, app App, hosts Hosts) []Write {
 		if previous != host {
 			writes = append(writes, Write{Path: DomainPath(snapshot.ID, previous), Body: map[string]string{"status": ResourceSuspended}})
 		}
+	}
+	bindingStatus := ResourceActive
+	if sent(snapshot.Status) != ResourceActive || domainStatus != ResourceActive {
+		bindingStatus = ResourceSuspended
+	}
+	for _, binding := range app.Bindings {
+		writes = append(writes, Write{Path: BindingPath(snapshot.ID, binding.ServiceID), Body: map[string]string{"endpoint": BindingEndpoint(snapshot.Slug, binding), "audience": binding.Audience, "status": bindingStatus}})
 	}
 
 	for _, organization := range snapshot.Organizations {
@@ -179,11 +219,13 @@ func activeOwner(role, status string) bool { return role == "owner" && status ==
 // organization memberships, teams and team memberships as rows, and a purged
 // tenant's UUID may be provisioned again, so a snapshot cannot show what an
 // application still holds; the syncer lists these collections to find it.
-// KeyField names the item key that completes a unit path. Fields are the
-// contract's required PUT fields and Optional its optional ones; an
-// application's extension fields are never read, so never written back.
+// KeyField names the item key that completes a unit path: a canonical UUID,
+// or an application ID when NamedKey is set. Fields are the contract's
+// required PUT fields and Optional its optional ones; an application's
+// extension fields are never read, so never written back.
 type Collection struct {
 	Path, KeyField string
+	NamedKey       bool
 	Fields         []string
 	Optional       []string
 }
@@ -211,6 +253,12 @@ func TeamCollection(tenantID, organizationID string) Collection {
 // TeamMembershipCollection lists the members of one team.
 func TeamMembershipCollection(tenantID, organizationID, teamID string) Collection {
 	return Collection{Path: teamPath(tenantID, organizationID, teamID) + "/members", KeyField: "member_id", Fields: []string{"status"}}
+}
+
+// BindingCollection lists the service bindings of one tenant, keyed by
+// provider application ID.
+func BindingCollection(tenantID string) Collection {
+	return Collection{Path: tenantPath(tenantID) + "/service-bindings", KeyField: "service_id", NamedKey: true, Fields: []string{"endpoint", "audience", "status"}}
 }
 
 // ListPage is one page of a collection; Next is empty on the last page.

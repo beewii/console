@@ -5,8 +5,9 @@ Status: plan, 2026-10-19. Slices 0 to 6 are implemented.
 This plan brings the control-plane capabilities of [Vision](vision.md) into the
 console. `../demo/console-demo` (`docs/demo.md`, slices 2, 3, 6, 8 and 10) is
 the reference implementation. Port its code with the `CONSOLE_DEMO_` prefix
-changed to `CONSOLE_`, and leave out its demo stack, its Dex integration, its
-gateway configuration and its payment webhook.
+changed to `CONSOLE_`, and leave out its demo stack, its Dex integration and
+its payment webhook. Its gateway configuration (D8) is replaced by the service
+bindings of D6.
 
 One reviewable change per slice. Every slice follows [AGENTS.md](../AGENTS.md):
 numbered up/down migration pairs, every middleware active on new routes, full
@@ -33,6 +34,14 @@ structural change, and `make verify`.
 - D4 Spend and usage are never read or displayed.
 - D5 Identity: the console never sends `identity`. Applications link
   provisioned members by verified email at sign-in.
+- D6 Service bindings: an application that calls another one, such as chat
+  calling Xolo, receives per tenant an App Covenant service binding, an
+  extension outside the draft
+  (`../app-covenant/contract/extensions/service-binding.md`): the provider's
+  endpoint on the tenant host, the audience its tokens carry, and a status.
+  Bindings are enabled by configuration (`CONSOLE_APP_<ID>_BINDINGS`), never
+  carry a credential and grant no right. See [Gateway](gateway.md) and its
+  [implementation plan](implement_gateway.md).
 
 ## Slice 0: product identity (0.5 day)
 

@@ -376,6 +376,34 @@ func TestListPageRejectsInvalidPages(t *testing.T) {
 	}
 }
 
+func TestListPageAcceptsApplicationKeysInANamedCollectionOnly(t *testing.T) {
+	const page = `{"items":[{"key":{"tenant_id":"t","service_id":"xolo"},"representation":{"endpoint":"https://acme.xolo.example/api/v1","audience":"xolo","status":"active"}}],"next_cursor":null}`
+	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(page))
+	}), authority{})
+	collection := domain.BindingCollection("t")
+	got, err := client.ListPage(context.Background(), app, collection, "")
+	if err != nil || len(got.Resources) != 1 || got.Resources[0].Path != collection.Path+"/xolo" || got.Resources[0].Representation["endpoint"] != "https://acme.xolo.example/api/v1" {
+		t.Fatalf("page = %+v, %v", got, err)
+	}
+	// Any other collection still requires a UUID.
+	unnamed := collection
+	unnamed.NamedKey = false
+	if _, err := client.ListPage(context.Background(), app, unnamed, ""); code(err) != "invalid_response" {
+		t.Fatalf("UUID collection code = %q (%v)", code(err), err)
+	}
+	for name, key := range map[string]string{"uppercase": "Xolo", "path": "../xolo", "too long": "x0123456789abcdef", "uuid": memberA} {
+		t.Run(name, func(t *testing.T) {
+			client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(strings.Replace(page, `"service_id":"xolo"`, `"service_id":"`+key+`"`, 1)))
+			}), authority{})
+			if _, err := client.ListPage(context.Background(), app, collection, ""); code(err) != "invalid_response" {
+				t.Fatalf("code = %q (%v)", code(err), err)
+			}
+		})
+	}
+}
+
 func TestListPageKeepsPresentOptionalFields(t *testing.T) {
 	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"items":[` +

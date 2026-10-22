@@ -9,6 +9,10 @@
 // The Syncer reconciles the console's tenants into one application as
 // idempotent whole-tenant PUTs planned by domain.Plan: parents first, active
 // owners first, teams last, suspension instead of removal, never an identity.
+// An application declared with bindings also gets one App Covenant service
+// binding per target after the domains (domain.Binding): the target's endpoint
+// on the tenant host, its audience, and a status suspended with the tenant or
+// its host. Bindings carry no credential and grant no right.
 // The console deletes organization memberships, teams and team memberships as
 // rows, and a purged tenant's UUID may come back, so after the plan the Syncer
 // lists the tenant's organizations and members and the child collections of
@@ -16,7 +20,12 @@
 // console no longer declares (domain.Stale), even when a write of the plan was
 // rejected; a list whose parent is missing holds nothing. Children of an
 // organization the console does not declare active are left alone: they grant
-// no access, and suspending a last owner membership is always refused. Organizations and
+// no access, and suspending a last owner membership is always refused. The
+// service bindings are listed, and a binding removed from the configuration
+// suspended, only while the application declares at least one binding: one
+// that serves none may not serve the extension and would answer 404, so
+// removing an application's last binding leaves it as it was, which is
+// harmless since a binding grants no right. Organizations and
 // members are never removed before their deleted status has been sent. A
 // console failure before any write is recorded as console_error. The Syncer follows the change feed between
 // full passes and only checkpoints after every touched tenant was handled.

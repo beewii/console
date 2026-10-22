@@ -25,7 +25,16 @@ type App struct {
 	SettingsLinks []SettingsLink
 	// SupportReads are the settings the support view reads; see SupportRead.
 	SupportReads []SupportRead
+	// Bindings are the other applications this one calls; Plan writes it an
+	// App Covenant service binding to each.
+	Bindings []Binding
 }
+
+// Binding is a provider application another one calls. ServiceID is the
+// provider's application ID, PublicURL its public origin, APIPath appended to
+// its tenant host to form the endpoint, and Audience the aud its tokens
+// require.
+type Binding struct{ ServiceID, PublicURL, APIPath, Audience string }
 
 // SettingsLink is a deep link into an application's settings. Path may
 // contain {organization}, replaced by the organization slug.

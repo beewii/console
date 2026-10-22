@@ -28,9 +28,10 @@
 // size, so the caller can retry a rate-limited page alone and bound the
 // traversal; a page without items or with an empty cursor is
 // invalid_response. It accepts only canonical lowercase UUID keys, as the
-// contract requires, because they become path segments, and keeps only the
-// contract fields the
-// caller names, so extension fields are never written back.
+// contract requires, or application IDs for a NamedKey collection such as the
+// service bindings extension, because they become path segments, and keeps
+// only the contract fields the caller names, so extension fields are never
+// written back.
 //
 // The minimal manifest does not advertise ownership, so each application
 // declares its own ownership path. Ownership accepts two documents: a

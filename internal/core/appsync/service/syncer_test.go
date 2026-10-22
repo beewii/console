@@ -189,6 +189,7 @@ type fakeWriter struct {
 	held        map[string][]domain.Resource
 	listErr     error
 	puts        []string
+	listed      []string
 	bodies      map[string]map[string]string
 	requests    []string
 	feedEnd     string
@@ -237,6 +238,9 @@ func (f *fakeWriter) Events(_ context.Context, _ domain.App, cursor string) (dom
 }
 
 func (f *fakeWriter) ListPage(_ context.Context, _ domain.App, collection domain.Collection, _ string) (domain.ListPage, error) {
+	f.mu.Lock()
+	f.listed = append(f.listed, collection.Path)
+	f.mu.Unlock()
 	if f.listErr != nil {
 		return domain.ListPage{}, f.listErr
 	}
@@ -250,7 +254,12 @@ func tenant(id string) domain.TenantSnapshot {
 
 func newTestSyncer(t *testing.T, desired fakeDesired, feed *fakeFeed, store *fakeStore, writer driven.AppWriter) *Syncer {
 	t.Helper()
-	syncer, err := NewSyncer(domain.App{ID: "chat", PublicURL: "https://chat.example.com"}, desired, feed, store, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour, time.Second)
+	return newTestAppSyncer(t, domain.App{ID: "chat", PublicURL: "https://chat.example.com"}, desired, feed, store, writer)
+}
+
+func newTestAppSyncer(t *testing.T, app domain.App, desired fakeDesired, feed *fakeFeed, store *fakeStore, writer driven.AppWriter) *Syncer {
+	t.Helper()
+	syncer, err := NewSyncer(app, desired, feed, store, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,6 +339,29 @@ func TestRemovedResourcesAreSuspendedAfterThePlan(t *testing.T) {
 	}
 	if !slices.Equal(store.records, []record{{"a", ""}}) {
 		t.Errorf("records = %v", store.records)
+	}
+}
+
+func TestBindingsAreListedOnlyForAnApplicationThatDeclaresSome(t *testing.T) {
+	bindings := "/v1/tenants/a/service-bindings"
+	writer := &fakeWriter{contract: "0.1.0-draft.2"}
+	if err := newTestSyncer(t, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, &fakeStore{}, writer).reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(writer.listed, bindings) || slices.ContainsFunc(writer.puts, func(path string) bool { return strings.HasPrefix(path, bindings) }) {
+		t.Fatalf("an application without bindings: listed %v, puts %v", writer.listed, writer.puts)
+	}
+
+	app := domain.App{ID: "chat", PublicURL: "https://chat.example.com", Bindings: []domain.Binding{{ServiceID: "xolo", PublicURL: "https://xolo.example.com", APIPath: "/api/v1", Audience: "xolo"}}}
+	writer = &fakeWriter{contract: "0.1.0-draft.2", held: map[string][]domain.Resource{bindings: {
+		{Path: bindings + "/xolo", ID: "xolo", Representation: map[string]string{"endpoint": "https://acme.xolo.example.com/api/v1", "audience": "xolo", "status": "active"}},
+		{Path: bindings + "/removed", ID: "removed", Representation: map[string]string{"endpoint": "https://a.removed.example.com", "audience": "removed", "status": "active"}},
+	}}}
+	if err := newTestAppSyncer(t, app, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, &fakeStore{}, writer).reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(writer.listed, bindings) || !slices.Contains(writer.puts, bindings+"/xolo") || writer.puts[len(writer.puts)-1] != bindings+"/removed" || writer.bodies[bindings+"/removed"]["status"] != "suspended" {
+		t.Fatalf("listed %v, puts %v", writer.listed, writer.puts)
 	}
 }
 

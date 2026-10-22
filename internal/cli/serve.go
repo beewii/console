@@ -161,7 +161,13 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 	return runServers(ctx, logger, cfg.ShutdownTimeout, servers)
 }
 
+// declaredApps converts the configuration and resolves each binding target
+// into the provider's public URL, API path and audience.
 func declaredApps(applications []config.Application) []appsyncdomain.App {
+	byID := make(map[string]config.Application, len(applications))
+	for _, app := range applications {
+		byID[app.ID] = app
+	}
 	apps := make([]appsyncdomain.App, 0, len(applications))
 	for _, app := range applications {
 		// Configuration validation already rejected malformed links.
@@ -175,7 +181,13 @@ func declaredApps(applications []config.Application) []appsyncdomain.App {
 		for _, read := range parsedReads {
 			reads = append(reads, appsyncdomain.SupportRead{Label: read.Label, Path: read.Path, Fields: read.Fields})
 		}
-		apps = append(apps, appsyncdomain.App{ID: app.ID, Name: app.Name, ProvisioningURL: app.ProvisioningURL, PublicURL: app.PublicURL, HealthPath: app.HealthPath, OwnershipPath: app.OwnershipPath, LaunchPath: app.LaunchPath, SettingsLinks: links, SupportReads: reads})
+		var bindings []appsyncdomain.Binding
+		// Configuration validation already rejected undeclared targets.
+		for _, id := range app.Bindings {
+			target := byID[id]
+			bindings = append(bindings, appsyncdomain.Binding{ServiceID: target.ID, PublicURL: target.PublicURL, APIPath: target.APIPath, Audience: target.Audience})
+		}
+		apps = append(apps, appsyncdomain.App{ID: app.ID, Name: app.Name, ProvisioningURL: app.ProvisioningURL, PublicURL: app.PublicURL, HealthPath: app.HealthPath, OwnershipPath: app.OwnershipPath, LaunchPath: app.LaunchPath, SettingsLinks: links, SupportReads: reads, Bindings: bindings})
 	}
 	return apps
 }

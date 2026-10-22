@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -132,6 +134,80 @@ func TestPlanSuspendsPreviousHostnames(t *testing.T) {
 	}
 }
 
+// chatApp calls xolo through a service binding.
+var chatApp = App{ID: "chat", PublicURL: "https://chat.example.com", Bindings: []Binding{{ServiceID: "xolo", PublicURL: "http://Xolo.localhost:13002", APIPath: "/api/v1", Audience: "xolo"}}}
+
+func TestPlanWritesBindingsAfterTheDomains(t *testing.T) {
+	snapshot := TenantSnapshot{ID: "t1", Slug: "acme", Name: "Acme", Status: "active", DomainStatuses: []string{"active"},
+		Organizations: []Organization{{ID: "o1", Slug: "home", Name: "Home", Status: "active"}}}
+	writes := Plan(snapshot, chatApp, Hosts{Previous: []string{"old.chat.example.com"}})
+	want := []string{
+		"/v1/tenants/t1",
+		"/v1/tenants/t1/domains/acme.chat.example.com",
+		"/v1/tenants/t1/domains/old.chat.example.com",
+		"/v1/tenants/t1/service-bindings/xolo",
+		"/v1/tenants/t1/organizations/o1",
+	}
+	if fmt.Sprint(paths(writes)) != fmt.Sprint(want) {
+		t.Fatalf("paths = %v\nwant    %v", paths(writes), want)
+	}
+	if body := writes[3].Body; fmt.Sprint(body) != fmt.Sprint(map[string]string{"endpoint": "http://acme.xolo.localhost:13002/api/v1", "audience": "xolo", "status": "active"}) {
+		t.Errorf("binding body = %v", body)
+	}
+	if got := paths(Plan(snapshot, testApp, Hosts{})); slices.ContainsFunc(got, func(path string) bool { return strings.Contains(path, "service-bindings") }) {
+		t.Errorf("an application without bindings got %v", got)
+	}
+}
+
+func TestBindingEndpoint(t *testing.T) {
+	for _, tt := range []struct {
+		binding Binding
+		want    string
+	}{
+		{Binding{PublicURL: "https://xolo.example.com", APIPath: "/api/v1"}, "https://acme.xolo.example.com/api/v1"},
+		{Binding{PublicURL: "http://Xolo.localhost:13002", APIPath: "/api/v1"}, "http://acme.xolo.localhost:13002/api/v1"},
+		{Binding{PublicURL: "https://xolo.example.com:8443", APIPath: "/"}, "https://acme.xolo.example.com:8443/"},
+	} {
+		if got := BindingEndpoint("acme", tt.binding); got != tt.want {
+			t.Errorf("BindingEndpoint(%+v) = %q, want %q", tt.binding, got, tt.want)
+		}
+	}
+}
+
+func TestPlanBindingStatus(t *testing.T) {
+	for name, tt := range map[string]struct {
+		tenant  string
+		console []string
+		want    string
+	}{
+		"active tenant and host":   {"active", []string{"active"}, "active"},
+		"no console domain":        {"active", nil, "active"},
+		"suspended tenant":         {"suspended", []string{"active"}, "suspended"},
+		"deleted tenant":           {"deleted", []string{"active"}, "suspended"},
+		"suspended console domain": {"active", []string{"suspended"}, "suspended"},
+	} {
+		writes := Plan(TenantSnapshot{ID: "t1", Slug: "acme", Status: tt.tenant, DomainStatuses: tt.console}, chatApp, Hosts{})
+		if got := writes[2].Body["status"]; writes[2].Path != "/v1/tenants/t1/service-bindings/xolo" || got != tt.want {
+			t.Errorf("%s: %s status = %q, want %q", name, writes[2].Path, got, tt.want)
+		}
+	}
+}
+
+func TestStaleSuspendsABindingNoLongerDeclared(t *testing.T) {
+	snapshot := TenantSnapshot{ID: "t1", Slug: "acme", Status: "active"}
+	held := []Resource{
+		{Path: "/v1/tenants/t1/service-bindings/xolo", ID: "xolo", Representation: map[string]string{"endpoint": "http://acme.xolo.localhost:13002/api/v1", "audience": "xolo", "status": "active"}},
+		{Path: "/v1/tenants/t1/service-bindings/search", ID: "search", Representation: map[string]string{"endpoint": "https://acme.search.example/v1", "audience": "search", "status": "active"}},
+	}
+	writes := Stale(snapshot, chatApp, held)
+	if fmt.Sprint(paths(writes)) != "[/v1/tenants/t1/service-bindings/search]" {
+		t.Fatalf("paths = %v", paths(writes))
+	}
+	if body := writes[0].Body; body["endpoint"] != "https://acme.search.example/v1" || body["audience"] != "search" || body["status"] != "suspended" || len(body) != 3 {
+		t.Errorf("binding body = %v", body)
+	}
+}
+
 func TestAppWide(t *testing.T) {
 	for _, tt := range []struct {
 		err  error
@@ -192,6 +268,7 @@ func TestCollections(t *testing.T) {
 		{OrganizationCollection("t1"), Collection{Path: "/v1/tenants/t1/organizations", KeyField: "organization_id", Fields: []string{"slug", "name", "status"}}},
 		{MemberCollection("t1"), Collection{Path: "/v1/tenants/t1/members", KeyField: "member_id", Fields: []string{"email", "tenant_role", "status"}, Optional: []string{"display_name"}}},
 		{TeamMembershipCollection("t1", "o1", "team1"), Collection{Path: "/v1/tenants/t1/organizations/o1/teams/team1/members", KeyField: "member_id", Fields: []string{"status"}}},
+		{BindingCollection("t1"), Collection{Path: "/v1/tenants/t1/service-bindings", KeyField: "service_id", NamedKey: true, Fields: []string{"endpoint", "audience", "status"}}},
 	} {
 		if fmt.Sprintf("%+v", tt.got) != fmt.Sprintf("%+v", tt.want) {
 			t.Errorf("collection = %+v, want %+v", tt.got, tt.want)

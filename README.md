@@ -273,8 +273,19 @@ a tenant host and a launcher.
 
 The worker reconciles every console tenant into each declared application, in
 both deployment modes, with the provisioner role: the tenant, one domain
-`<slug>.<application public host>`, its organizations, members, organization
-memberships, teams and team memberships, as idempotent PUTs over mutual TLS.
+`<slug>.<application public host>`, its service bindings, its organizations,
+members, organization memberships, teams and team memberships, as idempotent
+PUTs over mutual TLS. An application that declares
+`CONSOLE_APP_<ID>_BINDINGS` gets one App Covenant
+[service binding](docs/gateway.md) per target and tenant
+(`/v1/tenants/{tenantID}/service-bindings/{targetID}`): the endpoint
+`<scheme>://<slug>.<target public host>[:port]<CONSOLE_APP_<TARGET>_API_PATH>`,
+the audience `CONSOLE_APP_<TARGET>_AUDIENCE`, and a status suspended whenever
+the tenant or its host is. A binding removed from the configuration is
+suspended while the application keeps at least one; removing the last one
+leaves it as it was, which is harmless since a binding grants no right. See
+[Gateway](docs/gateway.md) and its
+[implementation plan](docs/implement_gateway.md).
 It runs a full pass at start and every `CONSOLE_APPSYNC_FULL_INTERVAL`, and
 between passes follows the change publication feed from a cursor stored per
 application (migration `000018_app_sync`). Suspension and deletion are always

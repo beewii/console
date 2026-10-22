@@ -1,6 +1,8 @@
 # Gateway: generic App Covenant binding and an access token for Xolo
 
-Status: plan, 2026-10-22. Replaces decision D8 of `../demo/console-demo`.
+Status: plan, 2026-10-22; sections 1 and 2 updated as implemented. Replaces
+decision D8 of `../demo/console-demo`. Implementation steps:
+[implementation plan](implement_gateway.md).
 
 ## Context
 
@@ -118,28 +120,36 @@ can obtain `aud=xolo`.
 
 ## 1. App Covenant (`../app-covenant/contract`)
 
-A new, optional resource family, binding:
+An extension outside the draft, not a new family: the conformance runner PUTs
+every draft family, and the manifest and event profile are closed, so a core
+family would force every application, Xolo included, to serve it. The draft
+version and the runner do not change. The extension is specified in
+`../app-covenant/contract/extensions/service-binding.md`, with its schema and
+examples.
 
 | Resource | Unit path | Key | PUT fields |
 | --- | --- | --- | --- |
-| Binding | `/tenants/{tenantID}/bindings/{bindingID}` | `tenant_id`, `binding_id` | `service`, `endpoint`, `audience`, `status` |
+| Service binding | `/tenants/{tenantID}/service-bindings/{serviceID}` | `tenant_id`, `service_id` | `endpoint`, `audience`, `status` |
 
-- `binding_id` and `service` are application IDs (`^[a-z][a-z0-9]{0,15}$`).
-- `endpoint` is an absolute URL: the provider's tenant host plus its API path.
-  It must be `https` outside development, because demo-live serves Xolo over
+- The type is `service_binding`: the contract already calls the
+  `(issuer, subject)` link a binding.
+- `service_id` is the provider's application ID (`^[a-z][a-z0-9]{0,15}$`). It
+  is the key, so the body carries no `service` field, and a tenant has at most
+  one binding per provider.
+- `endpoint` is an absolute URL without userinfo, query or fragment, at most
+  2048 bytes: the provider's tenant host plus its API path. It must be
+  `https` outside a development mode, because demo-live serves Xolo over
   `http`.
-- `audience` is the value the provider expects in `aud`.
+- `audience` is the value the provider expects in `aud`, 1 to 255 bytes
+  without control characters.
 - A binding never carries a credential.
-- An application declares that it serves the family through its ownership
-  endpoint (`binding=control_plane`). An application that does not declare it
-  receives no binding.
-- The event type is `binding.updated.v1`, added to the closed event profile.
-- Files to change: `protocol.md` (R-03), `openapi.yaml`,
-  `schemas/resources.schema.json`, `schemas/events.schema.json`, `examples/`,
-  `conformance.md`, and `evolution.md` (the new draft and a "Bindings"
-  decision). Update the runner as well if the family can be verified.
-- Version: a new draft. The draft requires an exact version match, so every
-  application's `SupportedContract` is updated at the same time.
+- The event type is `service_binding.updated.v1`, with identifier-only data,
+  and the ownership is `control_plane`.
+- An application that serves the extension lists it in the `resources` of its
+  profile manifest. The console does not rely on it: the console's syncer
+  cannot read ownership, so bindings are enabled by configuration, and an
+  application that does not serve the extension answers 404, shown like any
+  other rejection.
 
 ## 2. Console
 
@@ -148,49 +158,43 @@ Configuration (`internal/config/config.go`, `Application`):
 - `CONSOLE_APP_<ID>_BINDINGS`: IDs of other declared applications that this
   application calls (`CONSOLE_APP_CHAT_BINDINGS=xolo`). Each target must
   exist, differ from `<ID>` and appear once.
-- `CONSOLE_APP_<ID>_API_PATH` (an absolute path) and
-  `CONSOLE_APP_<ID>_AUDIENCE` (not empty): required on any application that
-  is the target of a binding.
+- `CONSOLE_APP_<ID>_API_PATH` (an absolute path without query) and
+  `CONSOLE_APP_<ID>_AUDIENCE` (1 to 255 bytes, no control characters):
+  required on any application that is the target of a binding.
 - While each application has a single instance, placement is the target
   application's configuration. With cells, a per-tenant placement table comes
   later, and the binding resource does not change.
 
 Domain (`internal/core/appsync/domain`):
 
-- `App.Bindings []Binding{Service, PublicURL, APIPath, Audience}`.
-- After the domains, `Plan` adds `PUT .../bindings/<service>`:
-  - `endpoint` is the scheme and port of the provider's `PublicURL`, then
-    `TenantHostname(slug, provider)`, then `APIPath`;
+- `App.Bindings []Binding{ServiceID, PublicURL, APIPath, Audience}`.
+- After the domains, `Plan` adds `PUT .../service-bindings/<serviceID>`
+  (`BindingPath`):
+  - `endpoint` (`BindingEndpoint`) is the scheme and port of the provider's
+    `PublicURL`, then `TenantHostname(slug, provider)`, then `APIPath`;
   - `status` is suspended whenever the tenant or its domain is not active,
     the same rule as for the domain.
 - The binding is written without waiting for the provider's sync. Until the
   provider has synced the tenant, chat's call gets a 404 from it, which chat
   already explains. This avoids a `gateway_pending` state and the risk of
   blocking the purge.
-- `BindingCollection`, so that `Stale` suspends a binding removed from the
-  configuration.
+- `BindingCollection`, keyed by application ID (`Collection.NamedKey`, which
+  the App Covenant client checks instead of a UUID), so that `Stale` suspends
+  a binding removed from the configuration.
 
-Service (`internal/core/appsync/service/syncer.go`): write bindings only to an
-application whose ownership declares the `binding` family (already read into
-`AppState.Ownership`). Skip them for any other application, without recording
-an error.
+Service (`internal/core/appsync/service/syncer.go`): `held` lists the
+bindings only of an application that declares some, since one that does not
+serve the extension would answer 404. Removing an application's last binding
+therefore leaves it as it was; this is harmless, since a binding grants no
+right.
 
 Wiring and docs:
 
-- Resolve binding targets in `internal/cli`, like
-  `../demo/console-demo/internal/cli/serve.go:168-170`.
-- Update `README.md`, `.env.dist`, and the `doc.go` files of `config`,
-  `appsync/domain` and `appsync/service`.
-- Add decision D6 to `docs/roadmap.md`, and remove "its gateway configuration"
-  from its introduction.
-
-Tests:
-
-- Configuration: a missing target, a self-reference, a duplicate, a missing
-  API path or audience.
-- `Plan`: write order, endpoint, suspension.
-- `Stale`: a binding removed from the configuration.
-- Syncer: an application that does not declare the family.
+- `declaredApps` (`internal/cli`) resolves each binding target from the
+  declared applications.
+- `README.md`, `.env.dist`, the `doc.go` files of `config`, `appsync/domain`,
+  `appsync/service` and `adapter/driven/appcovenant`, and decision D6 in
+  `docs/roadmap.md`.
 
 ## 3. Chat (`../chat`)
 

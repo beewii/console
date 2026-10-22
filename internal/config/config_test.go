@@ -2,6 +2,7 @@ package config
 
 import (
 	"log/slog"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -564,6 +565,16 @@ func TestLoadRejectsInvalidApplications(t *testing.T) {
 		"support read without fields":      {"APP_XOLO_SUPPORT_READS": "Quotas=/v1/xolo/tenants/{tenant}/quotas"},
 		"support read bad field":           {"APP_XOLO_SUPPORT_READS": "Quotas=/v1/xolo/tenants/{tenant}/quotas|Scope"},
 		"support read too many fields":     {"APP_XOLO_SUPPORT_READS": "Quotas=/v1/xolo/tenants/{tenant}/quotas|a|b|c|d|e|f|g|h|i|j|k|l|m"},
+		"binding to an undeclared app":     withBinding(map[string]string{"APP_CHAT_BINDINGS": "xolo,search"}),
+		"binding to itself":                withBinding(map[string]string{"APP_CHAT_BINDINGS": "chat"}),
+		"binding twice":                    withBinding(map[string]string{"APP_CHAT_BINDINGS": "xolo, xolo"}),
+		"binding target without API path":  withBinding(map[string]string{"APP_XOLO_API_PATH": ""}),
+		"binding target relative API path": withBinding(map[string]string{"APP_XOLO_API_PATH": "api/v1"}),
+		"binding target API path query":    withBinding(map[string]string{"APP_XOLO_API_PATH": "/api/v1?x=1"}),
+		"binding target network API path":  withBinding(map[string]string{"APP_XOLO_API_PATH": "//evil.example/api"}),
+		"binding target without audience":  withBinding(map[string]string{"APP_XOLO_AUDIENCE": ""}),
+		"binding target audience control":  withBinding(map[string]string{"APP_XOLO_AUDIENCE": "xo\x01lo"}),
+		"binding target audience too long": withBinding(map[string]string{"APP_XOLO_AUDIENCE": strings.Repeat("a", 256)}),
 	}
 	for name, overrides := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -576,6 +587,34 @@ func TestLoadRejectsInvalidApplications(t *testing.T) {
 				t.Fatal("Load() error = nil, want validation error")
 			}
 		})
+	}
+}
+
+// withBinding adds a valid chat-to-xolo binding under overrides.
+func withBinding(overrides map[string]string) map[string]string {
+	values := map[string]string{"APP_CHAT_BINDINGS": "xolo", "APP_XOLO_API_PATH": "/api/v1", "APP_XOLO_AUDIENCE": "xolo"}
+	maps.Copy(values, overrides)
+	return values
+}
+
+func TestLoadBindings(t *testing.T) {
+	values := validApplicationEnvironment()
+	maps.Copy(values, withBinding(map[string]string{"APP_CHAT_BINDINGS": " xolo "}))
+	setEnvironment(t, values)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	chat, xolo := cfg.Applications[0], cfg.Applications[1]
+	if !reflect.DeepEqual(chat.Bindings, []string{"xolo"}) || xolo.APIPath != "/api/v1" || xolo.Audience != "xolo" {
+		t.Fatalf("applications = %+v", cfg.Applications)
+	}
+	// Only a binding target needs an API path and an audience.
+	values = validApplicationEnvironment()
+	maps.Copy(values, map[string]string{"APP_CHAT_BINDINGS": "", "APP_XOLO_API_PATH": "", "APP_XOLO_AUDIENCE": "", "APP_CHAT_API_PATH": "not a path"})
+	setEnvironment(t, values)
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load() without bindings error = %v", err)
 	}
 }
 

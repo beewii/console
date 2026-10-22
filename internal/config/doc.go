@@ -37,6 +37,10 @@
 // SupportReads entries are label=path|field|... with a 1 to 40 character
 // label, an absolute path that must contain {tenant} and whose only other
 // placeholder is {organization}, and 1 to 12 lowercase field names.
+// Bindings name other declared applications, each once and never the
+// application itself; a binding target needs an APIPath, an absolute path
+// without query, and an Audience of 1 to 255 bytes without control
+// characters. Binding IDs are trimmed when loaded.
 // LaunchPath defaults to / and must be an absolute path; SettingsLinks entries
 // are label=path with a 1 to 40 character label and an absolute path whose only
 // placeholder is {organization}.

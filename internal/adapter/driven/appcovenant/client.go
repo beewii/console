@@ -27,9 +27,13 @@ const (
 	listPageSize     = 100
 )
 
-// canonicalUUID is the only key syntax the contract accepts: lowercase, no
+// canonicalUUID is the key syntax of the draft's resources: lowercase, no
 // braces, no whitespace.
 var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// applicationID is the key syntax of a collection keyed by application, such
+// as the service bindings extension.
+var applicationID = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}$`)
 
 type Client struct {
 	http *http.Client
@@ -342,8 +346,9 @@ func validCursor(cursor string) bool {
 }
 
 // ListPage reads one page of a collection at the contract's default size.
-// Each item must carry a canonical UUID under the collection's key field and
-// a string value for each of its fields; anything else is invalid_response.
+// Each item must carry a canonical UUID, or an application ID for a NamedKey
+// collection, under the collection's key field and a string value for each of
+// its fields; anything else is invalid_response.
 func (c *Client) ListPage(ctx context.Context, app domain.App, collection domain.Collection, cursor string) (domain.ListPage, error) {
 	query := url.Values{"limit": {strconv.Itoa(listPageSize)}}
 	if cursor != "" {
@@ -368,7 +373,11 @@ func (c *Client) ListPage(ctx context.Context, app domain.App, collection domain
 	page := domain.ListPage{Resources: make([]domain.Resource, 0, len(*body.Items))}
 	for _, item := range *body.Items {
 		id := item.Key[collection.KeyField]
-		if !canonicalUUID.MatchString(id) {
+		keySyntax := canonicalUUID
+		if collection.NamedKey {
+			keySyntax = applicationID
+		}
+		if !keySyntax.MatchString(id) {
 			return domain.ListPage{}, &domain.RequestError{Code: "invalid_response"}
 		}
 		representation := make(map[string]string, len(collection.Fields)+len(collection.Optional))

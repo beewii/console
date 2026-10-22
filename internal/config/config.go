@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/caarlos0/env/v11"
 
@@ -131,6 +132,13 @@ type Application struct {
 	// SupportReads are label=path|field|... entries the support view reads
 	// from the provisioning API and shows, limited to the listed fields.
 	SupportReads []string `env:"SUPPORT_READS"`
+	// Bindings are the IDs of the other declared applications this one
+	// calls: the console writes it an App Covenant service binding to each,
+	// per tenant. A target needs APIPath, appended to its tenant host to
+	// form the binding endpoint, and Audience, the aud its tokens require.
+	Bindings []string `env:"BINDINGS"`
+	APIPath  string   `env:"API_PATH"`
+	Audience string   `env:"AUDIENCE"`
 }
 
 const maxApplications = 8
@@ -209,6 +217,9 @@ func Load() (Config, error) {
 		}
 		if strings.TrimSpace(app.Name) == "" {
 			app.Name = id
+		}
+		for i, target := range app.Bindings {
+			app.Bindings[i] = strings.TrimSpace(target)
 		}
 		cfg.Applications = append(cfg.Applications, app)
 	}
@@ -533,6 +544,33 @@ func (c Config) validateApplications(baseURL *url.URL) []error {
 		}
 		if _, err := app.ParsedSupportReads(); err != nil {
 			errs = append(errs, fmt.Errorf("application %q support reads: %w", app.ID, err))
+		}
+	}
+	// Binding targets are checked once every application is known.
+	targets := make(map[string]struct{})
+	for _, app := range c.Applications {
+		bound := make(map[string]struct{}, len(app.Bindings))
+		for _, target := range app.Bindings {
+			if _, declared := seen[target]; !declared || target == app.ID {
+				errs = append(errs, fmt.Errorf("application %q binding %q must name another declared application", app.ID, target))
+				continue
+			}
+			if _, twice := bound[target]; twice {
+				errs = append(errs, fmt.Errorf("application %q binds %q twice", app.ID, target))
+			}
+			bound[target] = struct{}{}
+			targets[target] = struct{}{}
+		}
+	}
+	for _, app := range c.Applications {
+		if _, target := targets[app.ID]; !target {
+			continue
+		}
+		if !isRequestPath(app.APIPath) || strings.Contains(app.APIPath, "?") {
+			errs = append(errs, fmt.Errorf("application %q is a binding target: its API path must be an absolute path without query", app.ID))
+		}
+		if app.Audience == "" || len(app.Audience) > 255 || !utf8.ValidString(app.Audience) || strings.IndexFunc(app.Audience, unicode.IsControl) >= 0 {
+			errs = append(errs, fmt.Errorf("application %q is a binding target: its audience must be 1 to 255 bytes without control characters", app.ID))
 		}
 	}
 	return errs

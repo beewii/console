@@ -565,7 +565,9 @@ func traverse(fetch func(cursor string) (domain.ListPage, error)) ([]domain.Reso
 // held lists what the application holds below the tenant: its organizations
 // and members, and the memberships, teams and team memberships of every
 // organization the snapshot or the application has, so a purged tenant's
-// previous incarnation is found when its UUID comes back.
+// previous incarnation is found when its UUID comes back. Service bindings
+// are listed only for an application that declares some: one that does not
+// serve the extension would answer 404.
 func (s *Syncer) held(ctx context.Context, snapshot domain.TenantSnapshot) ([]domain.Resource, error) {
 	organizations, err := s.list(ctx, domain.OrganizationCollection(snapshot.ID))
 	if err != nil {
@@ -576,6 +578,13 @@ func (s *Syncer) held(ctx context.Context, snapshot domain.TenantSnapshot) ([]do
 		return nil, err
 	}
 	held := append(slices.Clone(organizations), members...)
+	if len(s.app.Bindings) > 0 {
+		bindings, err := s.list(ctx, domain.BindingCollection(snapshot.ID))
+		if err != nil {
+			return nil, err
+		}
+		held = append(held, bindings...)
+	}
 	organizationIDs := make([]string, 0, len(snapshot.Organizations)+len(organizations))
 	for _, organization := range snapshot.Organizations {
 		organizationIDs = append(organizationIDs, organization.ID)

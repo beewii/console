@@ -14,13 +14,14 @@ import (
 
 func TestDeclaredAppsKeepDeclarationOrderAndFields(t *testing.T) {
 	apps := declaredApps([]config.Application{
-		{ID: "xolo", Name: "Xolo", ProvisioningURL: "https://xolo.internal:8443", PublicURL: "https://xolo.example.com", HealthPath: "/v1/xolo/healthz", OwnershipPath: "/v1/xolo/ownership", LaunchPath: "/usage", SettingsLinks: []string{"Quotas=/orgs/{organization}/admin/quota"}, SupportReads: []string{"Quotas=/v1/xolo/tenants/{tenant}/quotas|scope|currency"}},
-		{ID: "chat", Name: "chat", ProvisioningURL: "https://chat.internal:8443", PublicURL: "https://chat.example.com", LaunchPath: "/"},
+		{ID: "xolo", Name: "Xolo", ProvisioningURL: "https://xolo.internal:8443", PublicURL: "https://xolo.example.com", HealthPath: "/v1/xolo/healthz", OwnershipPath: "/v1/xolo/ownership", LaunchPath: "/usage", SettingsLinks: []string{"Quotas=/orgs/{organization}/admin/quota"}, SupportReads: []string{"Quotas=/v1/xolo/tenants/{tenant}/quotas|scope|currency"}, APIPath: "/api/v1", Audience: "xolo"},
+		{ID: "chat", Name: "chat", ProvisioningURL: "https://chat.internal:8443", PublicURL: "https://chat.example.com", LaunchPath: "/", Bindings: []string{"xolo"}},
 	})
 	want := []appsyncdomain.App{
 		{ID: "xolo", Name: "Xolo", ProvisioningURL: "https://xolo.internal:8443", PublicURL: "https://xolo.example.com", HealthPath: "/v1/xolo/healthz", OwnershipPath: "/v1/xolo/ownership", LaunchPath: "/usage", SettingsLinks: []appsyncdomain.SettingsLink{{Label: "Quotas", Path: "/orgs/{organization}/admin/quota"}},
 			SupportReads: []appsyncdomain.SupportRead{{Label: "Quotas", Path: "/v1/xolo/tenants/{tenant}/quotas", Fields: []string{"scope", "currency"}}}},
-		{ID: "chat", Name: "chat", ProvisioningURL: "https://chat.internal:8443", PublicURL: "https://chat.example.com", LaunchPath: "/", SettingsLinks: []appsyncdomain.SettingsLink{}, SupportReads: []appsyncdomain.SupportRead{}},
+		{ID: "chat", Name: "chat", ProvisioningURL: "https://chat.internal:8443", PublicURL: "https://chat.example.com", LaunchPath: "/", SettingsLinks: []appsyncdomain.SettingsLink{}, SupportReads: []appsyncdomain.SupportRead{},
+			Bindings: []appsyncdomain.Binding{{ServiceID: "xolo", PublicURL: "https://xolo.example.com", APIPath: "/api/v1", Audience: "xolo"}}},
 	}
 	if !reflect.DeepEqual(apps, want) {
 		t.Fatalf("apps = %+v", apps)

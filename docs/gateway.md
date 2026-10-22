@@ -45,6 +45,77 @@ chat work (step 3) and the Xolo configuration (step 4). Chat keeps the
 mechanism behind a port (`GatewayCredentials`) so another IdP, such as
 Keycloak or Entra, can replace it.
 
+## Credential spike
+
+Run on 2026-10-22 against the pinned Dex image (`v2.46.0-20261007193026-4a50ee5b`),
+with the demo-live configuration, `DEX_SESSIONS_ENABLED=true`, and
+`trustedPeers: [chat]` added to the `xolo` client. Tokens were obtained through
+the authorization code flow on chat's redirect URI, as chat signs in.
+
+Discovery, unchanged demo-live configuration:
+
+- `grant_types_supported`: `authorization_code`, `refresh_token`,
+  `urn:ietf:params:oauth:grant-type:device_code`,
+  `urn:ietf:params:oauth:grant-type:token-exchange`.
+- `introspection_endpoint`: `http://localhost:15556/dex/token/introspect`.
+
+### Chosen mechanism: cross-client trust
+
+Chat adds the `audience:server:client_id:xolo` scope to its sign-in request.
+
+- `trustedPeers: [chat]` on the `xolo` client is required: without it, Dex
+  answers `invalid_scope`. The console, which is not a trusted peer, is
+  refused the same scope.
+- The ID token and the access token both carry `aud: ["xolo", "chat"]` and
+  `azp: "chat"`. The access token is a JWT signed by Dex, and introspection
+  reports it as `token_use: access_token`.
+- Without the scope, both tokens carry `aud: "chat"` only.
+- Lifetime: 24 hours (`expiry.idTokens` also governs access tokens;
+  `expires_in` is 86399). The Dex browser session lasts 12 hours at most.
+
+Xolo, with `ALLOWED_AUDIENCES=xolo`, accepts the token, because
+`audienceAllowed` (`../xolo/internal/http/middleware/authn/oidctoken/authenticator.go:217`)
+matches any listed audience, and refuses a token whose only audience is
+`chat`. No `azp` check is needed: only the `xolo` client and its trusted peers
+can obtain `aud=xolo`.
+
+### Effect on the chat session
+
+- Chat's sign-in rejects the new ID token, because it requires `chat` as the
+  sole audience (`../chat/internal/adapter/driven/oidc/provider.go:168`). It
+  must instead apply OpenID Connect Core 3.1.3.7: `aud` contains `chat`, and
+  with several audiences, `azp` equals `chat`.
+- Chat cannot obtain the Xolo token separately from its sign-in:
+  - a refresh token grant may drop the audience scope and add it back, but
+    only if the original sign-in requested it; otherwise Dex answers
+    `invalid_request` ("unauthorized scope");
+  - Dex keeps one refresh token per user and client: a second sign-in of the
+    same person invalidates the first session's refresh token
+    (`invalid_grant`). Refresh is therefore not used.
+- `GatewayCredentials` returns the session's access token, stored like the ID
+  token today and never logged, and refuses when its `aud` does not contain
+  the binding's `audience`. The chat session ends no later than the token's
+  `exp`. The `audience:server:client_id:<audience>` scope is Dex-specific and
+  stays in the OIDC adapter.
+
+### Rejected mechanisms
+
+- Token exchange is advertised, but Dex exchanges a token issued by an
+  upstream connector that supports it, not a Dex token. The demo's static
+  password database is not such a connector: every attempt answers
+  `invalid_request` ("Requested connector does not exist").
+- Introspection works (`active`, `aud`, `client_id`, `azp`), but adds a call
+  to Dex per request and brings nothing over validating the JWT locally. It
+  also answers requests that carry no client credentials.
+
+### Configuration for steps 2 and 4
+
+- `dex/config.yaml`: `trustedPeers: [chat]` on the `xolo` client.
+- Xolo: `XOLO_HTTP_AUTHN_OIDC_PROVIDER_DEX_ALLOWED_AUDIENCES=xolo`; Xolo's
+  code does not change.
+- Chat: `CHAT_XOLO_AUTH=delegated` requests the audience scope at sign-in and
+  relaxes the audience check as above.
+
 ## 1. App Covenant (`../app-covenant/contract`)
 
 A new, optional resource family, binding:

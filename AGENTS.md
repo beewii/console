@@ -2,7 +2,7 @@
 
 ## Project and source routing
 
-This repository is the Beewii console, the server-first, out-of-band control plane for the Beewii applications that implement App Covenant. It uses Go 1.27.1, PostgreSQL, Cobra, templ, HTMX, and Tailwind CSS.
+This repository is the Beewii console, the server-first, out-of-band control plane for the Beewii applications that implement App Covenant. It uses Go 1.27.3, PostgreSQL, Cobra, templ, HTMX, and Tailwind CSS.
 
 - Read `docs/vision.md` before any feature work: it states the intent, invariants, and non-goals every change must respect. `docs/roadmap.md` holds the planned slices.
 - Read `README.md` for setup, commands, structure, and runtime behavior.

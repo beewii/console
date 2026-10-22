@@ -27,7 +27,7 @@ before the worker purges data; see [Resource lifecycle](docs/resource-lifecycle.
 
 ## Local development
 
-Requirements are Go 1.27.1, Node.js 24, Docker with Compose, Bash, and Make.
+Requirements are Go 1.27.3, Node.js 24, Docker with Compose, Bash, and Make.
 
 ```sh
 make setup

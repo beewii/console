@@ -305,6 +305,21 @@ func TestGlobalHealthAndAssetsIgnoreHostRouting(t *testing.T) {
 	}
 }
 
+func TestEmbeddedComponentScriptMatchesLayout(t *testing.T) {
+	auth, tenancy := defaultFakes()
+	handler := newTestHandler(auth, tenancy, false)
+	page := request(t, handler, http.MethodGet, "http://app.localhost:8080/sign-in", nil)
+	_, rest, found := strings.Cut(page.Body.String(), `src="/assets/js/`)
+	if !found {
+		t.Fatalf("component script missing from layout: %s", page.Body)
+	}
+	name, _, _ := strings.Cut(rest, `"`)
+	rec := request(t, handler, http.MethodGet, "http://app.localhost:8080/assets/js/"+name, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "javascript") {
+		t.Fatalf("%s status=%d content-type=%q", name, rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
 func TestBaseOriginSharesApplicationRoutesAndPlatformIsModeBound(t *testing.T) {
 	auth, tenancy := defaultFakes()
 	managed := newTestHandler(auth, tenancy, true)

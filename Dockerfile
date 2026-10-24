@@ -25,6 +25,7 @@ RUN go mod download
 COPY . .
 COPY --from=assets /src/assets/css/output.css ./assets/css/output.css
 COPY --from=assets /src/assets/vendor/htmx.min.js ./assets/vendor/htmx.min.js
+COPY --from=gomod /src/assets/js ./assets/js
 RUN make generate
 
 ARG VERSION=dev
@@ -38,9 +39,6 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
 
-# shadcn-templ serves its component JS bundle from the embedded module files
-# only with GO_ENV=production.
-ENV GO_ENV=production
 COPY --from=build /out/console /console
 EXPOSE 8080 8443
 USER nonroot:nonroot

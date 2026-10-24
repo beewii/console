@@ -144,7 +144,7 @@ internal/adapter/driving/http/                public host routing and server-ren
 internal/adapter/driving/provisioning/        mTLS JSON control plane
 internal/cli/                                 commands, composition, and coordinated lifecycle
 internal/config/                              CONSOLE_* configuration
-assets/                                       embedded CSS, HTMX, and templUI bundle
+assets/                                       embedded CSS, HTMX, and shadcn-templ bundle
 docs/                                         extension and operational guidance
 ```
 
@@ -169,7 +169,7 @@ Host dispatch happens before session authentication:
 - an active `tenant_domains` row identifies a tenant host;
 - malformed, unknown, suspended-tenant, and suspended-domain hosts receive the
   same 404 response;
-- health, assets, and the templUI script remain globally reachable.
+- health, assets, and the shadcn-templ script remain globally reachable.
 
 Resolutions are memoized for `CONSOLE_TENANT_CACHE_TTL`, unknown hostnames
 included, so a request flood cannot turn into one query per request. A
@@ -337,7 +337,7 @@ every application that still holds the old resource. To recover, give the new
 resource another slug or email in the console; the next pass succeeds.
 
 The shared layout mounts `@components.Scripts()` exactly once and serves the
-matching templUI bundle from `/components/`. Edit `.templ` and
+matching shadcn-templ bundle from `/assets/js/`, built by `make assets`. Edit `.templ` and
 `assets/css/globals.css`, then use repository generation targets; do not edit
 generated templ or compiled CSS.
 

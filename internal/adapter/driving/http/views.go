@@ -2,7 +2,7 @@ package httpadapter
 
 import (
 	"github.com/a-h/templ"
-	"github.com/templui/templui/v2/components/badge"
+	"github.com/axadrn/shadcn-templ/v2/components/badge"
 
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 	authdomain "github.com/beewii/console/internal/core/auth/domain"

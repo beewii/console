@@ -24,7 +24,7 @@ updates:
           - "github.com/jackc/pgx/v5"
           - "github.com/markbates/goth"
           - "github.com/spf13/cobra"
-          - "github.com/templui/templui/v2"
+          - "github.com/axadrn/shadcn-templ/v2"
           - "golang.org/x/oauth2"
     ignore:
       - dependency-name: "github.com/a-h/templ"
@@ -41,7 +41,7 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "github.com/spf13/cobra"
         update-types: ["version-update:semver-major"]
-      - dependency-name: "github.com/templui/templui/v2"
+      - dependency-name: "github.com/axadrn/shadcn-templ/v2"
         update-types: ["version-update:semver-major"]
       - dependency-name: "golang.org/x/oauth2"
         update-types: ["version-update:semver-major"]

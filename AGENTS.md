@@ -30,11 +30,11 @@ Do not manually edit templ-generated `*_templ.go` files, compiled `assets/css/ou
 
 ## shadcn-templ components
 
-- Prefer a shadcn-templ primitive from `github.com/templui/templui/v2/components/...` before creating an equivalent application component.
-- shadcn-templ v2 is currently in beta: the upstream module is published under the legacy path `github.com/templui/templui/v2` (not `github.com/axadrn/shadcn-templ/v2` as the docs say). Always `go get github.com/templui/templui/v2@<version>` and import from that path.
+- Prefer a shadcn-templ primitive from `github.com/axadrn/shadcn-templ/v2/components/...` before creating an equivalent application component.
+- shadcn-templ v2 is currently in beta and published as `github.com/axadrn/shadcn-templ/v2` (the legacy `github.com/templui/templui/v2` path no longer resolves from v2.0.0-beta.15). Always `go get github.com/axadrn/shadcn-templ/v2@<version>` and import from that path.
 - Keep theme changes in the Tailwind sources (`assets/css/globals.css`). The `<body>` carries the active style class (`style-nova`).
 - Primitives render `cn-*` classes, not plain utilities: `make assets` runs `scripts/vendor-templui-assets.sh` to copy the module stylesheets and component templates into `assets/css/templui/` (build-time only), which `globals.css` imports and scans. Re-run it after a module bump.
-- Keep `GO_ENV=production` in every environment (`.env.dist`, Dockerfile): templui reads `GO_ENV` itself, and any other value makes it expect a local `components/` directory and serve an empty JS bundle under the import workflow.
+- The module does not ship its component JS bundle: the same script builds it with `go tool shadcn-templ bundle` into `assets/js/` under the name `bundleSrc` renders, and the binary embeds and serves it from `/assets/js/`.
 - Put application-owned components in a dedicated subpackage of the driving adapter and compose shadcn-templ primitives rather than copying them.
 - Render `@components.Scripts()` exactly once from the shared layout to mount the generated JS bundle; the matching route is mounted by `NewHandler`.
 

@@ -69,9 +69,10 @@
 //
 // Application-owned components belong in a dedicated subpackage of this
 // adapter. shadcn-templ primitives are imported directly from
-// github.com/templui/templui/v2/components and composed in views; the
+// github.com/axadrn/shadcn-templ/v2/components and composed in views; the
 // generated JS bundle is mounted once from the shared layout
-// (@components.Scripts) and served from /components/templui-<hash>.js.
+// (@components.Scripts) and served from /assets/js/shadcn-templ-<hash>.js,
+// which make assets builds.
 // Theme changes belong in assets/css/globals.css.
 //
 // Presentation-only validation stays in this adapter. Product rules and use

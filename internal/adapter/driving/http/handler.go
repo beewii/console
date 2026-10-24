@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
-	"github.com/templui/templui/v2/components"
 
 	"github.com/beewii/console/assets"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
@@ -124,7 +123,6 @@ func NewHandler(options Options) http.Handler {
 	h.globalMux.HandleFunc("GET /health/live", h.live)
 	h.globalMux.HandleFunc("GET /health/ready", h.ready)
 	h.globalMux.Handle("GET /assets/", assetHandler(options.Development))
-	h.globalMux.Handle("GET /components/", components.ScriptsHandler())
 
 	h.baseMux = http.NewServeMux()
 	h.registerApplicationRoutes(h.baseMux, authLimiter)
@@ -203,7 +201,7 @@ func (h *handler) registerApplicationRoutes(mux *http.ServeMux, authLimiter *aut
 }
 
 func (h *handler) dispatch(w http.ResponseWriter, r *http.Request) {
-	if strings.HasPrefix(r.URL.Path, "/assets/") || strings.HasPrefix(r.URL.Path, "/components/") || strings.HasPrefix(r.URL.Path, "/health/") {
+	if strings.HasPrefix(r.URL.Path, "/assets/") || strings.HasPrefix(r.URL.Path, "/health/") {
 		h.globalMux.ServeHTTP(w, r)
 		return
 	}

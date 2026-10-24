@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/templui/templui/v2/components/badge"
+	"github.com/axadrn/shadcn-templ/v2/components/badge"
 
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 )

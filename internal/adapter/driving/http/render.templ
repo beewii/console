@@ -1,0 +1,73 @@
+package httpadapter
+
+import "github.com/beewii/console/internal/adapter/driving/http/ui"
+
+// The shells render the whole body, so a boosted navigation swaps the body
+// content for the fragment and the skip link and chrome come with it.
+
+templ skipLink() {
+	<a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-2 focus:outline-offset-2 focus:outline-ring">Skip to content</a>
+}
+
+templ userDocument(s ui.Shell, body templ.Component) {
+	@layout(s.Title) {
+		@ui.UserShell(s) {
+			@body
+		}
+	}
+}
+
+templ userFragment(s ui.Shell, body templ.Component) {
+	<title>{ s.Title }</title>
+	@skipLink()
+	@ui.UserShell(s) {
+		@body
+	}
+}
+
+templ homeDocument(s ui.Shell, body templ.Component) {
+	@layout(s.Title) {
+		@ui.HomeLayout(s) {
+			@body
+		}
+	}
+}
+
+templ homeFragment(s ui.Shell, body templ.Component) {
+	<title>{ s.Title }</title>
+	@skipLink()
+	@ui.HomeLayout(s) {
+		@body
+	}
+}
+
+templ platformDocument(p ui.PlatformShell, body templ.Component) {
+	@layout(p.Title) {
+		@ui.PlatformLayout(p) {
+			@body
+		}
+	}
+}
+
+templ platformFragment(p ui.PlatformShell, body templ.Component) {
+	<title>{ p.Title }</title>
+	@skipLink()
+	@ui.PlatformLayout(p) {
+		@body
+	}
+}
+
+// pageHeader is the h1 of a shell page with its lead sentence and actions.
+templ pageHeader(title, lead string) {
+	<div class="mb-6 flex flex-wrap items-end justify-between gap-4">
+		<div class="min-w-0">
+			<h1 class="text-2xl font-semibold tracking-tight">{ title }</h1>
+			if lead != "" {
+				<p class="mt-1 max-w-2xl text-sm text-muted-foreground">{ lead }</p>
+			}
+		</div>
+		<div class="flex flex-wrap items-center gap-2">
+			{ children... }
+		</div>
+	</div>
+}

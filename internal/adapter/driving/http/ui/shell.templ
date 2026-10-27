@@ -1,0 +1,477 @@
+package ui
+
+import (
+	"github.com/axadrn/shadcn-templ/v2/components/breadcrumb"
+	"github.com/axadrn/shadcn-templ/v2/components/command"
+	"github.com/axadrn/shadcn-templ/v2/components/dialog"
+	"github.com/axadrn/shadcn-templ/v2/components/dropdownmenu"
+	"github.com/axadrn/shadcn-templ/v2/components/icon"
+	"github.com/axadrn/shadcn-templ/v2/components/kbd"
+	"github.com/axadrn/shadcn-templ/v2/components/sidebar"
+	"github.com/axadrn/shadcn-templ/v2/components/toast"
+	"github.com/axadrn/shadcn-templ/v2/utils"
+)
+
+const searchDialogID = "console-search"
+
+// UserShell is the settings layout of a tenant host: a collapsible sidebar
+// with the application switcher on top, navigation groups by permission, and
+// the account menu at the bottom. Children render inside the one main element.
+templ UserShell(s Shell) {
+	@sidebar.Provider(sidebar.ProviderProps{DisableDefaultOpen: s.Collapsed}) {
+		@sidebar.Sidebar(sidebar.Props{Collapsible: sidebar.CollapsibleIcon}) {
+			@sidebar.Header() {
+				@appSwitcher(s.Apps, s.Workspace)
+			}
+			@sidebar.Content() {
+				@sidebar.Group() {
+					@sidebar.Menu() {
+						@navItem("/", "Home", icon.House, s.Section == "home", 0)
+						@navSearch()
+					}
+				}
+				if s.Can.Workspace() {
+					@sidebar.Group() {
+						@sidebar.GroupLabel() {
+							Workspace
+						}
+						@sidebar.Menu() {
+							if s.Can.ManageOrganizations {
+								@navItem("/admin", "Overview", icon.LayoutDashboard, s.Section == "overview", s.Attention)
+							}
+							if s.Can.ManageAccounts {
+								@navItem("/admin/accounts", "People", icon.Users, s.Section == "people", 0)
+							}
+							if s.Can.ManageOrganizations {
+								@navItem("/admin/organizations", "Organizations", icon.Building2, s.Section == "organizations", 0)
+							}
+							if s.Can.ManageAccounts && s.Can.ManageOrganizations {
+								@navItem("/admin/access", "Access review", icon.ShieldCheck, s.Section == "access", 0)
+							}
+							if s.Can.ViewAuditLog {
+								@navItem("/admin/audit", "Activity", icon.Activity, s.Section == "activity", 0)
+							}
+							if s.Can.ManageOrganizations {
+								@navItem("/admin/applications", "Applications", icon.LayoutGrid, s.Section == "applications", 0)
+							}
+						}
+					}
+				}
+				if len(s.Orgs) > 0 {
+					@orgGroup(s)
+				}
+				@sidebar.Group() {
+					@sidebar.GroupLabel() {
+						You
+					}
+					@sidebar.Menu() {
+						@navItem("/account/access", "Your access", icon.KeyRound, s.Section == "your-access", 0)
+						@navItem("/account", "Profile and sign-in", icon.UserRound, s.Section == "account", 0)
+					}
+				}
+			}
+			@sidebar.Footer() {
+				@accountMenu(s.UserName, s.UserEmail, s.WorkspacesHref, s.PlatformHref, "")
+			}
+			@sidebar.Rail()
+		}
+		@sidebar.Inset(sidebar.InsetProps{ID: "main-content", Class: "min-w-0 bg-background"}) {
+			@shellHeader(s.Crumbs)
+			<div class="mx-auto w-full max-w-[1200px] flex-1 px-4 py-6 sm:px-8 sm:py-8">
+				{ children... }
+			</div>
+		}
+	}
+	@searchDialog(userCommands(s), "/search")
+	@toast.Toaster()
+}
+
+// PlatformLayout is the administrator shell: the same chrome, a permanent ink
+// context bar that names the scope, and an incident banner while an
+// application does not answer.
+templ PlatformLayout(p PlatformShell) {
+	<div class="sticky top-0 z-30 flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-1 bg-primary px-4 py-1.5 text-xs text-primary-foreground sm:px-6">
+		<p><span class="font-semibold">Platform administration</span><span class="opacity-80">, all tenants, administrative data only</span></p>
+		<a href={ templ.SafeURL(p.WorkspaceHref) } hx-boost="false" class="inline-flex items-center gap-1 rounded-sm font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+			@icon.ArrowLeft(icon.Props{Size: 14})
+			Return to my workspace
+		</a>
+	</div>
+	@sidebar.Provider(sidebar.ProviderProps{DisableDefaultOpen: p.Collapsed}) {
+		@sidebar.Sidebar(sidebar.Props{Collapsible: sidebar.CollapsibleIcon, Class: "md:top-9 md:h-[calc(100svh-2.25rem)]"}) {
+			@sidebar.Header() {
+				@sidebar.Menu() {
+					@sidebar.MenuItem() {
+						@sidebar.MenuButton(sidebar.MenuButtonProps{Href: "/platform", Size: sidebar.MenuButtonSizeLg, Tooltip: "Console platform"}) {
+							<span aria-hidden="true" class="bw-tile bg-primary text-primary-foreground">P</span>
+							<span class="grid flex-1 text-left leading-tight">
+								<span class="truncate text-[15px] font-semibold">Console</span>
+								<span class="truncate text-xs text-muted-foreground">Platform</span>
+							</span>
+						}
+					}
+				}
+			}
+			@sidebar.Content() {
+				@sidebar.Group() {
+					@sidebar.Menu() {
+						@navSearch()
+					}
+				}
+				@sidebar.Group() {
+					@sidebar.GroupLabel() {
+						Operate
+					}
+					@sidebar.Menu() {
+						@navItem("/platform", "Operations", icon.Inbox, p.Section == "operations", p.Attention)
+						@navItem("/platform/tenants", "Tenants", icon.Boxes, p.Section == "tenants", 0)
+						@navItem("/platform/applications", "Applications", icon.Server, p.Section == "applications", 0)
+					}
+				}
+			}
+			@sidebar.Footer() {
+				@accountMenu(p.UserName, p.UserEmail, "", "", p.WorkspaceHref)
+			}
+			@sidebar.Rail()
+		}
+		@sidebar.Inset(sidebar.InsetProps{ID: "main-content", Class: "min-w-0 bg-background"}) {
+			for _, incident := range p.Incidents {
+				<div role="alert" class="bw-veil-danger flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2.5 text-sm sm:px-8">
+					@icon.TriangleAlert(icon.Props{Size: 16})
+					<p><span class="font-semibold">{ incident.App } is unreachable.</span> Provisioning to it is paused and retries automatically. <code class="font-mono text-xs">{ incident.Code }</code></p>
+					<a href={ templ.SafeURL(incident.Href) } class="ml-auto font-medium underline underline-offset-4">View application</a>
+				</div>
+			}
+			@shellHeader(p.Crumbs)
+			<div class="mx-auto w-full max-w-[1200px] flex-1 px-4 py-6 sm:px-8 sm:py-8">
+				{ children... }
+			</div>
+		}
+	}
+	@searchDialog(platformCommands(p.Create), "/platform/search")
+	@toast.Toaster()
+}
+
+// HomeLayout is the full-screen entry of a tenant host: no sidebar, the
+// workspace name and the account menu in a slim top bar.
+templ HomeLayout(s Shell) {
+	<div class="min-h-svh bg-surface">
+		<header class="mx-auto flex h-14 w-full max-w-[1200px] items-center justify-between gap-4 px-4 sm:px-8">
+			<p class="flex min-w-0 items-center gap-2">
+				<span aria-hidden="true" class="bw-tile bg-tint-slate-soft text-tint-slate-strong">C</span>
+				<span class="truncate font-semibold">{ s.Workspace }</span>
+			</p>
+			<div class="flex items-center gap-2">
+				<button type="button" data-console-search-trigger class="hidden h-8 items-center gap-2 rounded-lg border bg-background px-2.5 text-sm text-muted-foreground hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:inline-flex" { dialog.TriggerFor(searchDialogID)... }>
+					@icon.Search(icon.Props{Size: 14})
+					Search
+					@kbd.Kbd() {
+						Ctrl K
+					}
+				</button>
+				@homeAccountMenu(s)
+			</div>
+		</header>
+		<main id="main-content" class="mx-auto w-full max-w-[1200px] px-4 pb-16 pt-6 sm:px-8 sm:pt-12">
+			{ children... }
+		</main>
+	</div>
+	@searchDialog(userCommands(s), "/search")
+	@toast.Toaster()
+}
+
+templ shellHeader(crumbs []Crumb) {
+	<header class="sticky top-0 z-20 flex h-[52px] shrink-0 items-center gap-2 border-b bg-background/95 px-3 backdrop-blur sm:px-4">
+		@sidebar.Trigger()
+		if len(crumbs) > 0 {
+			@breadcrumb.Breadcrumb(breadcrumb.Props{Class: "min-w-0"}) {
+				@breadcrumb.List() {
+					for i, crumb := range crumbs {
+						if i > 0 {
+							@breadcrumb.Separator()
+						}
+						@breadcrumb.Item() {
+							if i == len(crumbs)-1 || crumb.Href == "" {
+								@breadcrumb.Page() {
+									{ crumb.Label }
+								}
+							} else {
+								@breadcrumb.Link(breadcrumb.LinkProps{Href: crumb.Href}) {
+									{ crumb.Label }
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	</header>
+}
+
+templ navItem(href, label string, glyph func(...icon.Props) templ.Component, active bool, count int) {
+	@sidebar.MenuItem() {
+		@sidebar.MenuButton(sidebar.MenuButtonProps{Href: href, IsActive: active, Tooltip: label, Attributes: ariaCurrent(active)}) {
+			@glyph()
+			<span>{ label }</span>
+		}
+		if count > 0 {
+			@sidebar.MenuBadge() {
+				<span class="sr-only">, </span>{ count }<span class="sr-only"> to handle</span>
+			}
+		}
+	}
+}
+
+templ navSearch() {
+	@sidebar.MenuItem() {
+		@sidebar.MenuButton(sidebar.MenuButtonProps{Tooltip: "Search", Attributes: utils.MergeAttributes(dialog.TriggerFor(searchDialogID), templ.Attributes{"data-console-search-trigger": true})}) {
+			@icon.Search()
+			<span>Search</span>
+			<span class="ml-auto text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">Ctrl K</span>
+		}
+	}
+}
+
+// appSwitcher is the list the design system's AppSwitcher pattern settled on:
+// the console first, then each declared application with its state.
+templ appSwitcher(apps []App, workspace string) {
+	@sidebar.Menu() {
+		@sidebar.MenuItem() {
+			@dropdownmenu.DropdownMenu() {
+				@sidebar.MenuButton(sidebar.MenuButtonProps{Size: sidebar.MenuButtonSizeLg, Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": "Switch application"})}) {
+					<span aria-hidden="true" class="bw-tile bg-tint-slate-soft text-tint-slate-strong">C</span>
+					<span class="grid flex-1 text-left leading-tight">
+						<span class="truncate text-[15px] font-semibold">Console</span>
+						<span class="truncate text-xs text-muted-foreground">{ workspace }</span>
+					</span>
+					@icon.ChevronsUpDown(icon.Props{Class: "ml-auto"})
+				}
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "min-w-64"}) {
+					@dropdownmenu.Group() {
+						@dropdownmenu.Label() {
+							Applications
+						}
+						@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/"}) {
+							<span aria-hidden="true" class="bw-tile size-6 text-[10px] bg-tint-slate-soft text-tint-slate-strong">C</span>
+							<span class="flex-1">Console</span>
+							@icon.Check(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-label": "Current application"}})
+						}
+						for _, app := range apps {
+							if app.URL != "" {
+								@dropdownmenu.Item(dropdownmenu.ItemProps{Href: app.URL, Target: "_blank"}) {
+									@appTile(app.Name, "size-6 text-[10px]")
+									<span class="flex-1">{ app.Name }<span class="sr-only"> (opens in a new tab)</span></span>
+									if app.State != "ready" {
+										@StatusBadge(app.State)
+									}
+								}
+							} else {
+								@dropdownmenu.Item(dropdownmenu.ItemProps{Disabled: true}) {
+									@appTile(app.Name, "size-6 text-[10px]")
+									<span class="flex-1">{ app.Name }</span>
+									@StatusBadge(app.State)
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+templ orgGroup(s Shell) {
+	@sidebar.Group() {
+		@sidebar.GroupLabel() {
+			Organization
+		}
+		{{ current := s.Orgs[0] }}
+		if s.Org != nil {
+			{{ current = *s.Org }}
+		}
+		@sidebar.Menu() {
+			@sidebar.MenuItem() {
+				if len(s.Orgs) > 1 {
+					@dropdownmenu.DropdownMenu() {
+						@sidebar.MenuButton(sidebar.MenuButtonProps{Tooltip: current.Name, Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": "Switch organization, current " + current.Name})}) {
+							@orgTile(current.Name)
+							<span class="truncate">{ current.Name }</span>
+							@icon.ChevronsUpDown(icon.Props{Class: "ml-auto"})
+						}
+						@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "min-w-56"}) {
+							@dropdownmenu.Label() {
+								Organizations you manage
+							}
+							for _, org := range s.Orgs {
+								@dropdownmenu.Item(dropdownmenu.ItemProps{Href: org.Href()}) {
+									@orgTile(org.Name)
+									<span class="flex-1">{ org.Name }</span>
+									<span class="text-xs text-muted-foreground">{ org.Role }</span>
+									if org.Slug == current.Slug {
+										@icon.Check(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-label": "Current organization"}})
+									}
+								}
+							}
+						}
+					}
+				} else {
+					<div class="flex h-8 items-center gap-2 px-2 text-sm group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+						@orgTile(current.Name)
+						<span class="truncate group-data-[collapsible=icon]:hidden">{ current.Name }</span>
+						<span class="ml-auto text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">{ current.Role }</span>
+					</div>
+				}
+			}
+			{{ base := "/o/" + current.Slug }}
+			{{ here := s.Org != nil && s.Org.Slug == current.Slug }}
+			@navItem(base+"/overview", "Overview", icon.LayoutDashboard, here && s.Section == "org-overview", 0)
+			@navItem(base+"/members", "Members", icon.Users, here && s.Section == "org-members", 0)
+			if current.ManageTeams {
+				@navItem(base+"/teams", "Teams", icon.UsersRound, here && s.Section == "org-teams", 0)
+			}
+			@navItem(base+"/activity", "Activity", icon.Activity, here && s.Section == "org-activity", 0)
+		}
+	}
+}
+
+// accountMenu offers the context switches. Each is an explicit full-page
+// navigation because sessions are bound to one hostname.
+templ accountMenu(name, email, workspacesHref, platformHref, returnHref string) {
+	@sidebar.Menu() {
+		@sidebar.MenuItem() {
+			@dropdownmenu.DropdownMenu() {
+				@sidebar.MenuButton(sidebar.MenuButtonProps{Size: sidebar.MenuButtonSizeLg, Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": "Account menu"})}) {
+					@Avatar(displayName(name, email), "")
+					<span class="grid flex-1 text-left leading-tight">
+						<span class="truncate text-sm font-medium">{ displayName(name, email) }</span>
+						if name != "" {
+							<span class="truncate text-xs text-muted-foreground">{ email }</span>
+						}
+					</span>
+					@icon.ChevronsUpDown(icon.Props{Class: "ml-auto"})
+				}
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideTop, Class: "min-w-56"}) {
+					@accountMenuItems(workspacesHref, platformHref, returnHref)
+				}
+			}
+		}
+	}
+}
+
+templ homeAccountMenu(s Shell) {
+	@dropdownmenu.DropdownMenu() {
+		<button class="inline-flex size-8 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" aria-label="Account menu" { dropdownmenu.Trigger(ctx)... }>
+			@Avatar(displayName(s.UserName, s.UserEmail), "")
+		</button>
+		@dropdownmenu.Content(dropdownmenu.ContentProps{Align: dropdownmenu.AlignEnd, Class: "min-w-56"}) {
+			@dropdownmenu.Label() {
+				<span class="block truncate text-sm font-medium text-foreground">{ displayName(s.UserName, s.UserEmail) }</span>
+				if s.UserName != "" {
+					<span class="block truncate text-xs font-normal">{ s.UserEmail }</span>
+				}
+			}
+			@dropdownmenu.Separator()
+			if s.Can.Workspace() {
+				@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/admin"}) {
+					@icon.Settings()
+					Settings
+				}
+			} else if len(s.Orgs) > 0 {
+				@dropdownmenu.Item(dropdownmenu.ItemProps{Href: s.Orgs[0].Href()}) {
+					@icon.Settings()
+					Settings
+				}
+			}
+			@accountMenuItems(s.WorkspacesHref, s.PlatformHref, "")
+		}
+	}
+}
+
+templ accountMenuItems(workspacesHref, platformHref, returnHref string) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/account/access"}) {
+		@icon.KeyRound()
+		Your access
+	}
+	if workspacesHref != "" {
+		@dropdownmenu.Item(dropdownmenu.ItemProps{Href: workspacesHref, Attributes: templ.Attributes{"hx-boost": "false"}}) {
+			@icon.Building2()
+			Switch workspace
+		}
+	}
+	if platformHref != "" {
+		@dropdownmenu.Item(dropdownmenu.ItemProps{Href: platformHref, Attributes: templ.Attributes{"hx-boost": "false"}}) {
+			@icon.ShieldCheck()
+			Platform administration
+		}
+	}
+	if returnHref != "" {
+		@dropdownmenu.Item(dropdownmenu.ItemProps{Href: returnHref, Attributes: templ.Attributes{"hx-boost": "false"}}) {
+			@icon.ArrowLeft()
+			Return to my workspace
+		}
+	}
+	@dropdownmenu.Separator()
+	<form method="post" action="/sign-out" hx-boost="false">
+		<button type="submit" class="flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent focus-visible:bg-accent [&_svg]:size-4 [&_svg]:text-muted-foreground">
+			@icon.LogOut()
+			Sign out
+		</button>
+	</form>
+}
+
+// Command is one entry of the search dialog: a page, an action, or an object
+// the viewer may manage.
+type Command struct {
+	Group, Label, Href string
+}
+
+templ searchDialog(commands []Command, searchURL string) {
+	@command.Dialog(command.DialogProps{ID: searchDialogID, Title: "Search", Description: "Search pages, actions, and the people and organizations you manage."}) {
+		@command.Command(command.Props{Label: "Search"}) {
+			@command.Input(command.InputProps{Placeholder: "Search pages, people, actions...", Attributes: templ.Attributes{"name": "q", "hx-get": searchURL, "hx-trigger": "input changed delay:250ms", "hx-target": "#console-search-results", "hx-swap": "innerHTML"}})
+			@command.List() {
+				@command.Empty() {
+					No results.
+				}
+				for _, group := range commandGroups(commands) {
+					@command.Group(command.GroupProps{Heading: group}) {
+						for _, c := range commands {
+							if c.Group == group {
+								@CommandItem(c)
+							}
+						}
+					}
+				}
+				<div id="console-search-results"></div>
+			}
+		}
+	}
+}
+
+// CommandItem navigates on selection through console.js, which follows the
+// data-href of the item a command-select event comes from.
+templ CommandItem(c Command) {
+	@command.Item(command.ItemProps{Value: c.Group + " " + c.Label, Attributes: templ.Attributes{"data-href": c.Href}}) {
+		{ c.Label }
+	}
+}
+
+templ appTile(name, class string) {
+	<span aria-hidden="true" class={ "bw-tile", tint(name), class }>{ Initials(name) }</span>
+}
+
+templ orgTile(name string) {
+	<span aria-hidden="true" class={ "bw-tile size-5 rounded-md text-[9px]", tint(name) }>{ Initials(name) }</span>
+}
+
+// Avatar is a tinted initials circle; providers do not supply pictures.
+templ Avatar(name, class string) {
+	<span aria-hidden="true" class={ "inline-flex size-7 flex-none items-center justify-center rounded-full text-[11px] font-semibold tracking-wide", tint(name), class }>{ Initials(name) }</span>
+}
+
+func ariaCurrent(active bool) templ.Attributes {
+	if active {
+		return templ.Attributes{"aria-current": "page"}
+	}
+	return nil
+}

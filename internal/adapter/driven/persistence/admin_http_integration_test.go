@@ -73,7 +73,7 @@ func TestAdminHTTPCreatesTenantAndAccountWithCache(t *testing.T) {
 		"slug": {"created"}, "name": {"Created tenant"},
 		"domain": {"created.localhost"}, "owner_email": {fixture.actor.Email},
 	})
-	if location := tenantResponse.Header().Get("Location"); location != "/platform" {
+	if location := tenantResponse.Header().Get("Location"); !strings.HasPrefix(location, "/platform/tenants/") || !strings.HasSuffix(location, "?created=1&tab=provisioning") {
 		t.Fatalf("tenant creation location=%q", location)
 	}
 	tenantRequestID := tenantResponse.Header().Get("X-Request-ID")
@@ -96,7 +96,7 @@ func TestAdminHTTPCreatesTenantAndAccountWithCache(t *testing.T) {
 	accountResponse := post("http://created.localhost/admin/accounts", seedSession("created.localhost", tenantID), url.Values{
 		"email": {"new@example.com"}, "tenant_role": {"member"},
 	})
-	if location := accountResponse.Header().Get("Location"); location != "/admin/accounts" {
+	if location := accountResponse.Header().Get("Location"); location != "/admin/accounts?notice=created" {
 		t.Fatalf("account creation location=%q", location)
 	}
 	accountRequestID := accountResponse.Header().Get("X-Request-ID")

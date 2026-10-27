@@ -1,92 +1,186 @@
 package httpadapter
 
 import (
-	"context"
-	"errors"
 	"net/http"
+	"strings"
 
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
+type homeState struct {
+	FirstName string
+	Apps      []appsyncdomain.Launch
+	// AppsDeclared is false when the deployment declares no application, as
+	// opposed to a tenant whose applications could not be read.
+	AppsDeclared bool
+	AppsUnread   bool
+	Attention    []ui.Signal
+	// AttentionHref leads to the full queue; empty for a plain member.
+	AttentionHref string
+	// Organizations is the viewer's membership count, shown to a member as the
+	// entry to Your access.
+	Organizations int
+	Member        bool
+}
+
+// home is the full-screen entry of a tenant host: the applications first,
+// then what the viewer's role asks them to handle.
 func (h *handler) home(w http.ResponseWriter, r *http.Request) {
 	tenant, identity := tenantFromRequest(r), identityFromRequest(r)
 	if tenant.ID == "" {
-		if h.standalone && identity.PlatformRole == "admin:platform" {
+		if h.standalone && identity.PlatformRole == platformAdminRole {
 			http.Redirect(w, r, "/platform", http.StatusSeeOther)
 			return
 		}
 		http.Redirect(w, r, "/tenants", http.StatusSeeOther)
 		return
 	}
-	organizations, err := h.tenancy.ListAccessibleOrganizations(r.Context(), tenant.ID, identity.ID)
+	accesses, err := h.tenancy.ListAccessibleOrganizations(r.Context(), tenant.ID, identity.ID)
 	if err != nil {
-		h.logger.ErrorContext(r.Context(), "list organizations", "error", err)
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		h.tenancyFailure(w, r, "list organizations", err)
 		return
 	}
-	switch len(organizations) {
-	case 0:
-		// A tenant owner with no membership lands here too. Supervising the
-		// tenant is a separate surface and never opens an organization.
-		if actorFromRequest(r).TenantRole.Permits(tenantdomain.PermissionManageOrganizations) {
-			http.Redirect(w, r, "/admin", http.StatusSeeOther)
-			return
-		}
-		h.renderPageOrFragment(w, r, http.StatusForbidden, forbiddenPage(), forbiddenMain())
-	case 1:
-		http.Redirect(w, r, "/o/"+organizations[0].Slug+"/", http.StatusSeeOther)
+	shell := h.userShell(r, "home", "Home")
+	// Supervising the tenant is a separate surface: a tenant owner without a
+	// membership still gets the home, anyone else without one gets nothing.
+	if len(accesses) == 0 && !shell.Can.Workspace() {
+		h.renderHome(w, r, http.StatusForbidden, shell, homeNoOrganization())
+		return
+	}
+	state := homeState{FirstName: firstName(identity.DisplayName), Organizations: len(accesses), AppsDeclared: h.applications != nil && tenant.Slug != ""}
+	if state.AppsDeclared {
+		state.Apps = h.launches(r, "")
+		state.AppsUnread = state.Apps == nil
+	}
+	switch {
+	case shell.Can.Workspace():
+		state.Attention, state.AttentionHref = h.workspaceSignals(r, state.Apps), "/admin"
+	case len(shell.Orgs) > 0:
+		state.Attention, state.AttentionHref = h.organizationSignals(r, shell.Orgs), shell.Orgs[0].Href()
 	default:
-		http.Redirect(w, r, "/organizations", http.StatusSeeOther)
+		state.Member = true
 	}
+	h.renderHome(w, r, http.StatusOK, shell, homeMain(state))
 }
 
+// organizations predates the home page; the list now lives in Your access.
 func (h *handler) organizations(w http.ResponseWriter, r *http.Request) {
-	tenant, identity := tenantFromRequest(r), identityFromRequest(r)
-	organizations, err := h.tenancy.ListAccessibleOrganizations(r.Context(), tenant.ID, identity.ID)
-	if err != nil {
-		h.logger.ErrorContext(r.Context(), "list organizations", "error", err)
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		return
-	}
-	if len(organizations) == 0 {
-		h.renderPageOrFragment(w, r, http.StatusForbidden, forbiddenPage(), forbiddenMain())
-		return
-	}
-	state := organizationsState{Organizations: organizations, Administrative: actorFromRequest(r).TenantRole.Permits(tenantdomain.PermissionManageOrganizations)}
-	h.renderPageOrFragment(w, r, http.StatusOK, organizationsPage(state), organizationsMain(state))
+	http.Redirect(w, r, "/account/access", http.StatusSeeOther)
 }
 
+// organization was the organization launcher. The launcher moved to the
+// home page, so a manager lands on the organization overview and anyone else
+// on the home page, after the same membership check as before.
 func (h *handler) organization(w http.ResponseWriter, r *http.Request) {
 	tenant, identity := tenantFromRequest(r), identityFromRequest(r)
 	access, err := h.tenancy.ResolveAccessibleOrganization(r.Context(), tenant.ID, identity.ID, r.PathValue("organizationSlug"))
-	if errors.Is(err, tenantdomain.ErrNotFound) {
-		h.notFound(w, r)
-		return
-	}
 	if err != nil {
-		h.logger.ErrorContext(r.Context(), "resolve organization", "error", err)
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		h.tenancyFailure(w, r, "resolve organization", err)
 		return
 	}
-	state := organizationState{
-		Access:         access,
-		Administrative: actorFromRequest(r).TenantRole.Permits(tenantdomain.PermissionManageOrganizations),
-		CanManage:      access.Role.Permits(tenantdomain.PermissionManageOrganizationMembers),
-		CanManageTeams: h.teamConsole != nil && access.Role.Permits(tenantdomain.PermissionManageTeams),
-	}
-	// Application URLs derive from the tenant slug, which only a tenant host
-	// resolves; the shared base origin keeps the plain landing page. A failed
-	// read leaves the rest of the organization page usable.
-	if h.applications != nil && tenant.Slug != "" {
-		ctx, cancel := context.WithTimeout(r.Context(), launcherReadBudget)
-		launches, err := h.applications.Launches(ctx, tenant.ID, tenant.Slug, access.Organization.Slug, state.Administrative)
-		cancel()
-		if err != nil {
-			h.logger.ErrorContext(r.Context(), "read application launcher", "error", err)
-			state.LauncherUnavailable = true
+	http.Redirect(w, r, shellOrg(access, h.teamConsole != nil).Href(), http.StatusSeeOther)
+}
+
+func firstName(displayName string) string {
+	name, _, _ := strings.Cut(strings.TrimSpace(displayName), " ")
+	return name
+}
+
+// homeSignalLimit keeps the home page a door to the applications; the full
+// queue is one click away.
+const homeSignalLimit = 3
+
+// workspaceSignals derives a tenant owner's queue from records the console
+// already holds: failed access emails, people who never signed in,
+// organizations with a single owner, and applications that failed to set the
+// workspace up. Each signal is read only with the permission of the page it
+// leads to.
+func (h *handler) workspaceSignals(r *http.Request, launches []appsyncdomain.Launch) []ui.Signal {
+	actor := actorFromRequest(r)
+	var signals []ui.Signal
+	if actor.TenantRole.Permits(tenantdomain.PermissionManageAccounts) {
+		if accounts, err := h.tenancy.ListTenantAccounts(r.Context(), actor); err != nil {
+			h.logger.ErrorContext(r.Context(), "list accounts for signals", "error", err)
 		} else {
-			state.Launches = launches
+			var failed, waiting int
+			for _, account := range accounts {
+				if account.Status != tenantdomain.StatusActive || account.FirstLoginCompleted {
+					continue
+				}
+				if account.AccessEmail == tenantdomain.AccessEmailFailed {
+					failed++
+				} else {
+					waiting++
+				}
+			}
+			if failed > 0 {
+				signals = append(signals, ui.Signal{Tone: "danger", Title: plural(failed, "access email", "access emails") + " could not be delivered", Detail: "These people cannot find their way in until the email is sent again.", Next: "nothing is retried until you resend.", Href: "/admin/accounts?status=email-failed", Action: "Review"})
+			}
+			if waiting > 0 {
+				signals = append(signals, ui.Signal{Tone: "info", Title: plural(waiting, "person has", "people have") + " not signed in yet", Detail: "Their access email was sent or is on its way.", Next: "they appear as accepted after their first sign-in.", Href: "/admin/accounts?status=invited", Action: "View"})
+			}
 		}
 	}
-	h.renderPageOrFragment(w, r, http.StatusOK, organizationPage(state), organizationMain(state))
+	if actor.TenantRole.Permits(tenantdomain.PermissionManageOrganizations) {
+		organizations, err := h.tenancy.ListTenantOrganizations(r.Context(), actor)
+		if err == nil {
+			var memberships []tenantdomain.OrganizationMembership
+			memberships, err = h.tenancy.ListTenantMemberships(r.Context(), actor)
+			for _, organization := range organizations {
+				if err == nil && organization.Status == tenantdomain.StatusActive && ownerCount(memberships, organization.ID) == 1 {
+					signals = append(signals, ui.Signal{Tone: "warning", Title: organization.Name + " has a single owner", Detail: "If that person leaves, nobody can manage its owners.", Next: "appoint a second owner.", Href: "/admin/organizations/" + organization.Slug + "/members", Action: "Open"})
+				}
+			}
+		}
+		if err != nil {
+			h.logger.ErrorContext(r.Context(), "list organizations for signals", "error", err)
+		}
+		for _, launch := range launches {
+			if launch.Status.State == appsyncdomain.SyncError {
+				signals = append(signals, ui.Signal{Tone: "danger", Title: launch.Name + " could not set up this workspace", Detail: "The platform administrators see the cause.", Next: "the console retries on its next pass.", Href: "/admin/applications", Action: "View"})
+			}
+		}
+	}
+	return signals
+}
+
+// organizationSignals is the queue of an organization manager: their
+// organizations with a single owner.
+func (h *handler) organizationSignals(r *http.Request, orgs []ui.Org) []ui.Signal {
+	tenant, identity, actor := tenantFromRequest(r), identityFromRequest(r), actorFromRequest(r)
+	var signals []ui.Signal
+	for _, org := range orgs {
+		access, err := h.tenancy.ResolveAccessibleOrganization(r.Context(), tenant.ID, identity.ID, org.Slug)
+		if err != nil {
+			continue
+		}
+		owners, err := h.tenancy.ListOrganizationOwners(r.Context(), actor, access)
+		if err != nil {
+			h.logger.ErrorContext(r.Context(), "list owners for signals", "error", err)
+			continue
+		}
+		if len(owners) == 1 {
+			signals = append(signals, ui.Signal{Tone: "warning", Title: org.Name + " has a single owner", Detail: "If that person leaves, nobody can manage its owners.", Next: "ask an owner to appoint a second one.", Href: "/o/" + org.Slug + "/members", Action: "Open"})
+		}
+	}
+	return signals
+}
+
+func ownerCount(memberships []tenantdomain.OrganizationMembership, organizationID string) int {
+	var count int
+	for _, membership := range memberships {
+		if membership.OrganizationID == organizationID && membership.Role == tenantdomain.OrganizationRoleOwner && membership.Status == tenantdomain.StatusActive {
+			count++
+		}
+	}
+	return count
+}
+
+func firstSignals(signals []ui.Signal, limit int) []ui.Signal {
+	if len(signals) > limit {
+		return signals[:limit]
+	}
+	return signals
 }

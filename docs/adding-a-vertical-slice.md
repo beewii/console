@@ -83,9 +83,13 @@ a redirect from raw `Host`.
 Keep product invariants in the core rather than repeating them in the handler.
 Keep presentation-only rules, such as form shape and field messages, in the
 HTTP adapter. Application-owned templ components belong in
-`internal/adapter/driving/http/components`; compose shadcn-templ primitives
-imported from `github.com/templui/templui/v2/components/...` rather than
-copying their `.templ` sources.
+`internal/adapter/driving/http/ui`; compose shadcn-templ primitives imported
+from `github.com/axadrn/shadcn-templ/v2/components/...` rather than copying
+their `.templ` sources. A tenant page renders inside the user shell
+(`h.renderUser` with `h.userShell`) and a platform page inside the
+administrator shell (`h.renderPlatform` with `h.platformShell`); add its
+navigation entry and search command to `ui` behind the permission its route
+requires.
 
 Prefer native HTML controls, explicit labels, errors associated with their
 fields, and announced status messages.

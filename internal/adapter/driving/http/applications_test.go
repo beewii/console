@@ -16,24 +16,14 @@ import (
 )
 
 type fakeDirectory struct {
-	supports     []appsyncdomain.TenantSupport
-	supportError error
-	supportAsked *string
-	launches     []appsyncdomain.Launch
-	launchArgs   *[]any
-	launchError  error
-	states       []appsyncdomain.AppState
-	deadline     *time.Time
-	tenantApps   map[string][]appsyncdomain.TenantAppStatus
-	statusError  error
-	asked        *[]string
-}
-
-func (f fakeDirectory) Support(_ context.Context, tenantID string) ([]appsyncdomain.TenantSupport, error) {
-	if f.supportAsked != nil {
-		*f.supportAsked = tenantID
-	}
-	return f.supports, f.supportError
+	launches    []appsyncdomain.Launch
+	launchArgs  *[]any
+	launchError error
+	states      []appsyncdomain.AppState
+	deadline    *time.Time
+	tenantApps  map[string][]appsyncdomain.TenantAppStatus
+	statusError error
+	asked       *[]string
 }
 
 func (f fakeDirectory) Launches(_ context.Context, tenantID, tenantSlug, organizationSlug string, withSettings bool) ([]appsyncdomain.Launch, error) {
@@ -106,12 +96,13 @@ func TestApplicationsPageListsEachApplication(t *testing.T) {
 		t.Fatalf("full document status=%d", full.Code)
 	}
 	contents := []string{
-		`<title>Applications</title>`, `aria-labelledby="applications-title"`,
-		`href="https://xolo.example.com"`,
-		`>reachable<`, `0.1.0-draft.2`, `<li>events</li>`, `<dt>tenant</dt><dd class="text-zinc-600">control_plane</dd>`,
-		`>unhealthy<`, `http_503`, `None declared`, `Unavailable: http_404`,
-		`>unreachable<`, `connection_failed`, `Down &lt;app&gt;`, `Unknown`, `Not read`,
-		`>incompatible<`, `unsupported_contract`, `0.0.9`, `Not declared`,
+		`<title>Applications</title>`, `href="/platform/applications/xolo"`, `https://xolo.example.com`,
+		`Reachable`, `0.1.0-draft.2`, `Unhealthy`, `http_503`,
+		`Unreachable`, `connection_failed`, `Down &lt;app&gt;`, `Contract unknown`,
+		`Incompatible`, `unsupported_contract`, `0.0.9`,
+		// An unreachable application raises the incident banner on every
+		// platform page.
+		`Down &lt;app&gt; is unreachable.`,
 	}
 	for _, content := range contents {
 		if !strings.Contains(body, content) {
@@ -133,6 +124,29 @@ func TestApplicationsPageListsEachApplication(t *testing.T) {
 			t.Errorf("fragment missing %q", content)
 		}
 	}
+
+	// Each application has its own page with its contract, authority, and
+	// tenants.
+	pages := map[string][]string{
+		"xolo": {`>events<`, `>ownership<`, `tenant</dt>`, `control_plane`},
+		"chat": {`None declared`, `Unavailable: <span class="font-mono text-xs">http_404</span>`},
+		"down": {`Not read.`, `connection_failed`},
+		"old":  {`Not declared.`, `0.0.9`},
+	}
+	for id, wants := range pages {
+		page := request(t, handler, http.MethodGet, "http://app.localhost:8080/platform/applications/"+id, nil, session)
+		if page.Code != http.StatusOK {
+			t.Fatalf("application %s status=%d", id, page.Code)
+		}
+		for _, want := range wants {
+			if !strings.Contains(page.Body.String(), want) {
+				t.Errorf("application %s missing %q", id, want)
+			}
+		}
+	}
+	if missing := request(t, handler, http.MethodGet, "http://app.localhost:8080/platform/applications/nope", nil, session); missing.Code != http.StatusNotFound {
+		t.Fatalf("unknown application status=%d", missing.Code)
+	}
 }
 
 func TestApplicationsPageWithoutDeclaredApplications(t *testing.T) {
@@ -140,7 +154,7 @@ func TestApplicationsPageWithoutDeclaredApplications(t *testing.T) {
 	for name, directory := range map[string]applicationDirectory{"nil directory": nil, "empty directory": fakeDirectory{states: []appsyncdomain.AppState{}}} {
 		t.Run(name, func(t *testing.T) {
 			rec := request(t, newApplicationsTestHandler(directory, "admin:platform"), http.MethodGet, "http://app.localhost:8080/platform/applications", nil, session)
-			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "No application is declared.") {
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "No application is declared") {
 				t.Fatalf("status=%d body=%s", rec.Code, rec.Body)
 			}
 		})
@@ -200,17 +214,17 @@ func TestPlatformPageShowsTenantSyncPerApplication(t *testing.T) {
 		},
 	}}
 	handler := newApplicationsTestHandler(directory, "admin:platform")
-	contents := []string{`>Applications</th>`, `<li>Chat: Synced 20:15 UTC, not observed yet</li>`, `<li>Xolo: Error last_owner</li>`, `<li>Other &lt;app&gt;: Pending</li>`,
-		`<li>Ready: Ready, synced 20:15 UTC; last event tenant.created.v1 at 20:16 UTC</li>`,
-		`<li>Drift: Drift since the sync of 20:15 UTC; last event member.updated.v1 at 20:30 UTC</li>`}
-	full := request(t, handler, http.MethodGet, "http://app.localhost:8080/platform", nil, session)
+	contents := []string{`>Applications</th>`, `<span class="sr-only">: Synced 20:15 UTC, not observed yet</span>`, `<span class="sr-only">: Error last_owner</span>`, `Other &lt;app&gt;`, `<span class="sr-only">: Pending</span>`,
+		`<span class="sr-only">: Ready, synced 20:15 UTC; last event tenant.created.v1 at 20:16 UTC</span>`,
+		`<span class="sr-only">: Drift since the sync of 20:15 UTC; last event member.updated.v1 at 20:30 UTC</span>`}
+	full := request(t, handler, http.MethodGet, "http://app.localhost:8080/platform/tenants?view=attention", nil, session)
 	if full.Code != http.StatusOK || !strings.Contains(full.Body.String(), "<!doctype html>") {
 		t.Fatalf("full document status=%d", full.Code)
 	}
 	if len(asked) != 1 || asked[0] != httpTenantID {
 		t.Fatalf("asked statuses for %v", asked)
 	}
-	fragmentRequest := httptest.NewRequest(http.MethodGet, "http://app.localhost:8080/platform", nil)
+	fragmentRequest := httptest.NewRequest(http.MethodGet, "http://app.localhost:8080/platform/tenants?view=attention", nil)
 	fragmentRequest.Header.Set("HX-Request", "true")
 	fragmentRequest.AddCookie(session)
 	fragment := httptest.NewRecorder()
@@ -227,17 +241,20 @@ func TestPlatformPageShowsTenantSyncPerApplication(t *testing.T) {
 		}
 	}
 
-	failing := fakeDirectory{statusError: errors.New("database down")}
-	rec := request(t, newApplicationsTestHandler(failing, "admin:platform"), http.MethodGet, "http://app.localhost:8080/platform", nil, session)
-	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `>Applications</th>`) || !strings.Contains(rec.Body.String(), "Application sync status is unavailable right now.") {
-		t.Fatalf("status read failure: code=%d", rec.Code)
-	}
-	if strings.Contains(full.Body.String(), "Application sync status is unavailable") {
-		t.Fatal("unavailable notice shown although statuses were read")
+	// The operations queue names each cause with the tenant.
+	operations := request(t, handler, http.MethodGet, "http://app.localhost:8080/platform", nil, session).Body.String()
+	for _, want := range []string{"Demo: Xolo refused the tenant", "Code last_owner.", "Demo: Drift changed outside the console"} {
+		if !strings.Contains(operations, want) {
+			t.Errorf("operations missing %q", want)
+		}
 	}
 
-	none := request(t, newApplicationsTestHandler(nil, "admin:platform"), http.MethodGet, "http://app.localhost:8080/platform", nil, session)
-	if none.Code != http.StatusOK || strings.Contains(none.Body.String(), `>Applications</th>`) {
-		t.Fatal("applications column rendered without declared applications")
+	failing := fakeDirectory{statusError: errors.New("database down")}
+	rec := request(t, newApplicationsTestHandler(failing, "admin:platform"), http.MethodGet, "http://app.localhost:8080/platform/tenants", nil, session)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Application sync statuses are unavailable right now.") {
+		t.Fatalf("status read failure: code=%d", rec.Code)
+	}
+	if strings.Contains(full.Body.String(), "Application sync statuses are unavailable") {
+		t.Fatal("unavailable notice shown although statuses were read")
 	}
 }

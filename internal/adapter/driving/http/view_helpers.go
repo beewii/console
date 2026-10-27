@@ -1,0 +1,223 @@
+package httpadapter
+
+import (
+	"context"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+
+	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
+	authdomain "github.com/beewii/console/internal/core/auth/domain"
+	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
+)
+
+// currentAttr is the aria-current value of a filter link.
+func currentAttr(current bool) string {
+	if current {
+		return "page"
+	}
+	return "false"
+}
+
+func peopleHref(status, query string) string {
+	values := url.Values{}
+	if status != "" {
+		values.Set("status", status)
+	}
+	if query != "" {
+		values.Set("q", query)
+	}
+	if len(values) == 0 {
+		return "/admin/accounts"
+	}
+	return "/admin/accounts?" + values.Encode()
+}
+
+func accessHref(role string) string {
+	if role == "" {
+		return "/admin/access"
+	}
+	return "/admin/access?role=" + url.QueryEscape(role)
+}
+
+// signInLabel names where a person stands with signing in: accepted after a
+// first sign-in, failed when the access email bounced, invited otherwise.
+func signInLabel(account tenantdomain.Account) string {
+	switch {
+	case account.FirstLoginCompleted:
+		return "accepted"
+	case account.AccessEmail == tenantdomain.AccessEmailFailed:
+		return "failed"
+	}
+	return "invited"
+}
+
+func workspaceRole(role tenantdomain.TenantRole) string {
+	if role == tenantdomain.TenantRoleOwner {
+		return "Workspace owner"
+	}
+	return "Workspace member"
+}
+
+// teamsIn lists the names of a person's teams in one organization.
+func teamsIn(teams []tenantdomain.AccountTeam, organizationSlug string) string {
+	var names []string
+	for _, team := range teams {
+		if team.OrganizationSlug == organizationSlug {
+			names = append(names, team.TeamName)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+func joinComma(values []string) string { return strings.Join(values, ", ") }
+
+// ctxUserID is the signed-in account in a template rendered for a request.
+func ctxUserID(ctx context.Context) string {
+	identity, _ := ctx.Value(identityKey).(authdomain.Identity)
+	return identity.ID
+}
+
+func membersHref(organizationSlug, role string) string {
+	if role == "" {
+		return "/o/" + organizationSlug + "/members"
+	}
+	return "/o/" + organizationSlug + "/members?role=" + url.QueryEscape(role)
+}
+
+// canEditMember reports whether the viewer may change a member: never their
+// own row, and an owner only with the permission to manage owners.
+func canEditMember(writable, manageOwners bool, self string, member tenantdomain.OrganizationMember) bool {
+	return writable && member.UserID != self && member.Status != tenantdomain.StatusDeleted &&
+		(manageOwners || member.Role != tenantdomain.OrganizationRoleOwner)
+}
+
+// assignableRoles lists the roles the viewer may grant; the owner role needs
+// manage_organization_owners.
+func assignableRoles(manageOwners bool) []string {
+	if manageOwners {
+		return []string{"member", "admin", "owner"}
+	}
+	return []string{"member", "admin"}
+}
+
+func roleLabel(role string) string {
+	switch role {
+	case "owner":
+		return "Owner"
+	case "admin":
+		return "Admin"
+	}
+	return "Member"
+}
+
+func roleHelp(role string) string {
+	switch role {
+	case "owner":
+		return "Manages members, owners, and teams."
+	case "admin":
+		return "Manages members and teams, but not owners."
+	}
+	return "Uses the organization's applications."
+}
+
+func memberTeamNames(teams []memberTeam) string {
+	var names []string
+	for _, entry := range teams {
+		if entry.Member {
+			names = append(names, entry.Team.Name)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// personNames lists people by name; one without a name is counted, since
+// their address is not shown here.
+func personNames(people []tenantdomain.Person) string {
+	var names []string
+	var unnamed int
+	for _, person := range people {
+		if person.DisplayName == "" {
+			unnamed++
+			continue
+		}
+		names = append(names, person.DisplayName)
+	}
+	if unnamed > 0 {
+		names = append(names, plural(unnamed, "unnamed owner", "unnamed owners"))
+	}
+	return strings.Join(names, ", ")
+}
+
+func displayOr(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func atoiOr(value string, fallback int) int {
+	if number, err := strconv.Atoi(value); err == nil {
+		return number
+	}
+	return fallback
+}
+
+func tenantsHref(view, query string, page int) string {
+	values := url.Values{}
+	if view != "" {
+		values.Set("view", view)
+	}
+	if query != "" {
+		values.Set("q", query)
+	}
+	if page > 1 {
+		values.Set("page", strconv.Itoa(page))
+	}
+	if len(values) == 0 {
+		return "/platform/tenants"
+	}
+	return "/platform/tenants?" + values.Encode()
+}
+
+func tenantTabHref(tenantID, tab string) string {
+	if tab == "" {
+		return "/platform/tenants/" + tenantID
+	}
+	return "/platform/tenants/" + tenantID + "?tab=" + url.QueryEscape(tab)
+}
+
+// appState is one word for a tenant's state in one application.
+func appState(status appsyncdomain.TenantAppStatus) string {
+	switch {
+	case status.State == appsyncdomain.SyncError:
+		return "error"
+	case status.Drift:
+		return "drift"
+	case status.Ready:
+		return "ready"
+	case status.State == appsyncdomain.SyncSynced:
+		return "synced"
+	}
+	return "pending"
+}
+
+func eventAt(status appsyncdomain.TenantAppStatus) string {
+	if status.LastEventType == "" {
+		return ""
+	}
+	return " at " + utcTime(status.LastEventAt)
+}
+
+func bindingNames(bindings []appsyncdomain.Binding) string {
+	names := make([]string, 0, len(bindings))
+	for _, binding := range bindings {
+		names = append(names, binding.ServiceID)
+	}
+	return strings.Join(names, ", ")
+}
+
+// regexpQuote escapes a slug for an HTML pattern attribute. Slugs hold only
+// letters, digits, and hyphens, of which only the hyphen needs care.
+func regexpQuote(value string) string { return regexp.QuoteMeta(value) }

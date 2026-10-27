@@ -14,4 +14,14 @@ type Store interface {
 	CreateTenant(context.Context, domain.Actor, domain.CreateTenant) (domain.Tenant, error)
 	SetTenantStatus(context.Context, domain.Actor, string, domain.Status) error
 	SetDomainStatus(context.Context, domain.Actor, string, string, domain.Status) error
+	TenantDomains(ctx context.Context, tenantID string) ([]domain.Domain, error)
+	// TenantEvents returns the platform audit records of one tenant and its
+	// domains, newest first.
+	TenantEvents(ctx context.Context, tenantID string, limit int) ([]domain.Event, error)
+	// AddressTaken reports whether a tenant already uses the slug or a tenant
+	// domain the hostname.
+	AddressTaken(ctx context.Context, slug, hostname string) (bool, error)
+	// RequeueInitialEmail queues the first owner's access email again when
+	// domain.InitialEmail.CanRequeue allows it, else returns ErrConflict.
+	RequeueInitialEmail(ctx context.Context, actor domain.Actor, tenantID string) error
 }

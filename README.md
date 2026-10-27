@@ -141,10 +141,11 @@ internal/adapter/driven/oidc/                 Google and generic OIDC adapter
 internal/adapter/driven/smtp/                 informational access email
 internal/adapter/driven/appcovenant/          outbound mTLS App Covenant client
 internal/adapter/driving/http/                public host routing and server-rendered pages
+internal/adapter/driving/http/ui/             user and administrator shells, application components
 internal/adapter/driving/provisioning/        mTLS JSON control plane
 internal/cli/                                 commands, composition, and coordinated lifecycle
 internal/config/                              CONSOLE_* configuration
-assets/                                       embedded CSS, HTMX, and shadcn-templ bundle
+assets/                                       embedded CSS, fonts, HTMX, shadcn-templ bundle, console.js
 docs/                                         extension and operational guidance
 ```
 
@@ -224,11 +225,46 @@ The base origin also serves `GET /tenants`, tenant selection, the invisible
 development-only Google and GitHub callbacks. The bridge atomically consumes
 the sign-in start, sets the base-origin browser binding, and immediately
 redirects to the configured provider. When local administration is enabled, the base origin serves
-`/platform` for tenant creation, domain/tenant suspension, and initial-email
-status, and `/platform/applications` for the application registry. Every
+the administrator shell under `/platform` (see [Console shells](#console-shells)). Every
 initiating host, including the base origin, consumes its own handoff and
 creates its own hostname-bound session. Redirect origins use configuration,
 never raw `Host`.
+
+## Console shells
+
+The interface follows the design "BeeWii Console - UX des deux shells" on the
+BeeWii design system (`assets/css/beewii.css`, self-hosted fonts in
+`assets/fonts/`). The theme follows the operating system's light or dark
+setting. The content security policy refuses inline style attributes, so the
+pages use classes only.
+
+The user shell runs on tenant hosts and calls the tenant a workspace:
+
+| Route | Who | Page |
+|---|---|---|
+| `/` | everyone | home: launcher, what the role should handle, the viewer's access |
+| `/admin` | tenant owner | overview: figures, queue, owners, recent activity |
+| `/admin/accounts`, `/admin/accounts/{userID}` | tenant owner | people (filters, bulk actions), person (access, sign-in, resend access email, suspension with impact) |
+| `/admin/accounts/new` | tenant owner | Add people: addresses, access, review, per-person result |
+| `/admin/organizations`, `/admin/organizations/{slug}/members` | tenant owner | organizations with composition; one organization, join as owner |
+| `/admin/access` | tenant owner | people by organizations matrix |
+| `/admin/audit` | tenant owner | activity in sentences, filtered by kind and person |
+| `/admin/applications` | tenant owner | applications and their settings links per organization |
+| `/o/{slug}/overview`, `/members`, `/members/{userID}`, `/members/new`, `/teams`, `/activity` | organization owner or admin | organization pages; add member by exact address |
+| `/account/access`, `/account` | everyone | why each organization and application is open; profile |
+| `/search?q=` | everyone | people the viewer manages, for the Ctrl K dialog |
+
+The administrator shell runs on the base host under `/platform` with the
+`admin:platform` permission in standalone mode: Operations (`/platform`),
+Tenants (`/platform/tenants`, with views and search), a tenant page with tabs,
+Create tenant (`/platform/tenants/new`, with a live address check), and
+Applications. Suspending a tenant requires typing its slug. Both shells are
+sidebar layouts collapsible with Ctrl B; Ctrl K opens search.
+
+The access email of an account that never signed in can be sent again from
+the person page or, for the first owner, from the tenant page. A resend is not
+written to the tenant audit, whose account events are published to the
+applications as member changes.
 
 ## Application registry
 
@@ -247,29 +283,32 @@ unreachable application never hides the others. The page belongs to the
 platform pages, so it exists only with local administration; otherwise
 `serve` logs that the declared applications are not listed.
 
-The platform list links each tenant to its read-only support view,
-`/platform/tenants/{tenantID}`. For every declared application it shows the
-application's reachability, the console's sync status, the tenant as the
-application holds it (slug, name and status only), its member count by status,
-and the settings of `CONSOLE_APP_<ID>_SUPPORT_READS`. Each such read names its
-tenant-scoped path and the fields to show; only those fields' scalar values are
-rendered, so no free text, nested object, conversation, prompt, file or spend
-is ever displayed. Reads run in parallel within `CONSOLE_APPSYNC_TIMEOUT` per
-application and 20 seconds for the page, and the view never writes.
+Each application also has its own page, `/platform/applications/{appID}`,
+with its contract, capabilities, write authority per family, the service
+bindings the console writes to it, and where each tenant stands in it. The
+other platform pages reuse the last read for up to 30 seconds; an unreachable
+application raises a banner on every platform page.
 
-On a tenant host, in both deployment modes, the organization page
-`/o/{organizationSlug}/` is the launcher: one card per declared application
-with its status for the tenant, read from the console's own sync records
-(`ready`, `pending` until the first successful sync, or `error <code>`, which
-keeps the link). A card opens the application in a new tab on
+A tenant's page, `/platform/tenants/{tenantID}`, shows its identity, domains,
+lifecycle (created, provisioned, observed, invited), provisioning per
+application, and platform activity. It never shows members, counts,
+organizations, quotas, or content. The core still reads
+`CONSOLE_APP_<ID>_SUPPORT_READS` for a future support mode, but no page
+renders them.
+
+On a tenant host, in both deployment modes, the home page `/` is the
+launcher: one tile per declared application with its status for the tenant,
+read from the console's own sync records (`ready`, `pending` until the first
+successful sync, `updating` while drift is reconciled, or `error <code>`,
+which keeps the link). A tile opens the application in a new tab on
 `<slug>.<application public host>` at `CONSOLE_APP_<ID>_LAUNCH_PATH`; the
-console is not involved afterwards. Tenant owners also get the application's
-`CONSOLE_APP_<ID>_SETTINGS_LINKS` deep links, where `{organization}` becomes
-the organization slug. If the sync records cannot be read, the page shows a
-notice instead of the launcher. Without declared applications, and on the
-shared base origin, the page keeps its setup steps. A tenant created on the platform page
-without a console domain gets `<slug>.<base URL hostname>`, so every owner has
-a tenant host and a launcher.
+console is not involved afterwards. Tenant owners find each application's
+`CONSOLE_APP_<ID>_SETTINGS_LINKS` deep links, per organization, on
+`/admin/applications`. If the sync records cannot be read, the home shows a
+notice instead of the launcher. `/o/{organizationSlug}/` now leads an
+organization manager to its overview and anyone else to the home. A tenant
+created on the platform without a console domain gets
+`<slug>.<base URL hostname>`, so every owner has a tenant host and a launcher.
 
 The worker reconciles every console tenant into each declared application, in
 both deployment modes, with the provisioner role: the tenant, one domain
@@ -306,9 +345,9 @@ slug change suspends the previous application hostnames. Deleting a tenant's
 last console domain suspends its application host; a tenant that never had a
 console domain keeps an active one. Content errors without a response status, such as an invalid list
 page, are rejections too, so one tenant never blocks an application. The
-platform page shows each tenant's last outcome per application: `Ready`,
-`Synced HH:MM UTC, not observed yet`, `Drift`, `Pending`, or `Error <code>`,
-followed by the last event read back from the application. A purge waits
+tenant list and tenant page show each tenant's last outcome per application:
+`Ready`, `Synced HH:MM UTC, not observed yet`, `Drift`, `Pending`, or
+`Error <code>`, followed by the last event read back from the application. A purge waits
 until every application that received the tenant has its suspension; see
 [Resource lifecycle](docs/resource-lifecycle.md).
 

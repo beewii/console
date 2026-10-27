@@ -49,6 +49,21 @@ func (fakePlatform) SetTenantStatus(context.Context, platformdomain.Actor, strin
 func (fakePlatform) SetDomainStatus(context.Context, platformdomain.Actor, string, string, platformdomain.Status) error {
 	return nil
 }
+func (fakePlatform) TenantDomains(context.Context, platformdomain.Actor, string) ([]platformdomain.Domain, error) {
+	return []platformdomain.Domain{{Hostname: "demo.localhost", Status: platformdomain.StatusActive}}, nil
+}
+func (fakePlatform) TenantEvents(context.Context, platformdomain.Actor, string) ([]platformdomain.Event, error) {
+	return []platformdomain.Event{{Action: "tenant.created", SubjectID: httpTenantID}}, nil
+}
+func (fakePlatform) AddressAvailable(_ context.Context, _ platformdomain.Actor, slug string) (bool, error) {
+	if strings.TrimSpace(slug) == "-" {
+		return false, &platformdomain.ValidationError{Field: "slug", Message: "invalid"}
+	}
+	return slug != "demo", nil
+}
+func (fakePlatform) RequeueInitialEmail(context.Context, platformdomain.Actor, string) error {
+	return nil
+}
 
 type recordingPlatform struct {
 	fakePlatform
@@ -65,7 +80,7 @@ func (f *recordingPlatform) CreateTenant(
 	f.actor = actor
 	f.input = input
 	f.creates++
-	return platformdomain.Tenant{}, nil
+	return platformdomain.Tenant{ID: httpTenantID}, nil
 }
 
 type fakeAuth struct {
@@ -141,6 +156,13 @@ type fakeTenancy struct {
 	accounts            []tenantdomain.Account
 	members             []tenantdomain.OrganizationMember
 	events              []tenantdomain.Event
+	memberships         []tenantdomain.OrganizationMembership
+	accountTeams        []tenantdomain.AccountTeam
+	owners              []tenantdomain.Person
+	candidate           tenantdomain.Account
+	candidateErr        error
+	requeued            []string
+	lastOwner           string
 	expectTenant        string
 	expectUser          string
 	listErr, resolveErr error
@@ -157,7 +179,10 @@ func (f *fakeTenancy) ResolveActiveTenantByHostname(_ context.Context, hostname 
 	}
 	return tenant, nil
 }
-func (f *fakeTenancy) ListAccessibleOrganizations(_ context.Context, tenantID, userID string) ([]tenantdomain.Organization, error) {
+
+// ListAccessibleOrganizations reports membershipRole for every organization,
+// member when unset.
+func (f *fakeTenancy) ListAccessibleOrganizations(_ context.Context, tenantID, userID string) ([]tenantdomain.OrganizationAccess, error) {
 	f.gotTenant, f.gotUser = tenantID, userID
 	if f.listErr != nil {
 		return nil, f.listErr
@@ -165,7 +190,15 @@ func (f *fakeTenancy) ListAccessibleOrganizations(_ context.Context, tenantID, u
 	if !f.scopeMatches(tenantID, userID) {
 		return nil, nil
 	}
-	return f.organizations, nil
+	role := f.membershipRole
+	if role == "" {
+		role = tenantdomain.OrganizationRoleMember
+	}
+	var result []tenantdomain.OrganizationAccess
+	for _, organization := range f.organizations {
+		result = append(result, tenantdomain.OrganizationAccess{Organization: organization, Role: role})
+	}
+	return result, nil
 }
 func (f *fakeTenancy) ResolveAccessibleOrganization(_ context.Context, tenantID, userID, slug string) (tenantdomain.OrganizationAccess, error) {
 	f.gotTenant, f.gotUser, f.gotSlug = tenantID, userID, slug
@@ -219,6 +252,9 @@ func (f *fakeTenancy) SetTenantOrganizationMembership(_ context.Context, actor t
 	return tenantdomain.OrganizationMembership{TenantID: actor.TenantID, UserID: userID, Role: role, Status: status}, f.resolveErr
 }
 func (f *fakeTenancy) SetAccountStatus(_ context.Context, actor tenantdomain.Actor, userID string, status tenantdomain.Status) (tenantdomain.Account, error) {
+	if userID == f.lastOwner {
+		return tenantdomain.Account{}, tenantdomain.ErrLastOwner
+	}
 	f.gotActor, f.writes = actor, f.writes+1
 	return tenantdomain.Account{TenantID: actor.TenantID, UserID: userID, Status: status}, f.resolveErr
 }
@@ -233,6 +269,45 @@ func (f *fakeTenancy) ListOrganizationMembers(_ context.Context, actor tenantdom
 func (f *fakeTenancy) SetOrganizationMembership(_ context.Context, actor tenantdomain.Actor, access tenantdomain.OrganizationAccess, userID string, role tenantdomain.OrganizationRole, status tenantdomain.Status) (tenantdomain.OrganizationMembership, error) {
 	f.gotActor, f.writes = actor, f.writes+1
 	return tenantdomain.OrganizationMembership{TenantID: actor.TenantID, OrganizationID: access.Organization.ID, UserID: userID, Role: role, Status: status}, f.resolveErr
+}
+
+func (f *fakeTenancy) ListTenantMemberships(_ context.Context, actor tenantdomain.Actor) ([]tenantdomain.OrganizationMembership, error) {
+	f.gotActor = actor
+	return f.memberships, f.listErr
+}
+func (f *fakeTenancy) Account(_ context.Context, actor tenantdomain.Actor, userID string) (tenantdomain.Account, error) {
+	f.gotActor = actor
+	for _, account := range f.accounts {
+		if account.UserID == userID {
+			return account, f.listErr
+		}
+	}
+	return tenantdomain.Account{}, tenantdomain.ErrNotFound
+}
+func (f *fakeTenancy) ListAccountTeams(_ context.Context, actor tenantdomain.Actor, _ string) ([]tenantdomain.AccountTeam, error) {
+	f.gotActor = actor
+	return f.accountTeams, f.listErr
+}
+func (f *fakeTenancy) ListOwnTeams(_ context.Context, actor tenantdomain.Actor) ([]tenantdomain.AccountTeam, error) {
+	f.gotActor = actor
+	return f.accountTeams, f.listErr
+}
+func (f *fakeTenancy) ListOrganizationOwners(_ context.Context, actor tenantdomain.Actor, _ tenantdomain.OrganizationAccess) ([]tenantdomain.Person, error) {
+	f.gotActor = actor
+	return f.owners, f.listErr
+}
+func (f *fakeTenancy) ListOrganizationEvents(_ context.Context, actor tenantdomain.Actor, _ tenantdomain.OrganizationAccess, _ int) ([]tenantdomain.Event, error) {
+	f.gotActor = actor
+	return f.events, f.listErr
+}
+func (f *fakeTenancy) FindOrganizationCandidate(_ context.Context, actor tenantdomain.Actor, _ tenantdomain.OrganizationAccess, _ string) (tenantdomain.Account, error) {
+	f.gotActor = actor
+	return f.candidate, f.candidateErr
+}
+func (f *fakeTenancy) RequeueAccessEmail(_ context.Context, actor tenantdomain.Actor, userID string) error {
+	f.gotActor, f.writes = actor, f.writes+1
+	f.requeued = append(f.requeued, userID)
+	return f.resolveErr
 }
 
 func newTestHandler(auth *fakeAuth, tenancy *fakeTenancy, development bool) http.Handler {
@@ -269,6 +344,9 @@ func defaultFakes() (*fakeAuth, *fakeTenancy) {
 func request(t *testing.T, handler http.Handler, method, rawURL string, body io.Reader, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, rawURL, body)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
 	for _, cookie := range cookies {
 		req.AddCookie(cookie)
 	}
@@ -346,23 +424,24 @@ func TestPlatformFormDocumentsAndNoJavaScriptFallback(t *testing.T) {
 	handler := newStandaloneTestHandler(auth, tenancy, platform)
 	session := &http.Cookie{Name: developmentSessionCookieName, Value: "valid"}
 
-	full := request(t, handler, http.MethodGet, "http://app.localhost:8080/platform", nil, session)
+	full := request(t, handler, http.MethodGet, "http://app.localhost:8080/platform/tenants/new", nil, session)
 	if full.Code != http.StatusOK || !strings.Contains(full.Body.String(), "<!doctype html>") {
 		t.Fatalf("full document status=%d body=%s", full.Code, full.Body)
 	}
-	for _, content := range []string{
-		`id="initial-organization-help"`,
-		`aria-describedby="initial-organization-help"`,
-		`Every tenant starts with a Home organization. The first owner receives owner access to it.`,
-		`aria-describedby="tenant-domain-help"`,
-		`Defaults to <span class="font-mono">&lt;slug&gt;.app.localhost</span>.`,
-	} {
+	contents := []string{
+		`<form method="post" action="/platform/tenants" hx-boost="false"`,
+		`A tenant starts with a console domain, a Home organization, and a first owner who receives an access email.`,
+		`aria-describedby="domain-help"`,
+		`.app.localhost</span>`,
+		`hx-get="/platform/tenants/address"`,
+	}
+	for _, content := range contents {
 		if !strings.Contains(full.Body.String(), content) {
 			t.Fatalf("full document missing %q", content)
 		}
 	}
 
-	fragmentRequest := httptest.NewRequest(http.MethodGet, "http://app.localhost:8080/platform", nil)
+	fragmentRequest := httptest.NewRequest(http.MethodGet, "http://app.localhost:8080/platform/tenants/new", nil)
 	fragmentRequest.Header.Set("HX-Request", "true")
 	fragmentRequest.AddCookie(session)
 	fragment := httptest.NewRecorder()
@@ -370,11 +449,18 @@ func TestPlatformFormDocumentsAndNoJavaScriptFallback(t *testing.T) {
 	if fragment.Code != http.StatusOK || strings.Contains(fragment.Body.String(), "<!doctype html>") {
 		t.Fatalf("fragment status=%d body=%s", fragment.Code, fragment.Body)
 	}
-	if !strings.Contains(fragment.Body.String(), `aria-describedby="initial-organization-help"`) {
-		t.Fatal("fragment missing initial organization help association")
+	for _, content := range contents {
+		if !strings.Contains(fragment.Body.String(), content) {
+			t.Fatalf("fragment missing %q", content)
+		}
 	}
-	if !strings.Contains(fragment.Body.String(), `&lt;slug&gt;.app.localhost`) {
-		t.Fatal("fragment missing default tenant domain")
+
+	// The slug field asks the server while the administrator types.
+	for slug, want := range map[string]string{"demo": "already used", "fresh": "is available", "-": "lowercase letters"} {
+		check := request(t, handler, http.MethodGet, "http://app.localhost:8080/platform/tenants/address?slug="+url.QueryEscape(slug), nil, session)
+		if check.Code != http.StatusOK || !strings.Contains(check.Body.String(), want) || strings.Contains(check.Body.String(), "<!doctype html>") {
+			t.Fatalf("address %q status=%d body=%s", slug, check.Code, check.Body)
+		}
 	}
 
 	form := url.Values{
@@ -388,7 +474,7 @@ func TestPlatformFormDocumentsAndNoJavaScriptFallback(t *testing.T) {
 	post.AddCookie(session)
 	redirect := httptest.NewRecorder()
 	handler.ServeHTTP(redirect, post)
-	if redirect.Code != http.StatusSeeOther || redirect.Header().Get("Location") != "/platform" {
+	if redirect.Code != http.StatusSeeOther || redirect.Header().Get("Location") != "/platform/tenants/"+httpTenantID+"?created=1&tab=provisioning" {
 		t.Fatalf("fallback status=%d location=%q", redirect.Code, redirect.Header().Get("Location"))
 	}
 	if platform.creates != 1 || platform.input != (platformdomain.CreateTenant{
@@ -641,14 +727,21 @@ func TestOrganizationLandingBehaviorAndIndistinguishableNotFound(t *testing.T) {
 	home.Name = platformdomain.InitialOrganizationName
 	tenancy.organizations = []tenantdomain.Organization{home}
 	rec = request(t, handler, http.MethodGet, "http://demo.localhost/", nil, session)
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/o/home/" {
-		t.Fatalf("one org=%d %q", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "You are a member of 1 organization.") {
+		t.Fatalf("one org=%d", rec.Code)
 	}
-	tenancy.organizations = append(tenancy.organizations, tenantdomain.Organization{ID: "other", Slug: "other", Name: "Other"})
-	rec = request(t, handler, http.MethodGet, "http://demo.localhost/", nil, session)
-	if rec.Header().Get("Location") != "/organizations" {
-		t.Fatalf("many location=%q", rec.Header().Get("Location"))
+	// The organization URL leads a plain member to the home, after the same
+	// membership check.
+	rec = request(t, handler, http.MethodGet, "http://demo.localhost/o/main/", nil, session)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+		t.Fatalf("organization landing=%d %q", rec.Code, rec.Header().Get("Location"))
 	}
+	tenancy.membershipRole = tenantdomain.OrganizationRoleAdmin
+	rec = request(t, handler, http.MethodGet, "http://demo.localhost/o/main/", nil, session)
+	if rec.Header().Get("Location") != "/o/main/overview" {
+		t.Fatalf("manager landing=%q", rec.Header().Get("Location"))
+	}
+	tenancy.membershipRole = ""
 	missing := request(t, handler, http.MethodGet, "http://demo.localhost/o/missing/", nil, session)
 	tenancy.resolveErr = tenantdomain.ErrNotFound
 	inaccessible := request(t, handler, http.MethodGet, "http://demo.localhost/o/main/", nil, session)
@@ -665,15 +758,15 @@ func TestOrganizationRoutesForwardTheDispatchedTenantAndSessionUser(t *testing.T
 	handler := newTestHandler(auth, tenancy, true)
 	session := &http.Cookie{Name: developmentSessionCookieName, Value: "valid"}
 
-	if rec := request(t, handler, http.MethodGet, "http://demo.localhost/organizations", nil, session); rec.Code != http.StatusOK {
-		t.Fatalf("organizations status=%d", rec.Code)
+	if rec := request(t, handler, http.MethodGet, "http://demo.localhost/account/access", nil, session); rec.Code != http.StatusOK {
+		t.Fatalf("your access status=%d", rec.Code)
 	}
 	if tenancy.gotTenant != httpTenantID || tenancy.gotUser != httpUserID {
 		t.Fatalf("list scope tenant=%q user=%q", tenancy.gotTenant, tenancy.gotUser)
 	}
 
 	tenancy.gotTenant, tenancy.gotUser, tenancy.gotSlug = "", "", ""
-	if rec := request(t, handler, http.MethodGet, "http://demo.localhost/o/main/", nil, session); rec.Code != http.StatusOK {
+	if rec := request(t, handler, http.MethodGet, "http://demo.localhost/o/main/", nil, session); rec.Code != http.StatusSeeOther {
 		t.Fatalf("organization status=%d", rec.Code)
 	}
 	if tenancy.gotTenant != httpTenantID || tenancy.gotUser != httpUserID || tenancy.gotSlug != "main" {
@@ -714,11 +807,11 @@ func TestFullDocumentsHTMXFragmentsAndProductionCookies(t *testing.T) {
 	tenancy.organizations = []tenantdomain.Organization{tenancy.resolveOrganization}
 	handler := newTestHandler(auth, tenancy, true)
 	session := &http.Cookie{Name: developmentSessionCookieName, Value: "valid"}
-	full := request(t, handler, http.MethodGet, "http://demo.localhost/o/main/", nil, session)
+	full := request(t, handler, http.MethodGet, "http://demo.localhost/", nil, session)
 	if !strings.Contains(full.Body.String(), "<!doctype html>") || !strings.Contains(full.Body.String(), "Skip to content") {
 		t.Fatal("full document missing layout")
 	}
-	req := httptest.NewRequest(http.MethodGet, "http://demo.localhost/o/main/", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://demo.localhost/", nil)
 	req.Header.Set("HX-Request", "true")
 	req.AddCookie(session)
 	fragment := httptest.NewRecorder()

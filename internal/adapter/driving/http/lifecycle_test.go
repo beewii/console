@@ -5,44 +5,45 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/a-h/templ"
+
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	platform "github.com/beewii/console/internal/core/platform/domain"
 	"github.com/beewii/console/internal/core/tenancy/domain"
 )
 
 func TestDeletedResourcesHideMutationsInDocumentsAndFragments(t *testing.T) {
-	account := adminAccountsState{Writable: true, Accounts: []domain.Account{{UserID: httpUserID, Email: "deleted@example.test", Status: domain.StatusDeleted}}}
-	org := adminOrganizationsState{Writable: true, Organizations: []domain.Organization{{ID: "00000000-0000-0000-0000-000000000102", Slug: "deleted", Name: "Deleted", Status: domain.StatusDeleted}}}
-	platforms := platformState{TenantsWritable: true, DomainsWritable: true, Tenants: []platform.Tenant{{ID: httpTenantID, Domain: "deleted.test", Status: platform.StatusDeleted}}}
-	for _, fragment := range []bool{false, true} {
-		for _, tc := range []struct {
-			name, forbidden string
-			render          func(*bytes.Buffer) error
-		}{
-			{"account", "/admin/accounts/" + httpUserID + "/status", func(b *bytes.Buffer) error {
-				if fragment {
-					return adminAccountsMain(account).Render(t.Context(), b)
-				}
-				return adminAccountsPage(account).Render(t.Context(), b)
-			}},
-			{"organization", "/admin/organizations/deleted/status", func(b *bytes.Buffer) error {
-				if fragment {
-					return adminOrganizationsMain(org).Render(t.Context(), b)
-				}
-				return adminOrganizationsPage(org).Render(t.Context(), b)
-			}},
-			{"platform", "/platform/tenants/" + httpTenantID + "/status", func(b *bytes.Buffer) error {
-				if fragment {
-					return platformMain(platforms).Render(t.Context(), b)
-				}
-				return platformPage(platforms).Render(t.Context(), b)
-			}},
-		} {
+	person := personState{Writable: true, Account: domain.Account{UserID: httpUserID, Email: "deleted@example.test", Status: domain.StatusDeleted}}
+	organizations := organizationsPageState{Writable: true, Cards: []orgCard{{Organization: domain.Organization{ID: "00000000-0000-0000-0000-000000000102", Slug: "deleted", Name: "Deleted", Status: domain.StatusDeleted}}}}
+	tenant := tenantPageState{TenantsWritable: true, DomainsWritable: true, Tab: "domains", Row: tenantRow{Tenant: platform.Tenant{ID: httpTenantID, Name: "Gone", Slug: "gone", Domain: "deleted.test", Status: platform.StatusDeleted}}, Domains: []platform.Domain{{Hostname: "deleted.test", Status: platform.StatusActive}}}
+	for _, tc := range []struct {
+		name, forbidden string
+		body            templ.Component
+		platform        bool
+	}{
+		{"account", "/admin/accounts/" + httpUserID + "/status", personMain(person), false},
+		{"organization", "/admin/organizations/deleted/status", organizationsMain(organizations), false},
+		{"tenant", "/platform/tenants/" + httpTenantID + "/", tenantMain(tenant), true},
+	} {
+		for _, fragment := range []bool{false, true} {
+			var component templ.Component
+			switch {
+			case tc.platform && fragment:
+				component = platformFragment(ui.PlatformShell{Title: "T"}, tc.body)
+			case tc.platform:
+				component = platformDocument(ui.PlatformShell{Title: "T"}, tc.body)
+			case fragment:
+				component = userFragment(ui.Shell{Title: "T"}, tc.body)
+			default:
+				component = userDocument(ui.Shell{Title: "T"}, tc.body)
+			}
 			var b bytes.Buffer
-			if err := tc.render(&b); err != nil {
+			if err := component.Render(t.Context(), &b); err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(b.String(), tc.forbidden) || !strings.Contains(b.String(), "deleted") {
-				t.Fatalf("%s fragment=%t shows deleted mutation", tc.name, fragment)
+			body := b.String()
+			if strings.Contains(body, `action="`+tc.forbidden) || !strings.Contains(strings.ToLower(body), "deleted") {
+				t.Fatalf("%s fragment=%t shows a deleted mutation", tc.name, fragment)
 			}
 		}
 	}

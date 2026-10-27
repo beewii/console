@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -34,6 +35,35 @@ type Tenant struct {
 	ID, Slug, Name, Domain string
 	Status                 Status
 	InitialEmailStatus     string
+	CreatedAt              time.Time
+}
+
+// Domain is one console hostname of a tenant.
+type Domain struct {
+	Hostname string
+	Status   Status
+}
+
+// Event is one platform audit record about a tenant or one of its domains.
+// It names the change only; the actor stays in the store.
+type Event struct {
+	Action, SubjectID string
+	OccurredAt        time.Time
+}
+
+// InitialEmail is the delivery state of a tenant's first owner's access email,
+// with what is needed to decide whether it may be sent again.
+type InitialEmail struct {
+	UserID        string
+	Status        string
+	AccountActive bool
+	SignedIn      bool
+}
+
+// CanRequeue mirrors the tenant console rule: an active owner who has never
+// signed in and whose message is not being delivered.
+func (e InitialEmail) CanRequeue() bool {
+	return e.AccountActive && !e.SignedIn && e.Status != "pending" && e.Status != "processing"
 }
 
 const (
@@ -79,15 +109,24 @@ func ParseStatus(value string) (Status, error) {
 	return status, nil
 }
 
-func NormalizeCreate(input CreateTenant) (CreateTenant, error) {
-	input.Slug = strings.ToLower(strings.TrimSpace(input.Slug))
-	if input.Slug == "" || len(input.Slug) > 63 || input.Slug[0] == '-' || input.Slug[len(input.Slug)-1] == '-' {
-		return CreateTenant{}, &ValidationError{Field: "slug", Message: "must be a lowercase DNS label"}
+// NormalizeSlug returns a tenant slug as stored: a lowercase DNS label.
+func NormalizeSlug(value string) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" || len(value) > 63 || value[0] == '-' || value[len(value)-1] == '-' {
+		return "", &ValidationError{Field: "slug", Message: "must be a lowercase DNS label"}
 	}
-	for _, r := range input.Slug {
+	for _, r := range value {
 		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
-			return CreateTenant{}, &ValidationError{Field: "slug", Message: "must be a lowercase DNS label"}
+			return "", &ValidationError{Field: "slug", Message: "must be a lowercase DNS label"}
 		}
+	}
+	return value, nil
+}
+
+func NormalizeCreate(input CreateTenant) (CreateTenant, error) {
+	var err error
+	if input.Slug, err = NormalizeSlug(input.Slug); err != nil {
+		return CreateTenant{}, err
 	}
 	input.Name = strings.TrimSpace(input.Name)
 	if input.Name == "" || len(input.Name) > 200 || !utf8.ValidString(input.Name) || hasControl(input.Name) {

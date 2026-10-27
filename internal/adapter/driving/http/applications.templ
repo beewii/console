@@ -1,80 +1,123 @@
 package httpadapter
 
 import (
-	"github.com/axadrn/shadcn-templ/v2/components/badge"
-
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 )
 
-templ applicationsPage(apps []appsyncdomain.AppState) {
-	@layout("Applications") { @applicationsMain(apps) }
+templ applicationsMain(apps []appsyncdomain.AppState) {
+	@pageHeader("Applications", "Read from each application's provisioning API when this page loads.")
+	if len(apps) == 0 {
+		@ui.EmptyState("No application is declared", "Declare applications with CONSOLE_APPS and their CONSOLE_APP_<ID>_* settings.")
+	} else {
+		<ul class="grid gap-4 md:grid-cols-2">
+			for _, app := range apps {
+				<li>
+					<a href={ templ.SafeURL("/platform/applications/" + app.App.ID) } class="flex h-full flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+						<span class="flex items-center gap-3">
+							@ui.AppTile(app.App.Name, "bw-tile-lg")
+							<span class="min-w-0 flex-1">
+								<span class="block font-semibold">{ app.App.Name }</span>
+								<span class="block truncate font-mono text-xs text-muted-foreground">{ app.App.PublicURL }</span>
+							</span>
+							@ui.StatusBadge(string(app.Status))
+						</span>
+						<span class="text-sm text-muted-foreground">
+							if app.Manifest.ContractVersion != "" {
+								Contract { app.Manifest.ContractVersion }, { plural(len(app.Manifest.Capabilities), "capability", "capabilities") }
+							} else {
+								Contract unknown
+							}
+							if app.Code != "" {
+								<span class="font-mono text-xs">{ " " + app.Code }</span>
+							}
+						</span>
+					</a>
+				</li>
+			}
+		</ul>
+	}
 }
 
-templ applicationsMain(apps []appsyncdomain.AppState) {
-	<title>Applications</title>
-	<main id="main-content" class="mx-auto max-w-5xl px-5 py-10 text-zinc-950 sm:px-8">
-		<div class="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200 pb-5">
-			<h1 id="applications-title" class="text-2xl font-semibold">Applications</h1>
-			<a href="/platform" class="text-sm font-medium underline underline-offset-4">Platform</a>
+templ applicationMain(state applicationPageState) {
+	{{ app := state.State }}
+	<div class="mb-6 flex flex-wrap items-center gap-4">
+		@ui.AppTile(app.App.Name, "bw-tile-lg")
+		<div class="min-w-0 flex-1">
+			<h1 class="text-2xl font-semibold tracking-tight">{ app.App.Name }</h1>
+			<p class="truncate font-mono text-xs text-muted-foreground">{ app.App.PublicURL }</p>
 		</div>
-		<section aria-labelledby="applications-title" class="py-8">
-			<p class="text-sm text-zinc-600">Read from each application's provisioning API when this page loads.</p>
-			if len(apps) == 0 {
-				<p class="mt-4 text-zinc-600">No application is declared.</p>
-			} else {
-				<div class="mt-4 overflow-x-auto">
-					<table class="w-full border-collapse text-left text-sm">
-						<thead><tr class="border-b border-zinc-300"><th scope="col" class="py-3 pr-4 font-medium">Application</th><th scope="col" class="py-3 pr-4 font-medium">Status</th><th scope="col" class="py-3 pr-4 font-medium">Contract</th><th scope="col" class="py-3 pr-4 font-medium">Capabilities</th><th scope="col" class="py-3 font-medium">Write authority</th></tr></thead>
-						<tbody>
-							for _, app := range apps {
-								<tr class="border-b border-zinc-200 align-top">
-									<td class="py-4 pr-4"><span class="font-medium">{ app.App.Name }</span><br/><a href={ templ.SafeURL(app.App.PublicURL) } class="text-zinc-600 underline underline-offset-4">{ app.App.PublicURL }</a></td>
-									<td class="py-4 pr-4">
-										@badge.Badge(badge.Props{Variant: applicationStatusVariant(app.Status)}) { { string(app.Status) } }
-										if app.Code != "" {
-											<br/><span class="text-zinc-600">{ app.Code }</span>
-										}
-									</td>
-									<td class="py-4 pr-4">
-										if app.Manifest.ContractVersion == "" {
-											<span class="text-zinc-500">Unknown</span>
-										} else {
-											{ app.Manifest.ContractVersion }<br/><span class="text-zinc-600">{ app.Manifest.Name } { app.Manifest.Version }</span>
-										}
-									</td>
-									<td class="py-4 pr-4">
-										if len(app.Manifest.Capabilities) == 0 {
-											<span class="text-zinc-500">None declared</span>
-										} else {
-											<ul>
-												for _, capability := range app.Manifest.Capabilities {
-													<li>{ capability }</li>
-												}
-											</ul>
-										}
-									</td>
-									<td class="py-4">
-										switch {
-											case len(app.Ownership) > 0:
-												<dl class="grid grid-cols-[auto_auto] gap-x-3">
-													for _, authority := range app.Ownership {
-														<dt>{ authority.Family }</dt><dd class="text-zinc-600">{ authority.Owner }</dd>
-													}
-												</dl>
-											case app.OwnershipCode != "":
-												<span class="text-zinc-500">Unavailable: { app.OwnershipCode }</span>
-											case app.App.OwnershipPath != "":
-												<span class="text-zinc-500">Not read</span>
-											default:
-												<span class="text-zinc-500">Not declared</span>
-										}
-									</td>
-								</tr>
-							}
-						</tbody>
-					</table>
+		@ui.StatusBadge(string(app.Status))
+	</div>
+	if app.Status != appsyncdomain.StatusReachable {
+		@ui.Notice("danger") {
+			{ app.App.Name } is { string(app.Status) } (code <span class="font-mono">{ app.Code }</span>). Provisioning to it pauses and retries; other applications are not affected.
+		}
+	}
+	<div class="grid gap-6 lg:grid-cols-2">
+		@ui.Section("contract-title", "Contract and capabilities") {
+			<dl class="grid gap-3 text-sm">
+				<div><dt class="text-muted-foreground">Contract version</dt><dd class="font-mono text-xs">{ displayOr(app.Manifest.ContractVersion, "Unknown") }</dd></div>
+				<div><dt class="text-muted-foreground">Application version</dt><dd class="font-mono text-xs">{ displayOr(app.Manifest.Version, "Unknown") }</dd></div>
+				<div>
+					<dt class="text-muted-foreground">Capabilities</dt>
+					<dd>
+						if len(app.Manifest.Capabilities) == 0 {
+							None declared
+						} else {
+							<ul class="mt-1 flex flex-wrap gap-1">
+								for _, capability := range app.Manifest.Capabilities {
+									<li class="rounded-md border bg-background px-1.5 font-mono text-xs">{ capability }</li>
+								}
+							</ul>
+						}
+					</dd>
 				</div>
+			</dl>
+		}
+		@ui.Section("authority-title", "Write authority by family") {
+			switch {
+				case len(app.Ownership) > 0:
+					<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+						for _, authority := range app.Ownership {
+							<dt class="font-mono text-xs leading-5">{ authority.Family }</dt>
+							<dd>{ authority.Owner }</dd>
+						}
+					</dl>
+				case app.OwnershipCode != "":
+					<p class="text-sm text-muted-foreground">Unavailable: <span class="font-mono text-xs">{ app.OwnershipCode }</span></p>
+				case app.App.OwnershipPath != "":
+					<p class="text-sm text-muted-foreground">Not read.</p>
+				default:
+					<p class="text-sm text-muted-foreground">Not declared.</p>
 			}
-		</section>
-	</main>
+		}
+		@ui.Section("bindings-title", "Service bindings") {
+			if len(app.App.Bindings) == 0 {
+				<p class="text-sm text-muted-foreground">This application calls no other application.</p>
+			} else {
+				<ul class="grid gap-2 text-sm">
+					for _, binding := range app.App.Bindings {
+						<li><span class="font-medium">{ binding.ServiceID }</span> <span class="font-mono text-xs text-muted-foreground">{ binding.PublicURL + binding.APIPath }</span></li>
+					}
+				</ul>
+			}
+		}
+		@ui.Section("app-tenants-title", "Tenants in this application") {
+			if state.Unread {
+				<p class="text-sm text-muted-foreground">Sync statuses are unavailable right now.</p>
+			} else if len(state.Tenants) == 0 {
+				<p class="text-sm text-muted-foreground">No tenant has been written to this application yet.</p>
+			} else {
+				<ul class="divide-y text-sm">
+					for _, entry := range state.Tenants {
+						<li class="flex items-center gap-2 py-2 first:pt-0 last:pb-0">
+							<a href={ templ.SafeURL("/platform/tenants/" + entry.Tenant.ID + "?tab=provisioning") } class="flex-1 truncate hover:underline">{ entry.Tenant.Name }</a>
+							@ui.StatusBadge(appState(entry.Status))
+						</li>
+					}
+				</ul>
+			}
+		}
+	</div>
 }

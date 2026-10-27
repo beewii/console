@@ -36,6 +36,17 @@
 // a supplied condition requires an existing matching version, even for no-ops.
 // Persistence enforces it atomically with the write and owner invariant.
 //
+// The console's directory reads compose its pages from the same records:
+// memberships across the tenant and a person's teams for a tenant owner, the
+// owners of an organization by name for any of its members, an
+// organization's audit trail for those who manage its members, and one
+// account by its exact address for an organization manager, who can never
+// list accounts. A console Account carries the state of its access email;
+// RequeueAccessEmail sends it again while the person has never signed in and
+// no delivery is under way. The resend is not audited: an account event is
+// published to the applications as a member change, and a retried delivery
+// changes nothing they hold.
+//
 // ProvisioningReader validates keys for a separate control-plane read port. It
 // includes suspended resources and requires authorization by its driving adapter,
 // never a browser actor. Members use the tenancy Account read view; identity

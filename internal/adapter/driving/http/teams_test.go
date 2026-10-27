@@ -94,7 +94,7 @@ func TestTeamPagesRenderBothDocumentAndFragment(t *testing.T) {
 	for path, want := range map[string][]string{
 		"/o/main/teams": {"Platform team", `action="/o/main/teams"`, "Create team"},
 		"/o/main/teams/platform": {"ada@example.com", `action="/o/main/teams/platform/members"`, `action="/o/main/teams/platform/members/` + httpUserID + `/delete"`, "Rename team", "Suspend team",
-			`<select class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" name="user_id" required>`,
+			`name="user_id" required>`,
 			`<option value="00000000-0000-0000-0000-000000000105">Grace Hopper (grace@example.com)</option>`,
 			`<option value="00000000-0000-0000-0000-000000000106">linus@example.com - suspended</option>`},
 	} {
@@ -161,11 +161,12 @@ func TestTeamRoutesRequireManageTeams(t *testing.T) {
 	if len(teams.calls) != 0 {
 		t.Fatalf("member reached the team service: %v", teams.calls)
 	}
-	if body := request(t, handler, http.MethodGet, "http://demo.localhost/o/main/", nil, session()).Body.String(); strings.Contains(body, "Manage teams") {
+	tenancy.organizations = []tenantdomain.Organization{tenancy.resolveOrganization}
+	if body := request(t, handler, http.MethodGet, "http://demo.localhost/", nil, session()).Body.String(); strings.Contains(body, `href="/o/main/teams"`) {
 		t.Fatal("member offered team management")
 	}
 	tenancy.membershipRole = tenantdomain.OrganizationRoleAdmin
-	if body := request(t, handler, http.MethodGet, "http://demo.localhost/o/main/", nil, session()).Body.String(); !strings.Contains(body, `href="/o/main/teams"`) {
+	if body := request(t, handler, http.MethodGet, "http://demo.localhost/o/main/overview", nil, session()).Body.String(); !strings.Contains(body, `href="/o/main/teams"`) {
 		t.Fatal("admin not offered team management")
 	}
 	// Without a team service the routes do not exist at all.
@@ -201,7 +202,7 @@ func TestControlPlaneOwnedTeamsAreReadOnly(t *testing.T) {
 	// Ownership is per family: local memberships stay writable on a managed team.
 	mixed := newTeamTestHandler(auth, tenancy, teams, map[string]string{"team": "control_plane", "team_membership": "local"})
 	body := request(t, mixed, http.MethodGet, "http://demo.localhost/o/main/teams/platform", nil, session()).Body.String()
-	if strings.Contains(body, "Rename team") || !strings.Contains(body, "Add member") || !strings.Contains(body, "grace@example.com") {
+	if strings.Contains(body, "Rename team") || !strings.Contains(body, "Add a member of") || !strings.Contains(body, "grace@example.com") {
 		t.Fatal("mixed ownership rendered the wrong forms")
 	}
 }

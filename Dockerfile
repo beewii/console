@@ -12,7 +12,7 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 COPY scripts ./scripts
 RUN npm ci
-COPY assets/css/globals.css ./assets/css/globals.css
+COPY assets/css/globals.css assets/css/beewii.css ./assets/css/
 COPY --from=gomod /src/assets/css/templui ./assets/css/templui
 COPY internal ./internal
 RUN npm run assets:vendor && npm run css:build

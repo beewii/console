@@ -63,7 +63,7 @@ type authenticator interface {
 
 type tenancyResolver interface {
 	ResolveActiveTenantByHostname(context.Context, string) (tenantdomain.Tenant, error)
-	ListAccessibleOrganizations(context.Context, string, string) ([]tenantdomain.Organization, error)
+	ListAccessibleOrganizations(context.Context, string, string) ([]tenantdomain.OrganizationAccess, error)
 	ResolveAccessibleOrganization(context.Context, string, string, string) (tenantdomain.OrganizationAccess, error)
 
 	ListTenantOrganizations(context.Context, tenantdomain.Actor) ([]tenantdomain.Organization, error)
@@ -78,6 +78,15 @@ type tenancyResolver interface {
 
 	ListOrganizationMembers(context.Context, tenantdomain.Actor, tenantdomain.OrganizationAccess) ([]tenantdomain.OrganizationMember, error)
 	SetOrganizationMembership(context.Context, tenantdomain.Actor, tenantdomain.OrganizationAccess, string, tenantdomain.OrganizationRole, tenantdomain.Status) (tenantdomain.OrganizationMembership, error)
+
+	ListTenantMemberships(context.Context, tenantdomain.Actor) ([]tenantdomain.OrganizationMembership, error)
+	Account(context.Context, tenantdomain.Actor, string) (tenantdomain.Account, error)
+	ListAccountTeams(context.Context, tenantdomain.Actor, string) ([]tenantdomain.AccountTeam, error)
+	ListOwnTeams(context.Context, tenantdomain.Actor) ([]tenantdomain.AccountTeam, error)
+	ListOrganizationOwners(context.Context, tenantdomain.Actor, tenantdomain.OrganizationAccess) ([]tenantdomain.Person, error)
+	ListOrganizationEvents(context.Context, tenantdomain.Actor, tenantdomain.OrganizationAccess, int) ([]tenantdomain.Event, error)
+	FindOrganizationCandidate(context.Context, tenantdomain.Actor, tenantdomain.OrganizationAccess, string) (tenantdomain.Account, error)
+	RequeueAccessEmail(context.Context, tenantdomain.Actor, string) error
 }
 
 type tenantAccountCreator interface {

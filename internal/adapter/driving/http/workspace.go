@@ -1,0 +1,874 @@
+package httpadapter
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
+	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
+)
+
+// auditPageSize is one screen of activity. The service clamps anything larger.
+const auditPageSize = 100
+
+// The Workspace group of the user shell is the tenant console: the tenant
+// owner's pages over people, organizations, access, activity, and
+// applications. Reads stay available in every console mode; writes follow
+// the ownership of each resource family.
+
+type overviewState struct {
+	People, Organizations int
+	AppsReady, AppsTotal  int
+	Signals               []ui.Signal
+	Activity              []activityDay
+	Owners                []tenantdomain.Account
+	ShowPeople            bool
+	ShowActivity          bool
+}
+
+func (h *handler) adminOverview(w http.ResponseWriter, r *http.Request) {
+	actor := actorFromRequest(r)
+	organizations, err := h.tenancy.ListTenantOrganizations(r.Context(), actor)
+	if err != nil {
+		h.tenancyFailure(w, r, "list tenant organizations", err)
+		return
+	}
+	shell := h.userShell(r, "overview", "Overview", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "Overview"})
+	launches := h.launches(r, "")
+	state := overviewState{Organizations: activeCount(organizations), ShowPeople: shell.Can.ManageAccounts, ShowActivity: shell.Can.ViewAuditLog && shell.Can.ManageAccounts}
+	for _, launch := range launches {
+		state.AppsTotal++
+		if launch.Status.Ready {
+			state.AppsReady++
+		}
+	}
+	var accounts []tenantdomain.Account
+	if state.ShowPeople {
+		if accounts, err = h.tenancy.ListTenantAccounts(r.Context(), actor); err != nil {
+			h.tenancyFailure(w, r, "list tenant accounts", err)
+			return
+		}
+		for _, account := range accounts {
+			if account.Status == tenantdomain.StatusActive {
+				state.People++
+				if account.TenantRole == tenantdomain.TenantRoleOwner {
+					state.Owners = append(state.Owners, account)
+				}
+			}
+		}
+	}
+	if state.ShowActivity {
+		events, err := h.tenancy.ListAuditEvents(r.Context(), actor, 8)
+		if err != nil {
+			h.tenancyFailure(w, r, "list audit events", err)
+			return
+		}
+		state.Activity = groupByDay(events, newEventNames(accounts, organizations), time.Now())
+	}
+	state.Signals = h.workspaceSignals(r, launches)
+	shell.Attention = len(state.Signals)
+	h.renderUser(w, r, http.StatusOK, shell, overviewMain(state))
+}
+
+type peopleRow struct {
+	Account tenantdomain.Account
+	Orgs    []ui.Org
+}
+
+type peopleState struct {
+	Rows     []peopleRow
+	Total    int
+	Query    string
+	Status   string
+	Writable bool
+	Notice   string
+}
+
+// peopleFilters are the views of the People page; each matches a sign-in or
+// lifecycle state.
+var peopleFilters = []struct{ Key, Label string }{
+	{"", "All"},
+	{"active", "Active"},
+	{"invited", "Not signed in"},
+	{"email-failed", "Email failed"},
+	{"suspended", "Suspended"},
+}
+
+func peopleMatches(account tenantdomain.Account, status, query string) bool {
+	if account.Status == tenantdomain.StatusDeleted {
+		return false
+	}
+	switch status {
+	case "active":
+		if account.Status != tenantdomain.StatusActive {
+			return false
+		}
+	case "invited":
+		if account.Status != tenantdomain.StatusActive || account.FirstLoginCompleted {
+			return false
+		}
+	case "email-failed":
+		if account.Status != tenantdomain.StatusActive || account.FirstLoginCompleted || account.AccessEmail != tenantdomain.AccessEmailFailed {
+			return false
+		}
+	case "suspended":
+		if account.Status != tenantdomain.StatusSuspended {
+			return false
+		}
+	}
+	query = strings.ToLower(strings.TrimSpace(query))
+	return query == "" || strings.Contains(strings.ToLower(account.Email), query) || strings.Contains(strings.ToLower(account.DisplayName), query)
+}
+
+func (h *handler) adminAccounts(w http.ResponseWriter, r *http.Request) {
+	actor := actorFromRequest(r)
+	accounts, err := h.tenancy.ListTenantAccounts(r.Context(), actor)
+	if err != nil {
+		h.tenancyFailure(w, r, "list tenant accounts", err)
+		return
+	}
+	orgsByUser := map[string][]ui.Org{}
+	if actor.TenantRole.Permits(tenantdomain.PermissionManageOrganizations) {
+		orgsByUser, err = h.membershipsByUser(r)
+		if err != nil {
+			h.tenancyFailure(w, r, "list tenant memberships", err)
+			return
+		}
+	}
+	query := r.URL.Query()
+	state := peopleState{Query: query.Get("q"), Status: query.Get("status"), Writable: h.localResource("member"), Notice: query.Get("notice")}
+	for _, account := range accounts {
+		if account.Status != tenantdomain.StatusDeleted {
+			state.Total++
+		}
+		if peopleMatches(account, state.Status, state.Query) {
+			state.Rows = append(state.Rows, peopleRow{Account: account, Orgs: orgsByUser[account.UserID]})
+		}
+	}
+	shell := h.userShell(r, "people", "People", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "People"})
+	h.renderUser(w, r, http.StatusOK, shell, peopleMain(state))
+}
+
+// membershipsByUser lists each person's organizations with the role held.
+func (h *handler) membershipsByUser(r *http.Request) (map[string][]ui.Org, error) {
+	actor := actorFromRequest(r)
+	organizations, err := h.tenancy.ListTenantOrganizations(r.Context(), actor)
+	if err != nil {
+		return nil, err
+	}
+	memberships, err := h.tenancy.ListTenantMemberships(r.Context(), actor)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]tenantdomain.Organization{}
+	for _, organization := range organizations {
+		byID[organization.ID] = organization
+	}
+	result := map[string][]ui.Org{}
+	for _, membership := range memberships {
+		organization, ok := byID[membership.OrganizationID]
+		if !ok || membership.Status != tenantdomain.StatusActive || organization.Status == tenantdomain.StatusDeleted {
+			continue
+		}
+		result[membership.UserID] = append(result[membership.UserID], ui.Org{Slug: organization.Slug, Name: organization.Name, Role: string(membership.Role)})
+	}
+	return result, nil
+}
+
+type personState struct {
+	Account       tenantdomain.Account
+	Orgs          []ui.Org
+	Teams         []tenantdomain.AccountTeam
+	Activity      []activityDay
+	Writable      bool
+	CanResend     bool
+	Self          bool
+	Notice        string
+	ShowActivity  bool
+	ShowOrgAccess bool
+}
+
+func (h *handler) adminAccount(w http.ResponseWriter, r *http.Request) {
+	actor := actorFromRequest(r)
+	account, err := h.tenancy.Account(r.Context(), actor, r.PathValue("userID"))
+	if err != nil {
+		h.tenancyFailure(w, r, "read account", err)
+		return
+	}
+	state := personState{Account: account, Writable: h.localResource("member"), Self: account.UserID == actor.UserID, Notice: r.URL.Query().Get("notice")}
+	state.CanResend = state.Writable && tenantdomain.CanRequeueAccessEmail(account)
+	if state.Teams, err = h.tenancy.ListAccountTeams(r.Context(), actor, account.UserID); err != nil {
+		h.tenancyFailure(w, r, "list account teams", err)
+		return
+	}
+	var organizations []tenantdomain.Organization
+	if actor.TenantRole.Permits(tenantdomain.PermissionManageOrganizations) {
+		state.ShowOrgAccess = true
+		orgsByUser, err := h.membershipsByUser(r)
+		if err != nil {
+			h.tenancyFailure(w, r, "list tenant memberships", err)
+			return
+		}
+		state.Orgs = orgsByUser[account.UserID]
+		if organizations, err = h.tenancy.ListTenantOrganizations(r.Context(), actor); err != nil {
+			h.tenancyFailure(w, r, "list tenant organizations", err)
+			return
+		}
+	}
+	if actor.TenantRole.Permits(tenantdomain.PermissionViewAuditLog) {
+		state.ShowActivity = true
+		events, err := h.tenancy.ListAuditEvents(r.Context(), actor, auditPageSize)
+		if err != nil {
+			h.tenancyFailure(w, r, "list audit events", err)
+			return
+		}
+		accounts, err := h.tenancy.ListTenantAccounts(r.Context(), actor)
+		if err != nil {
+			h.tenancyFailure(w, r, "list tenant accounts", err)
+			return
+		}
+		var mine []tenantdomain.Event
+		for _, event := range events {
+			if eventConcerns(event, account.UserID) {
+				mine = append(mine, event)
+			}
+		}
+		state.Activity = groupByDay(mine, newEventNames(accounts, organizations), time.Now())
+	}
+	name := accountName(account)
+	shell := h.userShell(r, "people", name, ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "People", Href: "/admin/accounts"}, ui.Crumb{Label: name})
+	h.renderUser(w, r, http.StatusOK, shell, personMain(state))
+}
+
+func (h *handler) adminRequeueAccessEmail(w http.ResponseWriter, r *http.Request) {
+	userID := r.PathValue("userID")
+	if err := h.tenancy.RequeueAccessEmail(r.Context(), actorFromRequest(r), userID); err != nil {
+		h.tenancyFailure(w, r, "requeue access email", err)
+		return
+	}
+	http.Redirect(w, r, "/admin/accounts/"+url.PathEscape(userID)+"?notice=email-requeued", http.StatusSeeOther)
+}
+
+func (h *handler) adminCreateAccount(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse account form", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	creator, ok := h.tenancy.(tenantAccountCreator)
+	if !ok {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+	if _, err := creator.CreateAccount(r.Context(), actorFromRequest(r), r.PostFormValue("email"), tenantdomain.TenantRole(r.PostFormValue("tenant_role"))); err != nil {
+		h.tenancyFailure(w, r, "create account", err)
+		return
+	}
+	http.Redirect(w, r, "/admin/accounts?notice=created", http.StatusSeeOther)
+}
+
+func (h *handler) adminSetAccountStatus(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse account status form", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	status := tenantdomain.Status(r.PostFormValue("status"))
+	if _, err := h.tenancy.SetAccountStatus(r.Context(), actorFromRequest(r), r.PathValue("userID"), status); err != nil {
+		h.tenancyFailure(w, r, "set account status", err)
+		return
+	}
+	http.Redirect(w, r, returnPath(r, "/admin/accounts"), http.StatusSeeOther)
+}
+
+func (h *handler) adminSetAccountRole(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse account role form", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	role := tenantdomain.TenantRole(r.PostFormValue("tenant_role"))
+	if _, err := h.tenancy.SetAccountTenantRole(r.Context(), actorFromRequest(r), r.PathValue("userID"), role); err != nil {
+		h.tenancyFailure(w, r, "set account tenant role", err)
+		return
+	}
+	http.Redirect(w, r, returnPath(r, "/admin/accounts"), http.StatusSeeOther)
+}
+
+// returnPath honors a form's "return" value only when it is a path on the
+// same host, so a form cannot redirect elsewhere.
+func returnPath(r *http.Request, fallback string) string {
+	value := r.PostFormValue("return")
+	if !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") || strings.ContainsAny(value, "\\\r\n") {
+		return fallback
+	}
+	return value
+}
+
+type bulkResult struct {
+	Name, Outcome string
+	OK            bool
+}
+
+// bulkActions are the actions the People selection bar offers; each maps to
+// one existing write per selected person.
+var bulkActions = map[string]string{
+	"suspend":     "Suspend",
+	"reactivate":  "Reactivate",
+	"make-owner":  "Make workspace owner",
+	"make-member": "Make workspace member",
+}
+
+// adminBulkAccounts applies one action to every selected person through the
+// same service calls as the single-person forms. It is not atomic: each
+// person reports its own outcome, and a refusal such as the last owner stops
+// only that person's change.
+func (h *handler) adminBulkAccounts(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse bulk form", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	action := r.PostFormValue("action")
+	label, ok := bulkActions[action]
+	userIDs := r.PostForm["user_id"]
+	if !ok || len(userIDs) == 0 || len(userIDs) > 200 {
+		h.tenancyFailure(w, r, "validate bulk form", &tenantdomain.ValidationError{Field: "action", Message: "must name an action and at least one person"})
+		return
+	}
+	actor := actorFromRequest(r)
+	accounts, err := h.tenancy.ListTenantAccounts(r.Context(), actor)
+	if err != nil {
+		h.tenancyFailure(w, r, "list tenant accounts", err)
+		return
+	}
+	names := newEventNames(accounts, nil)
+	var results []bulkResult
+	for _, userID := range userIDs {
+		result := bulkResult{Name: names.person(userID)}
+		switch action {
+		case "suspend":
+			_, err = h.tenancy.SetAccountStatus(r.Context(), actor, userID, tenantdomain.StatusSuspended)
+		case "reactivate":
+			_, err = h.tenancy.SetAccountStatus(r.Context(), actor, userID, tenantdomain.StatusActive)
+		case "make-owner":
+			_, err = h.tenancy.SetAccountTenantRole(r.Context(), actor, userID, tenantdomain.TenantRoleOwner)
+		case "make-member":
+			_, err = h.tenancy.SetAccountTenantRole(r.Context(), actor, userID, tenantdomain.TenantRoleMember)
+		}
+		result.OK, result.Outcome = err == nil, writeOutcome(err)
+		if err != nil && result.Outcome == "" {
+			h.logger.ErrorContext(r.Context(), "bulk account change", "error", err)
+			result.Outcome = "Not changed: an unexpected error occurred."
+		}
+		results = append(results, result)
+	}
+	shell := h.userShell(r, "people", "People", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "People", Href: "/admin/accounts"}, ui.Crumb{Label: label})
+	h.renderUser(w, r, http.StatusOK, shell, bulkResultMain(label, results))
+}
+
+// writeOutcome explains a refused write per person; empty means an error the
+// caller must log.
+func writeOutcome(err error) string {
+	var validation *tenantdomain.ValidationError
+	switch {
+	case err == nil:
+		return "Done"
+	case errors.Is(err, tenantdomain.ErrLastOwner):
+		return "Not changed: this is the last owner."
+	case errors.Is(err, tenantdomain.ErrNotFound):
+		return "Not changed: this account no longer exists."
+	case errors.Is(err, tenantdomain.ErrForbidden):
+		return "Not changed: your role does not allow it."
+	case errors.Is(err, tenantdomain.ErrConflict), errors.Is(err, tenantdomain.ErrDeleted):
+		return "Not changed: it conflicts with the current state."
+	case errors.As(err, &validation):
+		return "Not changed: the value is not valid."
+	}
+	return ""
+}
+
+type addPeopleState struct {
+	Organizations []tenantdomain.Organization
+	// MembershipsWritable shows the organization step; memberships can be
+	// owned elsewhere than accounts.
+	MembershipsWritable bool
+	Emails              string
+	Role                string
+	Selected            map[string]string
+	Review              *addPeopleReview
+	Results             []bulkResult
+}
+
+type addPeopleReview struct {
+	New, Existing []string
+	Invalid       []string
+}
+
+// addPeopleOrganizations reads the organizations a new person may join.
+func (h *handler) addPeopleState(r *http.Request) (addPeopleState, error) {
+	organizations, err := h.tenancy.ListTenantOrganizations(r.Context(), actorFromRequest(r))
+	if err != nil {
+		return addPeopleState{}, err
+	}
+	state := addPeopleState{Role: string(tenantdomain.TenantRoleMember), Selected: map[string]string{}, MembershipsWritable: h.localResource("organization_membership")}
+	for _, organization := range organizations {
+		if organization.Status == tenantdomain.StatusActive {
+			state.Organizations = append(state.Organizations, organization)
+		}
+	}
+	return state, nil
+}
+
+func (h *handler) adminAddPeopleForm(w http.ResponseWriter, r *http.Request) {
+	state, err := h.addPeopleState(r)
+	if err != nil {
+		h.tenancyFailure(w, r, "list tenant organizations", err)
+		return
+	}
+	shell := h.userShell(r, "people", "Add people", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "People", Href: "/admin/accounts"}, ui.Crumb{Label: "Add people"})
+	h.renderUser(w, r, http.StatusOK, shell, addPeopleMain(state))
+}
+
+// adminAddPeople runs the three steps of Add people over one form: the
+// review step computes the impact without writing, the apply step creates
+// the accounts and memberships through the existing services, one person at
+// a time, and reports each outcome.
+func (h *handler) adminAddPeople(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse add people form", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	state, err := h.addPeopleState(r)
+	if err != nil {
+		h.tenancyFailure(w, r, "list tenant organizations", err)
+		return
+	}
+	actor := actorFromRequest(r)
+	state.Emails = r.PostFormValue("emails")
+	if role, err := tenantdomain.ParseTenantRole(r.PostFormValue("tenant_role")); err == nil {
+		state.Role = string(role)
+	}
+	if state.MembershipsWritable {
+		for _, organization := range state.Organizations {
+			if !slices.Contains(r.PostForm["organization"], organization.Slug) {
+				continue
+			}
+			if role, err := tenantdomain.ParseOrganizationRole(r.PostFormValue("role_" + organization.Slug)); err == nil {
+				state.Selected[organization.Slug] = string(role)
+			}
+		}
+	}
+	accounts, err := h.tenancy.ListTenantAccounts(r.Context(), actor)
+	if err != nil {
+		h.tenancyFailure(w, r, "list tenant accounts", err)
+		return
+	}
+	byEmail := map[string]tenantdomain.Account{}
+	for _, account := range accounts {
+		byEmail[account.Email] = account
+	}
+	review := &addPeopleReview{}
+	seen := map[string]bool{}
+	for _, raw := range strings.FieldsFunc(state.Emails, func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\r' || r == '\t' }) {
+		email, err := tenantdomain.NormalizeEmail(raw)
+		switch {
+		case err != nil:
+			review.Invalid = append(review.Invalid, raw)
+		case seen[email]:
+		case byEmail[email].UserID != "":
+			review.Existing = append(review.Existing, email)
+		default:
+			review.New = append(review.New, email)
+		}
+		seen[email] = true
+	}
+	shell := h.userShell(r, "people", "Add people", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "People", Href: "/admin/accounts"}, ui.Crumb{Label: "Add people"})
+	if r.PostFormValue("step") != "apply" || len(review.Invalid) > 0 || len(review.New)+len(review.Existing) == 0 || len(review.New)+len(review.Existing) > 100 {
+		state.Review = review
+		status := http.StatusOK
+		if r.PostFormValue("step") == "apply" {
+			status = http.StatusBadRequest
+		}
+		h.renderUser(w, r, status, shell, addPeopleMain(state))
+		return
+	}
+	memberships, err := h.tenancy.ListTenantMemberships(r.Context(), actor)
+	if err != nil {
+		h.tenancyFailure(w, r, "list tenant memberships", err)
+		return
+	}
+	creator, _ := h.tenancy.(tenantAccountCreator)
+	for _, email := range append(review.New, review.Existing...) {
+		result := bulkResult{Name: email, OK: true}
+		account, existing := byEmail[email]
+		if !existing {
+			if creator == nil {
+				result.OK, result.Outcome = false, "Not added: account creation is unavailable."
+				state.Results = append(state.Results, result)
+				continue
+			}
+			if account, err = creator.CreateAccount(r.Context(), actor, email, tenantdomain.TenantRole(state.Role)); err != nil {
+				result.OK, result.Outcome = false, writeOutcome(err)
+				if result.Outcome == "" {
+					h.logger.ErrorContext(r.Context(), "add people create account", "error", err)
+					result.Outcome = "Not added: an unexpected error occurred."
+				}
+				state.Results = append(state.Results, result)
+				continue
+			}
+		}
+		var added []string
+		for _, organization := range state.Organizations {
+			role, ok := state.Selected[organization.Slug]
+			// An existing membership keeps its role: Add people never demotes.
+			if !ok || hasMembership(memberships, organization.ID, account.UserID) {
+				continue
+			}
+			if _, err := h.tenancy.SetTenantOrganizationMembership(r.Context(), actor, organization.Slug, account.UserID, tenantdomain.OrganizationRole(role), tenantdomain.StatusActive); err != nil {
+				result.OK = false
+				h.logger.ErrorContext(r.Context(), "add people membership", "error", err)
+				continue
+			}
+			added = append(added, organization.Name)
+		}
+		result.Outcome = addPeopleOutcome(existing, added, result.OK)
+		state.Results = append(state.Results, result)
+	}
+	h.renderUser(w, r, http.StatusOK, shell, addPeopleMain(state))
+}
+
+func hasMembership(memberships []tenantdomain.OrganizationMembership, organizationID, userID string) bool {
+	for _, membership := range memberships {
+		if membership.OrganizationID == organizationID && membership.UserID == userID {
+			return true
+		}
+	}
+	return false
+}
+
+func addPeopleOutcome(existing bool, organizations []string, ok bool) string {
+	var outcome string
+	if existing {
+		outcome = "Already had an account"
+	} else {
+		outcome = "Account created, access email queued"
+	}
+	if len(organizations) > 0 {
+		outcome += "; added to " + strings.Join(organizations, ", ")
+	}
+	if !ok {
+		outcome += "; some organizations could not be joined"
+	}
+	return outcome
+}
+
+type orgCard struct {
+	Organization tenantdomain.Organization
+	Members      int
+	Owners       []string
+	Admins       int
+}
+
+type organizationsPageState struct {
+	Cards    []orgCard
+	Writable bool
+	Notice   string
+}
+
+func (h *handler) adminOrganizations(w http.ResponseWriter, r *http.Request) {
+	actor := actorFromRequest(r)
+	organizations, err := h.tenancy.ListTenantOrganizations(r.Context(), actor)
+	if err != nil {
+		h.tenancyFailure(w, r, "list tenant organizations", err)
+		return
+	}
+	memberships, err := h.tenancy.ListTenantMemberships(r.Context(), actor)
+	if err != nil {
+		h.tenancyFailure(w, r, "list tenant memberships", err)
+		return
+	}
+	var names eventNames
+	if actor.TenantRole.Permits(tenantdomain.PermissionManageAccounts) {
+		accounts, err := h.tenancy.ListTenantAccounts(r.Context(), actor)
+		if err != nil {
+			h.tenancyFailure(w, r, "list tenant accounts", err)
+			return
+		}
+		names = newEventNames(accounts, nil)
+	} else {
+		names = newEventNames(nil, nil)
+	}
+	state := organizationsPageState{Writable: h.localResource("organization"), Notice: r.URL.Query().Get("notice")}
+	for _, organization := range organizations {
+		card := orgCard{Organization: organization}
+		for _, membership := range memberships {
+			if membership.OrganizationID != organization.ID || membership.Status != tenantdomain.StatusActive {
+				continue
+			}
+			card.Members++
+			switch membership.Role {
+			case tenantdomain.OrganizationRoleOwner:
+				card.Owners = append(card.Owners, names.person(membership.UserID))
+			case tenantdomain.OrganizationRoleAdmin:
+				card.Admins++
+			}
+		}
+		state.Cards = append(state.Cards, card)
+	}
+	shell := h.userShell(r, "organizations", "Organizations", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "Organizations"})
+	h.renderUser(w, r, http.StatusOK, shell, organizationsMain(state))
+}
+
+func (h *handler) adminCreateOrganization(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse organization form", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	if _, err := h.tenancy.CreateOrganization(r.Context(), actorFromRequest(r), r.PostFormValue("slug"), r.PostFormValue("name")); err != nil {
+		h.tenancyFailure(w, r, "create organization", err)
+		return
+	}
+	http.Redirect(w, r, "/admin/organizations?notice=created", http.StatusSeeOther)
+}
+
+func (h *handler) adminSetOrganizationStatus(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse organization status form", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	status := tenantdomain.Status(r.PostFormValue("status"))
+	if _, err := h.tenancy.SetOrganizationStatus(r.Context(), actorFromRequest(r), r.PathValue("organizationSlug"), status); err != nil {
+		h.tenancyFailure(w, r, "set organization status", err)
+		return
+	}
+	http.Redirect(w, r, returnPath(r, "/admin/organizations"), http.StatusSeeOther)
+}
+
+type tenantOrganizationState struct {
+	Organization tenantdomain.Organization
+	Members      []tenantdomain.OrganizationMember
+	Writable     bool
+	// Joined reports that the viewer already holds a membership, so the
+	// organization's own pages are open to them.
+	Joined bool
+}
+
+// adminOrganizationMembers is a tenant owner's view of one organization. It
+// lists the members without opening the organization's contents; joining is
+// the escalation path and is recorded like any membership change.
+func (h *handler) adminOrganizationMembers(w http.ResponseWriter, r *http.Request) {
+	actor := actorFromRequest(r)
+	organization, members, err := h.tenancy.ListTenantOrganizationMembers(r.Context(), actor, r.PathValue("organizationSlug"))
+	if err != nil {
+		h.tenancyFailure(w, r, "list tenant organization members", err)
+		return
+	}
+	state := tenantOrganizationState{Organization: organization, Members: members, Writable: h.localResource("organization_membership")}
+	for _, member := range members {
+		if member.UserID == actor.UserID && member.Status == tenantdomain.StatusActive {
+			state.Joined = true
+		}
+	}
+	shell := h.userShell(r, "organizations", organization.Name, ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "Organizations", Href: "/admin/organizations"}, ui.Crumb{Label: organization.Name})
+	h.renderUser(w, r, http.StatusOK, shell, tenantOrganizationMain(state))
+}
+
+// adminSetOrganizationMembership is the escalation path a tenant owner uses to
+// reach an organization's contents. It is deliberately not a special case: it
+// writes the same membership row and the same audit record as any other
+// membership change.
+func (h *handler) adminSetOrganizationMembership(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse membership form", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	slug := r.PathValue("organizationSlug")
+	role := tenantdomain.OrganizationRole(r.PostFormValue("role"))
+	status := tenantdomain.Status(r.PostFormValue("status"))
+	if _, err := h.tenancy.SetTenantOrganizationMembership(r.Context(), actorFromRequest(r), slug, r.PostFormValue("user_id"), role, status); err != nil {
+		h.tenancyFailure(w, r, "set tenant organization membership", err)
+		return
+	}
+	http.Redirect(w, r, returnPath(r, "/admin/organizations/"+slug+"/members"), http.StatusSeeOther)
+}
+
+type accessReviewState struct {
+	Organizations []tenantdomain.Organization
+	Rows          []accessRow
+	Filter        string
+}
+
+type accessRow struct {
+	Account tenantdomain.Account
+	Roles   []string
+}
+
+// adminAccess is the people by organizations matrix. It reads only what the
+// People and Organizations pages already read.
+func (h *handler) adminAccess(w http.ResponseWriter, r *http.Request) {
+	actor := actorFromRequest(r)
+	accounts, err := h.tenancy.ListTenantAccounts(r.Context(), actor)
+	if err != nil {
+		h.tenancyFailure(w, r, "list tenant accounts", err)
+		return
+	}
+	organizations, err := h.tenancy.ListTenantOrganizations(r.Context(), actor)
+	if err != nil {
+		h.tenancyFailure(w, r, "list tenant organizations", err)
+		return
+	}
+	memberships, err := h.tenancy.ListTenantMemberships(r.Context(), actor)
+	if err != nil {
+		h.tenancyFailure(w, r, "list tenant memberships", err)
+		return
+	}
+	state := accessReviewState{Filter: r.URL.Query().Get("role")}
+	for _, organization := range organizations {
+		if organization.Status != tenantdomain.StatusDeleted {
+			state.Organizations = append(state.Organizations, organization)
+		}
+	}
+	for _, account := range accounts {
+		if account.Status == tenantdomain.StatusDeleted {
+			continue
+		}
+		row := accessRow{Account: account, Roles: make([]string, len(state.Organizations))}
+		var match bool
+		for i, organization := range state.Organizations {
+			for _, membership := range memberships {
+				if membership.OrganizationID == organization.ID && membership.UserID == account.UserID && membership.Status == tenantdomain.StatusActive {
+					row.Roles[i] = string(membership.Role)
+					match = match || string(membership.Role) == state.Filter
+				}
+			}
+		}
+		if state.Filter == "" || match {
+			state.Rows = append(state.Rows, row)
+		}
+	}
+	shell := h.userShell(r, "access", "Access review", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "Access review"})
+	h.renderUser(w, r, http.StatusOK, shell, accessReviewMain(state))
+}
+
+type activityState struct {
+	Days   []activityDay
+	Kind   string
+	Actor  string
+	People []tenantdomain.Account
+	// Base is the page the filters link to.
+	Base string
+}
+
+func (h *handler) adminAudit(w http.ResponseWriter, r *http.Request) {
+	actor := actorFromRequest(r)
+	events, err := h.tenancy.ListAuditEvents(r.Context(), actor, auditPageSize)
+	if err != nil {
+		h.tenancyFailure(w, r, "list audit events", err)
+		return
+	}
+	var accounts []tenantdomain.Account
+	if actor.TenantRole.Permits(tenantdomain.PermissionManageAccounts) {
+		if accounts, err = h.tenancy.ListTenantAccounts(r.Context(), actor); err != nil {
+			h.tenancyFailure(w, r, "list tenant accounts", err)
+			return
+		}
+	}
+	var organizations []tenantdomain.Organization
+	if actor.TenantRole.Permits(tenantdomain.PermissionManageOrganizations) {
+		if organizations, err = h.tenancy.ListTenantOrganizations(r.Context(), actor); err != nil {
+			h.tenancyFailure(w, r, "list tenant organizations", err)
+			return
+		}
+	}
+	state := h.activityState(r, events, accounts, organizations, "/admin/audit")
+	shell := h.userShell(r, "activity", "Activity", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "Activity"})
+	h.renderUser(w, r, http.StatusOK, shell, activityMain(state, "Every change to people, organizations, and teams in this workspace. Records cannot be edited."))
+}
+
+// activityState filters events by kind and actor from the query string.
+func (h *handler) activityState(r *http.Request, events []tenantdomain.Event, accounts []tenantdomain.Account, organizations []tenantdomain.Organization, base string) activityState {
+	query := r.URL.Query()
+	state := activityState{Kind: query.Get("type"), Actor: query.Get("actor"), Base: base}
+	var filtered []tenantdomain.Event
+	actors := map[string]bool{}
+	for _, event := range events {
+		if event.ActorUserID != "" {
+			actors[event.ActorUserID] = true
+		}
+		if eventMatchesKind(event, state.Kind) && (state.Actor == "" || event.ActorUserID == state.Actor) {
+			filtered = append(filtered, event)
+		}
+	}
+	for _, account := range accounts {
+		if actors[account.UserID] {
+			state.People = append(state.People, account)
+		}
+	}
+	state.Days = groupByDay(filtered, newEventNames(accounts, organizations), time.Now())
+	return state
+}
+
+func activityHref(base, kind, actor string) string {
+	query := url.Values{}
+	if kind != "" {
+		query.Set("type", kind)
+	}
+	if actor != "" {
+		query.Set("actor", actor)
+	}
+	if len(query) == 0 {
+		return base
+	}
+	return base + "?" + query.Encode()
+}
+
+type workspaceApp struct {
+	Launch   appsyncdomain.Launch
+	Settings []orgSettings
+}
+
+type orgSettings struct {
+	Organization string
+	Links        []appsyncdomain.Link
+}
+
+// adminApplications lists the workspace's applications with their settings
+// links for each organization. Settings stay in each application.
+func (h *handler) adminApplications(w http.ResponseWriter, r *http.Request) {
+	actor := actorFromRequest(r)
+	organizations, err := h.tenancy.ListTenantOrganizations(r.Context(), actor)
+	if err != nil {
+		h.tenancyFailure(w, r, "list tenant organizations", err)
+		return
+	}
+	var apps []workspaceApp
+	for _, launch := range h.launches(r, "") {
+		apps = append(apps, workspaceApp{Launch: launch})
+	}
+	for _, organization := range organizations {
+		if organization.Status != tenantdomain.StatusActive {
+			continue
+		}
+		for _, launch := range h.launches(r, organization.Slug) {
+			for i := range apps {
+				if apps[i].Launch.AppID == launch.AppID && len(launch.Settings) > 0 {
+					apps[i].Settings = append(apps[i].Settings, orgSettings{Organization: organization.Name, Links: launch.Settings})
+				}
+			}
+		}
+	}
+	shell := h.userShell(r, "applications", "Applications", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "Applications"})
+	h.renderUser(w, r, http.StatusOK, shell, workspaceAppsMain(apps, h.applications != nil))
+}
+
+func activeCount(organizations []tenantdomain.Organization) int {
+	var count int
+	for _, organization := range organizations {
+		if organization.Status == tenantdomain.StatusActive {
+			count++
+		}
+	}
+	return count
+}

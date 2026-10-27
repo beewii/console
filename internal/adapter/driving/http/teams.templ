@@ -2,128 +2,167 @@ package httpadapter
 
 import (
 	"github.com/axadrn/shadcn-templ/v2/components/button"
+	"github.com/axadrn/shadcn-templ/v2/components/icon"
+	"github.com/axadrn/shadcn-templ/v2/components/input"
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
-templ teamsPage(state teamsState) {
-	@layout("Teams") {
-		@teamsMain(state)
-	}
-}
 templ teamsMain(state teamsState) {
-	<title>Teams</title>
-	<div class="min-h-screen bg-zinc-50 text-zinc-950">
-		@applicationHeader(false)
-		<main id="main-content" class="mx-auto max-w-4xl px-5 py-10 sm:px-8 sm:py-14">
-			<h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">{ state.Organization.Name }</h1>
-			<p class="mt-2 text-sm leading-6 text-zinc-600">Teams of { state.Organization.Slug }. A team groups organization members; it grants no organization access by itself.</p>
-			if !state.Writable {
-				@readOnlyNotice()
+	@pageHeader("Teams", "A team groups members of "+state.Organization.Name+". It grants no organization access by itself.")
+	if !state.Writable {
+		@readOnlyNotice()
+	}
+	if len(state.Teams) == 0 {
+		@ui.EmptyState("No team yet", "Create a team to group members, for example by project or by role in an application.")
+	} else {
+		<ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+			for _, team := range state.Teams {
+				<li>
+					<a href={ templ.SafeURL(teamPath(state.Organization, team.Slug)) } class="flex items-center gap-3 rounded-xl border bg-card p-4 shadow-xs hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+						@ui.AppTile(team.Name, "")
+						<span class="min-w-0 flex-1">
+							<span class="block truncate font-semibold">{ team.Name }</span>
+							<span class="block truncate font-mono text-xs text-muted-foreground">{ team.Slug }</span>
+						</span>
+						if team.Status != tenantdomain.StatusActive {
+							@ui.StatusBadge(string(team.Status))
+						}
+					</a>
+				</li>
 			}
-			<ul class="mt-8 divide-y divide-zinc-200 border-y border-zinc-200 bg-white">
-				for _, team := range state.Teams {
-					<li class="px-4 py-4">
-						<a class="font-medium underline-offset-4 hover:underline" href={ teamPath(state.Organization, team.Slug) }>{ team.Name }</a>
-						<span class="mt-1 block text-sm text-zinc-500">{ team.Slug } &middot; { string(team.Status) }</span>
-					</li>
+		</ul>
+	}
+	if state.Writable {
+		<section aria-labelledby="create-team-title" class="mt-8 max-w-[720px] rounded-xl border bg-card p-4">
+			<h2 id="create-team-title" class="text-sm font-semibold">Create a team</h2>
+			<form method="post" action={ templ.SafeURL("/o/" + state.Organization.Slug + "/teams") } hx-boost="false" class="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+				<label class="grid gap-1 text-sm">
+					Name
+					@input.Input(input.Props{Name: "name", Required: true, Attributes: templ.Attributes{"maxlength": "200"}})
+				</label>
+				<label class="grid gap-1 text-sm">
+					Address
+					@input.Input(input.Props{Name: "slug", Required: true, Class: "font-mono", Attributes: templ.Attributes{"maxlength": "63"}})
+				</label>
+				@button.Button(button.Props{Type: button.TypeSubmit}) {
+					Create team
 				}
-			</ul>
-			if state.Writable {
-				<form method="post" action={ "/o/" + state.Organization.Slug + "/teams" } hx-boost="false" class="mt-8 grid gap-3 border border-zinc-200 bg-white p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-					<label class="text-sm font-medium">Slug<input class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" type="text" name="slug" required maxlength="63"/></label>
-					<label class="text-sm font-medium">Name<input class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" type="text" name="name" required maxlength="200"/></label>
-					@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm}) { Create team }
-				</form>
-			}
-		</main>
-	</div>
+			</form>
+		</section>
+	}
 }
 
-templ teamPage(state teamState) {
-	@layout(state.Team.Name) {
-		@teamMain(state)
-	}
-}
 templ teamMain(state teamState) {
-	<title>{ state.Team.Name }</title>
-	<div class="min-h-screen bg-zinc-50 text-zinc-950">
-		@applicationHeader(false)
-		<main id="main-content" class="mx-auto max-w-4xl px-5 py-10 sm:px-8 sm:py-14">
-			<p class="text-sm"><a class="underline underline-offset-4" href={ "/o/" + state.Organization.Slug + "/teams" }>All teams</a></p>
-			<h1 class="mt-4 text-2xl font-semibold tracking-tight sm:text-3xl">{ state.Team.Name }</h1>
-			<p class="mt-2 text-sm leading-6 text-zinc-600">{ state.Team.Slug } &middot; { string(state.Team.Status) } &middot; team of { state.Organization.Name }</p>
-			if !state.TeamWritable || !state.MembersWritable {
-				@readOnlyNotice()
-			}
-			if state.TeamWritable {
-				<div class="mt-8 flex flex-wrap items-end gap-3 border border-zinc-200 bg-white p-4">
-					<form method="post" action={ templ.SafeURL(state.Path()) } hx-boost="false" class="grid flex-1 gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-						<label class="text-sm font-medium">Slug<input class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" type="text" name="slug" value={ state.Team.Slug } required maxlength="63"/></label>
-						<label class="text-sm font-medium">Name<input class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" type="text" name="name" value={ state.Team.Name } required maxlength="200"/></label>
-						@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm}) { Rename team }
-					</form>
-					<form method="post" action={ templ.SafeURL(state.Path() + "/status") } hx-boost="false">
-						if state.Team.Status == tenantdomain.StatusActive {
-							<input type="hidden" name="status" value="suspended"/>
-							@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) { Suspend team }
-						} else {
-							<input type="hidden" name="status" value="active"/>
-							@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) { Reactivate team }
-						}
-					</form>
-					if len(state.Members) == 0 {
-						<form method="post" action={ templ.SafeURL(state.Path() + "/delete") } hx-boost="false">
-							@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) { Delete team }
-						</form>
-					}
-				</div>
-			}
-			<h2 class="mt-10 text-lg font-semibold">Members</h2>
-			<ul class="mt-4 divide-y divide-zinc-200 border-y border-zinc-200 bg-white">
-				for _, member := range state.Members {
-					<li class="flex flex-wrap items-center justify-between gap-3 px-4 py-4">
-						<div>
-							<span class="block font-medium">{ member.Email }</span>
-							<span class="mt-1 block text-sm text-zinc-500">{ string(member.Status) }</span>
-						</div>
-						if state.MembersWritable && member.Status != tenantdomain.StatusDeleted {
-							<div class="flex flex-wrap items-center gap-2">
+	@pageHeader(state.Team.Name, "Team of "+state.Organization.Name+".") {
+		@ui.StatusBadge(string(state.Team.Status))
+	}
+	if !state.TeamWritable || !state.MembersWritable {
+		@readOnlyNotice()
+	}
+	<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+		@ui.Section("team-members-title", "Members") {
+			if len(state.Members) == 0 {
+				<p class="text-sm text-muted-foreground">No member yet.</p>
+			} else {
+				<ul class="divide-y">
+					for _, member := range state.Members {
+						<li class="flex flex-wrap items-center gap-3 py-2 first:pt-0 last:pb-0">
+							@ui.Avatar(teamMemberName(member), "")
+							<span class="min-w-0 flex-1">
+								<span class="block truncate text-sm font-medium">{ teamMemberName(member) }</span>
+								<span class="block truncate text-xs text-muted-foreground">{ member.Email }</span>
+							</span>
+							if member.Status != tenantdomain.StatusActive {
+								@ui.StatusBadge(string(member.Status))
+							}
+							if state.MembersWritable && member.Status != tenantdomain.StatusDeleted {
 								<form method="post" action={ templ.SafeURL(state.Path() + "/members") } hx-boost="false">
 									<input type="hidden" name="user_id" value={ member.UserID }/>
 									if member.Status == tenantdomain.StatusActive {
 										<input type="hidden" name="status" value="suspended"/>
-										@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) { Suspend }
+										@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantGhost, Size: button.SizeSm}) {
+											Suspend
+										}
 									} else {
 										<input type="hidden" name="status" value="active"/>
-										@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) { Reactivate }
+										@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantGhost, Size: button.SizeSm}) {
+											Reactivate
+										}
 									}
 								</form>
 								<form method="post" action={ templ.SafeURL(state.Path() + "/members/" + member.UserID + "/delete") } hx-boost="false">
-									@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) { Remove }
+									@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantGhost, Size: button.SizeSm, Attributes: templ.Attributes{"aria-label": "Remove " + teamMemberName(member) + " from the team"}}) {
+										Remove
+									}
 								</form>
-							</div>
-						}
-					</li>
-				}
-			</ul>
+							}
+						</li>
+					}
+				</ul>
+			}
 			if state.MembersWritable {
 				if len(state.Candidates) == 0 {
-					<p class="mt-8 text-sm text-zinc-600">Every member of { state.Organization.Name } is already in this team.</p>
+					<p class="mt-4 text-sm text-muted-foreground">Every member of { state.Organization.Name } is already in this team.</p>
 				} else {
-					<form method="post" action={ templ.SafeURL(state.Path() + "/members") } hx-boost="false" class="mt-8 grid gap-3 border border-zinc-200 bg-white p-4 sm:grid-cols-[1fr_auto] sm:items-end">
-						<label class="text-sm font-medium">
-							Organization member
-							<select class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" name="user_id" required>
+					<form method="post" action={ templ.SafeURL(state.Path() + "/members") } hx-boost="false" class="mt-4 flex flex-wrap items-end gap-2 border-t pt-4">
+						<label class="grid flex-1 gap-1 text-sm">
+							Add a member of { state.Organization.Name }
+							<select class="h-9 rounded-md border bg-background px-2 text-sm" name="user_id" required>
 								for _, candidate := range state.Candidates {
 									<option value={ candidate.UserID }>{ candidateLabel(candidate) }</option>
 								}
 							</select>
 						</label>
 						<input type="hidden" name="status" value="active"/>
-						@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm}) { Add member }
+						@button.Button(button.Props{Type: button.TypeSubmit}) {
+							@icon.Plus()
+							Add
+						}
 					</form>
 				}
 			}
-		</main>
+		}
+		if state.TeamWritable {
+			@ui.Section("team-settings-title", "Settings") {
+				<form method="post" action={ templ.SafeURL(state.Path()) } hx-boost="false" class="grid gap-3">
+					<label class="grid gap-1 text-sm">
+						Name
+						@input.Input(input.Props{Name: "name", Value: state.Team.Name, Required: true, Attributes: templ.Attributes{"maxlength": "200"}})
+					</label>
+					<label class="grid gap-1 text-sm">
+						Address
+						@input.Input(input.Props{Name: "slug", Value: state.Team.Slug, Required: true, Class: "font-mono", Attributes: templ.Attributes{"maxlength": "63"}})
+					</label>
+					<div>
+						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
+							Rename team
+						}
+					</div>
+				</form>
+				<div class="mt-4 flex flex-wrap gap-2 border-t pt-4">
+					<form method="post" action={ templ.SafeURL(state.Path() + "/status") } hx-boost="false">
+						if state.Team.Status == tenantdomain.StatusActive {
+							<input type="hidden" name="status" value="suspended"/>
+							@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+								Suspend team
+							}
+						} else {
+							<input type="hidden" name="status" value="active"/>
+							@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+								Reactivate team
+							}
+						}
+					</form>
+					if len(state.Members) == 0 {
+						<form method="post" action={ templ.SafeURL(state.Path() + "/delete") } hx-boost="false">
+							@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive, Size: button.SizeSm}) {
+								Delete team
+							}
+						</form>
+					}
+				</div>
+			}
+		}
 	</div>
 }

@@ -213,11 +213,11 @@ func (s *TenancyStore) ResolveActiveTenantByHostname(ctx context.Context, hostna
 	return tenant, nil
 }
 
-func (s *TenancyStore) ListAccessibleOrganizations(ctx context.Context, tenantID, userID string) ([]domain.Organization, error) {
-	var result []domain.Organization
+func (s *TenancyStore) ListAccessibleOrganizations(ctx context.Context, tenantID, userID string) ([]domain.OrganizationAccess, error) {
+	var result []domain.OrganizationAccess
 	err := withTenantReadOnly(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT o.id, o.tenant_id, o.slug, o.name
+			SELECT o.id, o.tenant_id, o.slug, o.name, m.role
 			FROM organizations o JOIN organization_memberships m
 			  ON m.tenant_id = o.tenant_id AND m.organization_id = o.id
 			WHERE o.tenant_id = $1 AND m.user_id = $2 AND o.disabled_at IS NULL AND m.disabled_at IS NULL
@@ -227,11 +227,11 @@ func (s *TenancyStore) ListAccessibleOrganizations(ctx context.Context, tenantID
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var item domain.Organization
-			if err := rows.Scan(&item.ID, &item.TenantID, &item.Slug, &item.Name); err != nil {
+			var item domain.OrganizationAccess
+			if err := rows.Scan(&item.Organization.ID, &item.Organization.TenantID, &item.Organization.Slug, &item.Organization.Name, &item.Role); err != nil {
 				return err
 			}
-			item.Status = domain.StatusActive
+			item.Organization.Status = domain.StatusActive
 			result = append(result, item)
 		}
 		return rows.Err()

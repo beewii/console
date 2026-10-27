@@ -12,10 +12,14 @@ import (
 const platformPrincipal = "00000000-0000-0000-0000-000000000001"
 
 type platformStore struct {
-	creates int
-	read    string
-	input   domain.CreateTenant
-	err     error
+	creates  int
+	read     string
+	input    domain.CreateTenant
+	slug     string
+	hostname string
+	taken    bool
+	limit    int
+	err      error
 }
 
 func (s *platformStore) ListTenants(context.Context) ([]domain.Tenant, error) { return nil, s.err }
@@ -32,6 +36,22 @@ func (s *platformStore) SetTenantStatus(context.Context, domain.Actor, string, d
 	return s.err
 }
 func (s *platformStore) SetDomainStatus(context.Context, domain.Actor, string, string, domain.Status) error {
+	return s.err
+}
+func (s *platformStore) TenantDomains(_ context.Context, tenantID string) ([]domain.Domain, error) {
+	s.read = tenantID
+	return nil, s.err
+}
+func (s *platformStore) TenantEvents(_ context.Context, tenantID string, limit int) ([]domain.Event, error) {
+	s.read, s.limit = tenantID, limit
+	return nil, s.err
+}
+func (s *platformStore) AddressTaken(_ context.Context, slug, hostname string) (bool, error) {
+	s.slug, s.hostname = slug, hostname
+	return s.taken, s.err
+}
+func (s *platformStore) RequeueInitialEmail(_ context.Context, _ domain.Actor, tenantID string) error {
+	s.read = tenantID
 	return s.err
 }
 

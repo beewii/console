@@ -124,7 +124,9 @@ func (s *Service) ResolveActiveTenantByHostname(ctx context.Context, hostname st
 	return result, nil
 }
 
-func (s *Service) ListAccessibleOrganizations(ctx context.Context, tenantID, userID string) ([]domain.Organization, error) {
+// ListAccessibleOrganizations returns each organization the user holds an
+// active membership in, with the role held there.
+func (s *Service) ListAccessibleOrganizations(ctx context.Context, tenantID, userID string) ([]domain.OrganizationAccess, error) {
 	tenantID, userID, err := normalizeSubject(tenantID, userID)
 	if err != nil {
 		return nil, err

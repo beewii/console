@@ -129,8 +129,9 @@ type Application struct {
 	// path may contain {organization}, replaced by the organization slug.
 	LaunchPath    string   `env:"LAUNCH_PATH" envDefault:"/"`
 	SettingsLinks []string `env:"SETTINGS_LINKS"`
-	// SupportReads are label=path|field|... entries the support view reads
-	// from the provisioning API and shows, limited to the listed fields.
+	// SupportReads are label=path|field|... entries the core can read from
+	// the provisioning API for a future support mode, limited to the listed
+	// fields; no page renders them.
 	SupportReads []string `env:"SUPPORT_READS"`
 	// Bindings are the IDs of the other declared applications this one
 	// calls: the console writes it an App Covenant service binding to each,

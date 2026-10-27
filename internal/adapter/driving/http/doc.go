@@ -36,44 +36,65 @@
 // it touches the store, so these wrappers are the route's contract, not the
 // only barrier.
 //
-// The audit view renders an account or provisioning URI actor in full documents
-// and HTMX fragments. Local mutation actors carry the middleware request ID.
+// Pages render inside one of two shells from the ui subpackage. The user
+// shell, on tenant hosts, is a full-screen home (the application launcher and
+// the role's queue) plus a collapsible sidebar layout whose groups follow the
+// viewer's permissions: Workspace (the tenant console under /admin), the
+// Organization the viewer manages (/o/{organizationSlug}/...), and You
+// (/account, /account/access). The administrator shell, on the base host
+// under /platform, adds a permanent context bar and an incident banner while
+// an application does not answer. A shell renders the whole body, so an HTMX
+// fragment is the shell and the page with its title, and a boosted navigation
+// swaps the body. The shell state is computed once per request from the role
+// permissions (canFor, shellOrg); templates never compare role names, and an
+// action the viewer may not take is not rendered at all. The route guards stay
+// the barrier.
+//
+// Activity is rendered as sentences with resolved names; a provisioning actor
+// keeps its URI under the sentence. Local mutation actors carry the middleware
+// request ID. Writes answer with a redirect; a role change returns with the
+// previous role so the members page can offer Undo through the same route.
+// Bulk actions and Add people call the existing services once per person and
+// report each outcome; they are not atomic.
+//
+// An organization manager adds a member by looking up one exact address
+// (FindOrganizationCandidate); accounts are never listed outside the tenant
+// console. Any member may read the owners of its organizations by name.
 //
 // Local administration additionally mounts /platform for the current global
 // admin:platform permission. Tenant/domain mutations check their own resource;
-// bootstrap requires all five resource families to be local. Views hide forms
-// using the same policy as the corresponding route, including HTMX fragments.
-// /platform/tenants/{tenantID} is the read-only support view of one tenant:
-// per application, its reachability, sync status, the tenant as the
-// application holds it, member counts and the declared support reads, read
-// within the same 20-second budget. It renders only the values the directory
-// returns, which never include content, and has no form.
-// /platform/applications lists the declared applications (Options.Applications)
-// as the directory reads them on each request, within a 20-second budget below
-// the server write timeout; nothing is stored, and a nil directory renders the
-// page without applications. With declared applications, /platform also shows
-// each tenant's last sync outcome per application from the console's own
-// records (Ready, Synced not observed yet, Drift, Pending or Error <code>, with
-// the last event read back); it never calls the
-// applications, and a failed read hides the column behind a status notice
-// instead of failing the page. On a tenant host, in every mode, the
-// organization page becomes the application launcher, built from the same
-// records within a 5-second budget; settings links need the tenant owner role.
-// A failed read shows a status notice instead of the launcher and keeps the
-// rest of the page. The shared base origin, which resolves no tenant slug,
-// keeps the setup steps.
+// bootstrap requires all five resource families to be local, and tenant
+// creation and its address check are offered only then. Suspending a tenant
+// requires the form to repeat its slug. Views hide forms using the same policy
+// as the corresponding route, including HTMX fragments. The platform pages
+// read only the console's records of a tenant (identity, domains, lifecycle,
+// sync and observation per application, the first owner's access email
+// state) and the applications' own state; they never show members, counts,
+// organizations, or declared support reads. /platform/applications and each
+// /platform/applications/{appID} read every application within a 20-second
+// budget below the server write timeout; the other platform pages reuse that
+// overview for up to 30 seconds. A failed sync status read shows a notice
+// instead of failing a page. A new tenant's provisioning section polls itself
+// every 3 seconds until every application has observed it or failed.
+//
+// On a tenant host, the home page is the application launcher, built from the
+// console's records within a 5-second budget; settings links appear on the
+// tenant owner's Applications page only. A failed read shows a notice and
+// keeps the page.
 //
 // When Options.Teams is set, /o/{organizationSlug}/teams routes require the
 // manage_teams organization permission. Team and team-membership writes follow
 // their own ownership keys, so one may stay writable while the other is managed.
 //
-// Application-owned components belong in a dedicated subpackage of this
-// adapter. shadcn-templ primitives are imported directly from
-// github.com/axadrn/shadcn-templ/v2/components and composed in views; the
-// generated JS bundle is mounted once from the shared layout
+// Application-owned components live in the ui subpackage, which composes
+// shadcn-templ primitives imported from
+// github.com/axadrn/shadcn-templ/v2/components and depends on nothing in this
+// package. The generated JS bundle is mounted once from the shared layout
 // (@components.Scripts) and served from /assets/js/shadcn-templ-<hash>.js,
-// which make assets builds.
-// Theme changes belong in assets/css/globals.css.
+// which make assets builds; console-owned behavior (Ctrl K and following a
+// search result) is in assets/app/console.js. Theme changes belong in
+// assets/css/globals.css and assets/css/beewii.css. The content security
+// policy refuses inline style attributes, so views use classes only.
 //
 // Presentation-only validation stays in this adapter. Product rules and use
 // case orchestration belong to their core context and are reached through

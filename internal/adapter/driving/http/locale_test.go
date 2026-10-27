@@ -1,6 +1,7 @@
 package httpadapter
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,10 +11,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/text/language"
 
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 	authdomain "github.com/beewii/console/internal/core/auth/domain"
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
+	"github.com/beewii/console/internal/i18n"
 )
 
 func localizedRequest(t *testing.T, handler http.Handler, rawURL, acceptLanguage string, htmx bool, cookies ...*http.Cookie) *httptest.ResponseRecorder {
@@ -263,6 +269,29 @@ func TestMessageKeysMatchTheSourceCatalog(t *testing.T) {
 			if _, ok := catalog[prefix+role]; !ok {
 				t.Errorf("missing %s%s", prefix, role)
 			}
+		}
+	}
+}
+
+// The printer groups the digits of a %d argument by language, so a year
+// rendered through one would read 2,026; years are passed as text.
+func TestDatesKeepTheYearWhole(t *testing.T) {
+	bundle, err := i18n.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, time.March, 2, 9, 30, 0, 0, time.UTC)
+	for tag, want := range map[language.Tag][2]string{
+		language.English: {"Mon 2 Mar 2026", "2 Mar 2026, 09:30 UTC"},
+		language.French:  {"lun. 2 mars 2026", "2 mars 2026, 09:30 UTC"},
+		language.Spanish: {"lun. 2 mar. 2026", "2 mar. 2026, 09:30 UTC"},
+	} {
+		ctx := bundle.WithLanguage(context.Background(), tag)
+		if got := dayLabel(ctx, at, at.AddDate(0, 0, 7)); got != want[0] {
+			t.Errorf("%s day=%q, want %q", tag, got, want[0])
+		}
+		if got := lifecycle(ctx, tenantRow{Tenant: platformdomain.Tenant{CreatedAt: at}})[0].Detail; got != want[1] {
+			t.Errorf("%s created=%q, want %q", tag, got, want[1])
 		}
 	}
 }

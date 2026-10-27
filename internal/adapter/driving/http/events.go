@@ -176,5 +176,5 @@ func dayLabel(ctx context.Context, at, now time.Time) string {
 	case 24 * time.Hour:
 		return t(ctx, "date.yesterday")
 	}
-	return t(ctx, "date.day", t(ctx, "date.weekday."+strconv.Itoa(int(at.Weekday()))), at.Day(), t(ctx, "date.month."+strconv.Itoa(int(at.Month()))), at.Year())
+	return t(ctx, "date.day", t(ctx, "date.weekday."+strconv.Itoa(int(at.Weekday()))), at.Day(), t(ctx, "date.month."+strconv.Itoa(int(at.Month()))), strconv.Itoa(at.Year()))
 }

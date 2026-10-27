@@ -217,7 +217,7 @@
 
   "date.today": "Aujourd'hui",
   "date.yesterday": "Hier",
-  "date.day": "%s %d %s %d",
+  "date.day": "%s %d %s %s",
   "date.weekday.0": "dim.",
   "date.weekday.1": "lun.",
   "date.weekday.2": "mar.",
@@ -502,7 +502,7 @@
   "platform.new_tenant.check_values": "Vérifiez les valeurs et réessayez.",
   "platform.search.tenant": "%s (%s)",
   "platform.tenant.lifecycle.recorded": "Enregistré",
-  "platform.tenant.lifecycle.created_at": "%d %s %d, %s UTC",
+  "platform.tenant.lifecycle.created_at": "%d %s %s, %s UTC",
   "platform.tenant.lifecycle.created": "Créé",
   "platform.tenant.lifecycle.provisioned": "Provisionné",
   "platform.tenant.lifecycle.provisioned_detail": "Écrit dans chaque application",

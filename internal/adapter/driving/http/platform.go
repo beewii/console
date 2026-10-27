@@ -494,7 +494,7 @@ func lifecycle(ctx context.Context, row tenantRow) []lifecycleStep {
 	}
 	created := t(ctx, "platform.tenant.lifecycle.recorded")
 	if at := row.Tenant.CreatedAt.UTC(); !at.IsZero() {
-		created = t(ctx, "platform.tenant.lifecycle.created_at", at.Day(), monthName(ctx, at.Month()), at.Year(), at.Format("15:04"))
+		created = t(ctx, "platform.tenant.lifecycle.created_at", at.Day(), monthName(ctx, at.Month()), strconv.Itoa(at.Year()), at.Format("15:04"))
 	}
 	return []lifecycleStep{
 		{Label: t(ctx, "platform.tenant.lifecycle.created"), Detail: created, Done: true},

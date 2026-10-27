@@ -1,41 +1,45 @@
 package ui
 
+import "context"
+
 // userCommands lists the pages and actions of the user shell the viewer may
 // open, so search never offers a page its role would refuse.
-func userCommands(s Shell) []Command {
-	commands := []Command{{Group: "Pages", Label: "Home", Href: "/"}}
+func userCommands(ctx context.Context, s Shell) []Command {
+	pages, actions := t(ctx, "search.group.pages"), t(ctx, "search.group.actions")
+	commands := []Command{{Group: pages, Label: t(ctx, "nav.home"), Href: "/"}}
 	if s.Can.ManageAccounts {
-		commands = append(commands, Command{Group: "Actions", Label: "Add people", Href: "/admin/accounts/new"})
+		commands = append(commands, Command{Group: actions, Label: t(ctx, "search.action.add_people"), Href: "/admin/accounts/new"})
 	}
 	if s.Can.ManageOrganizations {
-		commands = append(commands, Command{Group: "Pages", Label: "Overview", Href: "/admin"}, Command{Group: "Pages", Label: "Organizations", Href: "/admin/organizations"}, Command{Group: "Pages", Label: "Applications", Href: "/admin/applications"})
+		commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.overview"), Href: "/admin"}, Command{Group: pages, Label: t(ctx, "nav.organizations"), Href: "/admin/organizations"}, Command{Group: pages, Label: t(ctx, "nav.applications"), Href: "/admin/applications"})
 	}
 	if s.Can.ManageAccounts {
-		commands = append(commands, Command{Group: "Pages", Label: "People", Href: "/admin/accounts"})
+		commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.people"), Href: "/admin/accounts"})
 	}
 	if s.Can.ManageAccounts && s.Can.ManageOrganizations {
-		commands = append(commands, Command{Group: "Pages", Label: "Access review", Href: "/admin/access"})
+		commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.access_review"), Href: "/admin/access"})
 	}
 	if s.Can.ViewAuditLog {
-		commands = append(commands, Command{Group: "Pages", Label: "Activity", Href: "/admin/audit"})
+		commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.activity"), Href: "/admin/audit"})
 	}
-	commands = append(commands, Command{Group: "Pages", Label: "Your access", Href: "/account/access"}, Command{Group: "Pages", Label: "Profile and sign-in", Href: "/account"})
+	commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.your_access"), Href: "/account/access"}, Command{Group: pages, Label: t(ctx, "nav.profile"), Href: "/account"})
 	for _, org := range s.Orgs {
-		commands = append(commands, Command{Group: "Organizations", Label: org.Name, Href: org.Href()})
-		commands = append(commands, Command{Group: "Actions", Label: "Add member to " + org.Name, Href: "/o/" + org.Slug + "/members/new"})
+		commands = append(commands, Command{Group: t(ctx, "search.group.organizations"), Label: org.Name, Href: org.Href()})
+		commands = append(commands, Command{Group: actions, Label: t(ctx, "search.action.add_member_to", org.Name), Href: "/o/" + org.Slug + "/members/new"})
 	}
 	return commands
 }
 
-func platformCommands(create bool) []Command {
+func platformCommands(ctx context.Context, create bool) []Command {
+	pages := t(ctx, "search.group.pages")
 	var commands []Command
 	if create {
-		commands = append(commands, Command{Group: "Actions", Label: "Create tenant", Href: "/platform/tenants/new"})
+		commands = append(commands, Command{Group: t(ctx, "search.group.actions"), Label: t(ctx, "search.action.create_tenant"), Href: "/platform/tenants/new"})
 	}
 	return append(commands, []Command{
-		{Group: "Pages", Label: "Operations", Href: "/platform"},
-		{Group: "Pages", Label: "Tenants", Href: "/platform/tenants"},
-		{Group: "Pages", Label: "Applications", Href: "/platform/applications"},
+		{Group: pages, Label: t(ctx, "nav.operations"), Href: "/platform"},
+		{Group: pages, Label: t(ctx, "nav.tenants"), Href: "/platform/tenants"},
+		{Group: pages, Label: t(ctx, "nav.applications"), Href: "/platform/applications"},
 	}...)
 }
 

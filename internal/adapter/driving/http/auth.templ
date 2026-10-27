@@ -19,43 +19,45 @@ templ entryCard() {
 			<div class="rounded-2xl border bg-card p-6 shadow-md">
 				{ children... }
 			</div>
-			<div class="mx-auto mt-4 max-w-56">
+			<div class="mx-auto mt-4 grid max-w-56 gap-1">
 				@ui.ThemeSwitch(themeFromContext(ctx), requestPath(ctx))
+				@ui.LocaleSwitch(requestPath(ctx))
 			</div>
 		</div>
 	</main>
 }
 
+// signInState.Error and the authFailure message are message keys.
 templ signInPage(state signInState) {
-	@layout("Sign in") {
+	@layout(t(ctx, "sign_in.title")) {
 		@signInMain(state)
 	}
 }
 templ signInMain(state signInState) {
-	<title>Sign in</title>
+	<title>{ t(ctx, "sign_in.title") }</title>
 	@entryCard() {
-		<h1 class="text-xl font-semibold">Sign in</h1>
+		<h1 class="text-xl font-semibold">{ t(ctx, "sign_in.title") }</h1>
 		if len(state.Providers) == 0 {
-			<p class="mt-1 text-sm text-muted-foreground">No identity provider is configured.</p>
+			<p class="mt-1 text-sm text-muted-foreground">{ t(ctx, "sign_in.no_provider") }</p>
 		} else {
-			<p class="mt-1 text-sm text-muted-foreground">Choose an identity provider to continue.</p>
+			<p class="mt-1 text-sm text-muted-foreground">{ t(ctx, "sign_in.choose_provider") }</p>
 		}
 		if state.Error != "" {
 			@alert.Alert(alert.Props{Variant: alert.VariantDestructive, Class: "mt-4"}) {
 				@icon.CircleAlert()
 				@alert.Description() {
-					{ state.Error }
+					{ t(ctx, state.Error) }
 				}
 			}
 		}
 		if len(state.Providers) == 0 {
-			<p class="mt-4 text-sm leading-6 text-muted-foreground">Configure one complete GitHub, Google, or OpenID Connect credential set.</p>
+			<p class="mt-4 text-sm leading-6 text-muted-foreground">{ t(ctx, "sign_in.configure_provider") }</p>
 		} else {
 			<div class="mt-6 grid gap-3">
 				for _, provider := range state.Providers {
 					<form method="post" action={ "/sign-in/" + provider.ID } hx-boost="false">
 						@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeLg, Class: "w-full"}) {
-							Continue with { provider.Name }
+							{ t(ctx, "sign_in.continue_with", provider.Name) }
 						}
 					</form>
 				}
@@ -65,18 +67,18 @@ templ signInMain(state signInState) {
 }
 
 templ tenantsPage(state tenantsState) {
-	@layout("Choose a workspace") {
+	@layout(t(ctx, "tenants.title")) {
 		@tenantsMain(state)
 	}
 }
 
 templ tenantsMain(state tenantsState) {
-	<title>Choose a workspace</title>
+	<title>{ t(ctx, "tenants.title") }</title>
 	@entryCard() {
-		<h1 class="text-xl font-semibold">Choose a workspace</h1>
-		<p class="mt-1 text-sm text-muted-foreground">You have an account in each workspace below. Each one opens on its own address.</p>
+		<h1 class="text-xl font-semibold">{ t(ctx, "tenants.title") }</h1>
+		<p class="mt-1 text-sm text-muted-foreground">{ t(ctx, "tenants.lead") }</p>
 		if len(state.Tenants) == 0 {
-			<p class="mt-6 text-sm text-muted-foreground">No active workspace account is available.</p>
+			<p class="mt-6 text-sm text-muted-foreground">{ t(ctx, "tenants.empty") }</p>
 		} else {
 			<ul class="mt-6 grid gap-2">
 				for _, tenant := range state.Tenants {
@@ -88,7 +90,7 @@ templ tenantsMain(state tenantsState) {
 									<span class="block truncate font-medium">{ tenant.TenantName }</span>
 									<span class="block truncate text-sm text-muted-foreground">{ tenant.TenantSlug }</span>
 								</span>
-								<span class="sr-only">Open { tenant.TenantName }</span>
+								<span class="sr-only">{ t(ctx, "tenants.open", tenant.TenantName) }</span>
 							</button>
 						</form>
 					</li>
@@ -99,30 +101,30 @@ templ tenantsMain(state tenantsState) {
 			<div class="mt-4 border-t pt-4">
 				<a href="/platform" hx-boost="false" class="flex items-center gap-3 rounded-xl border bg-background p-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 					<span aria-hidden="true" class="bw-tile bg-primary text-primary-foreground">P</span>
-					<span class="flex-1 font-medium">Platform administration</span>
+					<span class="flex-1 font-medium">{ t(ctx, "account_menu.platform") }</span>
 				</a>
 			</div>
 		}
 		<form class="mt-6" method="post" action="/sign-out" hx-boost="false">
 			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantGhost, Class: "w-full"}) {
-				Sign out
+				{ t(ctx, "common.sign_out") }
 			}
 		</form>
 	}
 }
 
 templ authFailurePage(message, returnURL string) {
-	@layout("Sign-in failed") {
+	@layout(t(ctx, "auth_failure.title")) {
 		@authFailureMain(message, returnURL)
 	}
 }
 templ authFailureMain(message, returnURL string) {
-	<title>Sign-in failed</title>
+	<title>{ t(ctx, "auth_failure.title") }</title>
 	@entryCard() {
-		<h1 class="text-xl font-semibold">Sign-in could not be completed</h1>
-		<p class="mt-2 text-sm leading-6 text-muted-foreground">{ message }</p>
+		<h1 class="text-xl font-semibold">{ t(ctx, "auth_failure.heading") }</h1>
+		<p class="mt-2 text-sm leading-6 text-muted-foreground">{ t(ctx, message) }</p>
 		if returnURL != "" {
-			<p class="mt-6"><a href={ returnURL } class="text-sm font-medium underline underline-offset-4">Return to sign-in</a></p>
+			<p class="mt-6"><a href={ returnURL } class="text-sm font-medium underline underline-offset-4">{ t(ctx, "auth_failure.return") }</a></p>
 		}
 	}
 }

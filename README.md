@@ -145,6 +145,7 @@ internal/adapter/driving/http/ui/             user and administrator shells, app
 internal/adapter/driving/provisioning/        mTLS JSON control plane
 internal/cli/                                 commands, composition, and coordinated lifecycle
 internal/config/                              CONSOLE_* configuration
+internal/i18n/                                embedded message catalogs and language negotiation
 assets/                                       embedded CSS, fonts, HTMX, shadcn-templ bundle, console.js
 docs/                                         extension and operational guidance
 ```
@@ -241,6 +242,20 @@ the sign-in card. `POST /theme` stores the choice in the per-browser
 renders it as `data-theme` on the html element, so the first paint already has
 the chosen colors. The content security policy refuses inline style attributes, so the
 pages use classes only.
+
+The interface and the access email are available in English, French, and
+Spanish. Each request resolves its language once, in this order: the
+`console_locale` cookie set by the language switch next to the theme switch
+(`POST /locale`), the `Accept-Language` header, then `CONSOLE_DEFAULT_LOCALE`.
+Responses carry `Content-Language` and `Vary: Accept-Language, Cookie`. The
+access email uses `CONSOLE_DEFAULT_LOCALE`. Logs, the CLI, and the
+provisioning API stay in English. Templates and handlers reference stable
+message keys, never literal copy. English (`internal/i18n/locales/en.json`)
+is the source catalog; to add a language, copy it to
+`internal/i18n/locales/<tag>.json`, named after the canonical BCP 47 tag, and
+translate every value. It is discovered, offered in the switch, and
+negotiated without code changes; tests fail on a missing or unused key or a
+changed formatting verb.
 
 The user shell runs on tenant hosts and calls the tenant a workspace:
 
@@ -431,6 +446,7 @@ Important variables:
 | `CONSOLE_BASE_URL` | `http://localhost:8080` |
 | `CONSOLE_SESSION_TTL` | `336h` |
 | `CONSOLE_TENANT_CACHE_TTL` | `5s` (`0` disables, maximum `1m`) |
+| `CONSOLE_DEFAULT_LOCALE` | `en`; must name a catalog in `internal/i18n/locales` |
 | `CONSOLE_AUTH_OIDC_PLATFORM_PERMISSIONS_CLAIM` | `permissions` |
 | `CONSOLE_DEV_PLATFORM_ADMIN_EMAIL` | empty; development only |
 | `CONSOLE_AUTH_REQUEST_TTL` | `10m` |

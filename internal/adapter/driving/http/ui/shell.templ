@@ -26,33 +26,33 @@ templ UserShell(s Shell) {
 			@sidebar.Content() {
 				@sidebar.Group() {
 					@sidebar.Menu() {
-						@navItem("/", "Home", icon.House, s.Section == "home", 0)
+						@navItem("/", t(ctx, "nav.home"), icon.House, s.Section == "home", 0)
 						@navSearch()
 					}
 				}
 				if s.Can.Workspace() {
 					@sidebar.Group() {
 						@sidebar.GroupLabel() {
-							Workspace
+							{ t(ctx, "nav.group.workspace") }
 						}
 						@sidebar.Menu() {
 							if s.Can.ManageOrganizations {
-								@navItem("/admin", "Overview", icon.LayoutDashboard, s.Section == "overview", s.Attention)
+								@navItem("/admin", t(ctx, "nav.overview"), icon.LayoutDashboard, s.Section == "overview", s.Attention)
 							}
 							if s.Can.ManageAccounts {
-								@navItem("/admin/accounts", "People", icon.Users, s.Section == "people", 0)
+								@navItem("/admin/accounts", t(ctx, "nav.people"), icon.Users, s.Section == "people", 0)
 							}
 							if s.Can.ManageOrganizations {
-								@navItem("/admin/organizations", "Organizations", icon.Building2, s.Section == "organizations", 0)
+								@navItem("/admin/organizations", t(ctx, "nav.organizations"), icon.Building2, s.Section == "organizations", 0)
 							}
 							if s.Can.ManageAccounts && s.Can.ManageOrganizations {
-								@navItem("/admin/access", "Access review", icon.ShieldCheck, s.Section == "access", 0)
+								@navItem("/admin/access", t(ctx, "nav.access_review"), icon.ShieldCheck, s.Section == "access", 0)
 							}
 							if s.Can.ViewAuditLog {
-								@navItem("/admin/audit", "Activity", icon.Activity, s.Section == "activity", 0)
+								@navItem("/admin/audit", t(ctx, "nav.activity"), icon.Activity, s.Section == "activity", 0)
 							}
 							if s.Can.ManageOrganizations {
-								@navItem("/admin/applications", "Applications", icon.LayoutGrid, s.Section == "applications", 0)
+								@navItem("/admin/applications", t(ctx, "nav.applications"), icon.LayoutGrid, s.Section == "applications", 0)
 							}
 						}
 					}
@@ -62,11 +62,11 @@ templ UserShell(s Shell) {
 				}
 				@sidebar.Group() {
 					@sidebar.GroupLabel() {
-						You
+						{ t(ctx, "nav.group.you") }
 					}
 					@sidebar.Menu() {
-						@navItem("/account/access", "Your access", icon.KeyRound, s.Section == "your-access", 0)
-						@navItem("/account", "Profile and sign-in", icon.UserRound, s.Section == "account", 0)
+						@navItem("/account/access", t(ctx, "nav.your_access"), icon.KeyRound, s.Section == "your-access", 0)
+						@navItem("/account", t(ctx, "nav.profile"), icon.UserRound, s.Section == "account", 0)
 					}
 				}
 			}
@@ -82,7 +82,7 @@ templ UserShell(s Shell) {
 			</div>
 		}
 	}
-	@searchDialog(userCommands(s), "/search")
+	@searchDialog(userCommands(ctx, s), "/search")
 	@toast.Toaster()
 }
 
@@ -91,10 +91,10 @@ templ UserShell(s Shell) {
 // application does not answer.
 templ PlatformLayout(p PlatformShell) {
 	<div class="sticky top-0 z-30 flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-1 bg-primary px-4 py-1.5 text-xs text-primary-foreground sm:px-6">
-		<p><span class="font-semibold">Platform administration</span><span class="opacity-80">, all tenants, administrative data only</span></p>
+		<p><span class="font-semibold">{ t(ctx, "platform.bar.title") }</span><span class="opacity-80">{ t(ctx, "platform.bar.scope") }</span></p>
 		<a href={ templ.SafeURL(p.WorkspaceHref) } hx-boost="false" class="inline-flex items-center gap-1 rounded-sm font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 			@icon.ArrowLeft(icon.Props{Size: 14})
-			Return to my workspace
+			{ t(ctx, "account_menu.return_to_workspace") }
 		</a>
 	</div>
 	@sidebar.Provider(sidebar.ProviderProps{DisableDefaultOpen: p.Collapsed}) {
@@ -102,11 +102,11 @@ templ PlatformLayout(p PlatformShell) {
 			@sidebar.Header() {
 				@sidebar.Menu() {
 					@sidebar.MenuItem() {
-						@sidebar.MenuButton(sidebar.MenuButtonProps{Href: "/platform", Size: sidebar.MenuButtonSizeLg, Tooltip: "Console platform"}) {
+						@sidebar.MenuButton(sidebar.MenuButtonProps{Href: "/platform", Size: sidebar.MenuButtonSizeLg, Tooltip: t(ctx, "platform.brand.tooltip")}) {
 							<span aria-hidden="true" class="bw-tile bg-primary text-primary-foreground">P</span>
 							<span class="grid flex-1 text-left leading-tight">
 								<span class="truncate text-[15px] font-semibold">Console</span>
-								<span class="truncate text-xs text-muted-foreground">Platform</span>
+								<span class="truncate text-xs text-muted-foreground">{ t(ctx, "platform.brand.scope") }</span>
 							</span>
 						}
 					}
@@ -120,12 +120,12 @@ templ PlatformLayout(p PlatformShell) {
 				}
 				@sidebar.Group() {
 					@sidebar.GroupLabel() {
-						Operate
+						{ t(ctx, "nav.group.operate") }
 					}
 					@sidebar.Menu() {
-						@navItem("/platform", "Operations", icon.Inbox, p.Section == "operations", p.Attention)
-						@navItem("/platform/tenants", "Tenants", icon.Boxes, p.Section == "tenants", 0)
-						@navItem("/platform/applications", "Applications", icon.Server, p.Section == "applications", 0)
+						@navItem("/platform", t(ctx, "nav.operations"), icon.Inbox, p.Section == "operations", p.Attention)
+						@navItem("/platform/tenants", t(ctx, "nav.tenants"), icon.Boxes, p.Section == "tenants", 0)
+						@navItem("/platform/applications", t(ctx, "nav.applications"), icon.Server, p.Section == "applications", 0)
 					}
 				}
 			}
@@ -138,8 +138,8 @@ templ PlatformLayout(p PlatformShell) {
 			for _, incident := range p.Incidents {
 				<div role="alert" class="bw-veil-danger flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2.5 text-sm sm:px-8">
 					@icon.TriangleAlert(icon.Props{Size: 16})
-					<p><span class="font-semibold">{ incident.App } is unreachable.</span> Provisioning to it is paused and retries automatically. <code class="font-mono text-xs">{ incident.Code }</code></p>
-					<a href={ templ.SafeURL(incident.Href) } class="ml-auto font-medium underline underline-offset-4">View application</a>
+					<p><span class="font-semibold">{ t(ctx, "platform.incident.title", incident.App) }</span> { t(ctx, "platform.incident.detail") } <code class="font-mono text-xs">{ incident.Code }</code></p>
+					<a href={ templ.SafeURL(incident.Href) } class="ml-auto font-medium underline underline-offset-4">{ t(ctx, "platform.incident.view") }</a>
 				</div>
 			}
 			@shellHeader(p.Crumbs)
@@ -148,7 +148,7 @@ templ PlatformLayout(p PlatformShell) {
 			</div>
 		}
 	}
-	@searchDialog(platformCommands(p.Create), "/platform/search")
+	@searchDialog(platformCommands(ctx, p.Create), "/platform/search")
 	@toast.Toaster()
 }
 
@@ -164,7 +164,7 @@ templ HomeLayout(s Shell) {
 			<div class="flex items-center gap-2">
 				<button type="button" data-console-search-trigger class="hidden h-8 items-center gap-2 rounded-lg border bg-background px-2.5 text-sm text-muted-foreground hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:inline-flex" { dialog.TriggerFor(searchDialogID)... }>
 					@icon.Search(icon.Props{Size: 14})
-					Search
+					{ t(ctx, "search.label") }
 					@kbd.Kbd() {
 						Ctrl K
 					}
@@ -176,7 +176,7 @@ templ HomeLayout(s Shell) {
 			{ children... }
 		</main>
 	</div>
-	@searchDialog(userCommands(s), "/search")
+	@searchDialog(userCommands(ctx, s), "/search")
 	@toast.Toaster()
 }
 
@@ -216,7 +216,7 @@ templ navItem(href, label string, glyph func(...icon.Props) templ.Component, act
 		}
 		if count > 0 {
 			@sidebar.MenuBadge() {
-				<span class="sr-only">, </span>{ count }<span class="sr-only"> to handle</span>
+				<span class="sr-only">, </span>{ count }<span class="sr-only">{ t(ctx, "nav.badge.to_handle") }</span>
 			}
 		}
 	}
@@ -224,9 +224,9 @@ templ navItem(href, label string, glyph func(...icon.Props) templ.Component, act
 
 templ navSearch() {
 	@sidebar.MenuItem() {
-		@sidebar.MenuButton(sidebar.MenuButtonProps{Tooltip: "Search", Attributes: utils.MergeAttributes(dialog.TriggerFor(searchDialogID), templ.Attributes{"data-console-search-trigger": true})}) {
+		@sidebar.MenuButton(sidebar.MenuButtonProps{Tooltip: t(ctx, "search.label"), Attributes: utils.MergeAttributes(dialog.TriggerFor(searchDialogID), templ.Attributes{"data-console-search-trigger": true})}) {
 			@icon.Search()
-			<span>Search</span>
+			<span>{ t(ctx, "search.label") }</span>
 			<span class="ml-auto text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">Ctrl K</span>
 		}
 	}
@@ -238,7 +238,7 @@ templ appSwitcher(apps []App, workspace string) {
 	@sidebar.Menu() {
 		@sidebar.MenuItem() {
 			@dropdownmenu.DropdownMenu() {
-				@sidebar.MenuButton(sidebar.MenuButtonProps{Size: sidebar.MenuButtonSizeLg, Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": "Switch application"})}) {
+				@sidebar.MenuButton(sidebar.MenuButtonProps{Size: sidebar.MenuButtonSizeLg, Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": t(ctx, "switcher.app.label")})}) {
 					<span aria-hidden="true" class="bw-tile bg-tint-slate-soft text-tint-slate-strong">C</span>
 					<span class="grid flex-1 text-left leading-tight">
 						<span class="truncate text-[15px] font-semibold">Console</span>
@@ -249,18 +249,18 @@ templ appSwitcher(apps []App, workspace string) {
 				@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "min-w-64"}) {
 					@dropdownmenu.Group() {
 						@dropdownmenu.Label() {
-							Applications
+							{ t(ctx, "switcher.app.heading") }
 						}
 						@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/"}) {
 							<span aria-hidden="true" class="bw-tile size-6 text-[10px] bg-tint-slate-soft text-tint-slate-strong">C</span>
 							<span class="flex-1">Console</span>
-							@icon.Check(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-label": "Current application"}})
+							@icon.Check(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-label": t(ctx, "switcher.app.current")}})
 						}
 						for _, app := range apps {
 							if app.URL != "" {
 								@dropdownmenu.Item(dropdownmenu.ItemProps{Href: app.URL, Target: "_blank"}) {
 									@appTile(app.Name, "size-6 text-[10px]")
-									<span class="flex-1">{ app.Name }<span class="sr-only"> (opens in a new tab)</span></span>
+									<span class="flex-1">{ app.Name }<span class="sr-only">{ t(ctx, "common.new_tab") }</span></span>
 									if app.State != "ready" {
 										@StatusBadge(app.State)
 									}
@@ -283,7 +283,7 @@ templ appSwitcher(apps []App, workspace string) {
 templ orgGroup(s Shell) {
 	@sidebar.Group() {
 		@sidebar.GroupLabel() {
-			Organization
+			{ t(ctx, "nav.group.organization") }
 		}
 		{{ current := s.Orgs[0] }}
 		if s.Org != nil {
@@ -293,22 +293,22 @@ templ orgGroup(s Shell) {
 			@sidebar.MenuItem() {
 				if len(s.Orgs) > 1 {
 					@dropdownmenu.DropdownMenu() {
-						@sidebar.MenuButton(sidebar.MenuButtonProps{Tooltip: current.Name, Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": "Switch organization, current " + current.Name})}) {
+						@sidebar.MenuButton(sidebar.MenuButtonProps{Tooltip: current.Name, Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": t(ctx, "switcher.org.label", current.Name)})}) {
 							@orgTile(current.Name)
 							<span class="truncate">{ current.Name }</span>
 							@icon.ChevronsUpDown(icon.Props{Class: "ml-auto"})
 						}
 						@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "min-w-56"}) {
 							@dropdownmenu.Label() {
-								Organizations you manage
+								{ t(ctx, "switcher.org.heading") }
 							}
 							for _, org := range s.Orgs {
 								@dropdownmenu.Item(dropdownmenu.ItemProps{Href: org.Href()}) {
 									@orgTile(org.Name)
 									<span class="flex-1">{ org.Name }</span>
-									<span class="text-xs text-muted-foreground">{ org.Role }</span>
+									<span class="text-xs text-muted-foreground">{ t(ctx, "role." + org.Role) }</span>
 									if org.Slug == current.Slug {
-										@icon.Check(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-label": "Current organization"}})
+										@icon.Check(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-label": t(ctx, "switcher.org.current")}})
 									}
 								}
 							}
@@ -318,18 +318,18 @@ templ orgGroup(s Shell) {
 					<div class="flex h-8 items-center gap-2 px-2 text-sm group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
 						@orgTile(current.Name)
 						<span class="truncate group-data-[collapsible=icon]:hidden">{ current.Name }</span>
-						<span class="ml-auto text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">{ current.Role }</span>
+						<span class="ml-auto text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">{ t(ctx, "role." + current.Role) }</span>
 					</div>
 				}
 			}
 			{{ base := "/o/" + current.Slug }}
 			{{ here := s.Org != nil && s.Org.Slug == current.Slug }}
-			@navItem(base+"/overview", "Overview", icon.LayoutDashboard, here && s.Section == "org-overview", 0)
-			@navItem(base+"/members", "Members", icon.Users, here && s.Section == "org-members", 0)
+			@navItem(base+"/overview", t(ctx, "nav.overview"), icon.LayoutDashboard, here && s.Section == "org-overview", 0)
+			@navItem(base+"/members", t(ctx, "nav.members"), icon.Users, here && s.Section == "org-members", 0)
 			if current.ManageTeams {
-				@navItem(base+"/teams", "Teams", icon.UsersRound, here && s.Section == "org-teams", 0)
+				@navItem(base+"/teams", t(ctx, "nav.teams"), icon.UsersRound, here && s.Section == "org-teams", 0)
 			}
-			@navItem(base+"/activity", "Activity", icon.Activity, here && s.Section == "org-activity", 0)
+			@navItem(base+"/activity", t(ctx, "nav.activity"), icon.Activity, here && s.Section == "org-activity", 0)
 		}
 	}
 }
@@ -340,7 +340,7 @@ templ accountMenu(name, email, workspacesHref, platformHref, returnHref, theme, 
 	@sidebar.Menu() {
 		@sidebar.MenuItem() {
 			@dropdownmenu.DropdownMenu() {
-				@sidebar.MenuButton(sidebar.MenuButtonProps{Size: sidebar.MenuButtonSizeLg, Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": "Account menu"})}) {
+				@sidebar.MenuButton(sidebar.MenuButtonProps{Size: sidebar.MenuButtonSizeLg, Attributes: utils.MergeAttributes(dropdownmenu.Trigger(ctx), templ.Attributes{"aria-label": t(ctx, "account_menu.label")})}) {
 					@Avatar(displayName(name, email), "")
 					<span class="grid flex-1 text-left leading-tight">
 						<span class="truncate text-sm font-medium">{ displayName(name, email) }</span>
@@ -360,7 +360,7 @@ templ accountMenu(name, email, workspacesHref, platformHref, returnHref, theme, 
 
 templ homeAccountMenu(s Shell) {
 	@dropdownmenu.DropdownMenu() {
-		<button class="inline-flex size-8 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" aria-label="Account menu" { dropdownmenu.Trigger(ctx)... }>
+		<button class="inline-flex size-8 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" aria-label={ t(ctx, "account_menu.label") } { dropdownmenu.Trigger(ctx)... }>
 			@Avatar(displayName(s.UserName, s.UserEmail), "")
 		</button>
 		@dropdownmenu.Content(dropdownmenu.ContentProps{Align: dropdownmenu.AlignEnd, Class: "min-w-56"}) {
@@ -374,12 +374,12 @@ templ homeAccountMenu(s Shell) {
 			if s.Can.Workspace() {
 				@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/admin"}) {
 					@icon.Settings()
-					Settings
+					{ t(ctx, "account_menu.settings") }
 				}
 			} else if len(s.Orgs) > 0 {
 				@dropdownmenu.Item(dropdownmenu.ItemProps{Href: s.Orgs[0].Href()}) {
 					@icon.Settings()
-					Settings
+					{ t(ctx, "account_menu.settings") }
 				}
 			}
 			@accountMenuItems(s.WorkspacesHref, s.PlatformHref, "", s.Theme, s.Path)
@@ -390,33 +390,34 @@ templ homeAccountMenu(s Shell) {
 templ accountMenuItems(workspacesHref, platformHref, returnHref, theme, path string) {
 	@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/account/access"}) {
 		@icon.KeyRound()
-		Your access
+		{ t(ctx, "nav.your_access") }
 	}
 	if workspacesHref != "" {
 		@dropdownmenu.Item(dropdownmenu.ItemProps{Href: workspacesHref, Attributes: templ.Attributes{"hx-boost": "false"}}) {
 			@icon.Building2()
-			Switch workspace
+			{ t(ctx, "account_menu.switch_workspace") }
 		}
 	}
 	if platformHref != "" {
 		@dropdownmenu.Item(dropdownmenu.ItemProps{Href: platformHref, Attributes: templ.Attributes{"hx-boost": "false"}}) {
 			@icon.ShieldCheck()
-			Platform administration
+			{ t(ctx, "account_menu.platform") }
 		}
 	}
 	if returnHref != "" {
 		@dropdownmenu.Item(dropdownmenu.ItemProps{Href: returnHref, Attributes: templ.Attributes{"hx-boost": "false"}}) {
 			@icon.ArrowLeft()
-			Return to my workspace
+			{ t(ctx, "account_menu.return_to_workspace") }
 		}
 	}
 	@dropdownmenu.Separator()
 	@ThemeSwitch(theme, path)
+	@LocaleSwitch(path)
 	@dropdownmenu.Separator()
 	<form method="post" action="/sign-out" hx-boost="false">
 		<button type="submit" class="flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent focus-visible:bg-accent [&_svg]:size-4 [&_svg]:text-muted-foreground">
 			@icon.LogOut()
-			Sign out
+			{ t(ctx, "common.sign_out") }
 		</button>
 	</form>
 }
@@ -428,12 +429,12 @@ type Command struct {
 }
 
 templ searchDialog(commands []Command, searchURL string) {
-	@command.Dialog(command.DialogProps{ID: searchDialogID, Title: "Search", Description: "Search pages, actions, and the people and organizations you manage."}) {
-		@command.Command(command.Props{Label: "Search"}) {
-			@command.Input(command.InputProps{Placeholder: "Search pages, people, actions...", Attributes: templ.Attributes{"name": "q", "hx-get": searchURL, "hx-trigger": "input changed delay:250ms", "hx-target": "#console-search-results", "hx-swap": "innerHTML"}})
+	@command.Dialog(command.DialogProps{ID: searchDialogID, Title: t(ctx, "search.label"), Description: t(ctx, "search.description")}) {
+		@command.Command(command.Props{Label: t(ctx, "search.label")}) {
+			@command.Input(command.InputProps{Placeholder: t(ctx, "search.placeholder"), Attributes: templ.Attributes{"name": "q", "hx-get": searchURL, "hx-trigger": "input changed delay:250ms", "hx-target": "#console-search-results", "hx-swap": "innerHTML"}})
 			@command.List() {
 				@command.Empty() {
-					No results.
+					{ t(ctx, "search.empty") }
 				}
 				for _, group := range commandGroups(commands) {
 					@command.Group(command.GroupProps{Heading: group}) {

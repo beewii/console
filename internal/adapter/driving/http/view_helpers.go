@@ -53,11 +53,11 @@ func signInLabel(account tenantdomain.Account) string {
 	return "invited"
 }
 
-func workspaceRole(role tenantdomain.TenantRole) string {
+func workspaceRole(ctx context.Context, role tenantdomain.TenantRole) string {
 	if role == tenantdomain.TenantRoleOwner {
-		return "Workspace owner"
+		return t(ctx, "workspace_role.owner")
 	}
-	return "Workspace member"
+	return t(ctx, "workspace_role.member")
 }
 
 // teamsIn lists the names of a person's teams in one organization.
@@ -102,24 +102,22 @@ func assignableRoles(manageOwners bool) []string {
 	return []string{"member", "admin"}
 }
 
-func roleLabel(role string) string {
+// roleLabel is the capitalized name of an organization role; role. keys hold
+// the lowercase form used inside sentences.
+func roleLabel(ctx context.Context, role string) string {
 	switch role {
-	case "owner":
-		return "Owner"
-	case "admin":
-		return "Admin"
+	case "owner", "admin":
+		return t(ctx, "role_label."+role)
 	}
-	return "Member"
+	return t(ctx, "role_label.member")
 }
 
-func roleHelp(role string) string {
+func roleHelp(ctx context.Context, role string) string {
 	switch role {
-	case "owner":
-		return "Manages members, owners, and teams."
-	case "admin":
-		return "Manages members and teams, but not owners."
+	case "owner", "admin":
+		return t(ctx, "role_help."+role)
 	}
-	return "Uses the organization's applications."
+	return t(ctx, "role_help.member")
 }
 
 func memberTeamNames(teams []memberTeam) string {
@@ -134,7 +132,7 @@ func memberTeamNames(teams []memberTeam) string {
 
 // personNames lists people by name; one without a name is counted, since
 // their address is not shown here.
-func personNames(people []tenantdomain.Person) string {
+func personNames(ctx context.Context, people []tenantdomain.Person) string {
 	var names []string
 	var unnamed int
 	for _, person := range people {
@@ -145,7 +143,7 @@ func personNames(people []tenantdomain.Person) string {
 		names = append(names, person.DisplayName)
 	}
 	if unnamed > 0 {
-		names = append(names, plural(unnamed, "unnamed owner", "unnamed owners"))
+		names = append(names, t(ctx, "count.unnamed_owners", unnamed))
 	}
 	return strings.Join(names, ", ")
 }
@@ -203,11 +201,11 @@ func appState(status appsyncdomain.TenantAppStatus) string {
 	return "pending"
 }
 
-func eventAt(status appsyncdomain.TenantAppStatus) string {
+func eventAt(ctx context.Context, status appsyncdomain.TenantAppStatus) string {
 	if status.LastEventType == "" {
 		return ""
 	}
-	return " at " + utcTime(status.LastEventAt)
+	return t(ctx, "platform.event_at", utcTime(status.LastEventAt))
 }
 
 func bindingNames(bindings []appsyncdomain.Binding) string {

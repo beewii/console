@@ -1,8 +1,6 @@
 package httpadapter
 
 import (
-	"strconv"
-
 	"github.com/a-h/templ"
 
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
@@ -15,49 +13,45 @@ type tenantsState struct {
 }
 
 func forbiddenAdminPage() templ.Component {
-	return noticePage("Not permitted", "Not permitted", "Your account does not hold the role this page requires.")
+	return noticePage("notice.forbidden.title", "notice.forbidden.title", "notice.forbidden.message")
 }
 func forbiddenAdminMain() templ.Component {
-	return noticeMain("Not permitted", "Not permitted", "Your account does not hold the role this page requires.")
+	return noticeMain("notice.forbidden.title", "notice.forbidden.title", "notice.forbidden.message")
 }
-
-const controlPlaneNotice = "This managed deployment lets the external control plane own tenancy state, so the application console is read-only."
 
 func controlPlanePage() templ.Component {
-	return noticePage("Managed elsewhere", "Managed by the control plane", controlPlaneNotice)
+	return noticePage("notice.control_plane.title", "notice.control_plane.heading", "notice.control_plane.message")
 }
 func controlPlaneMain() templ.Component {
-	return noticeMain("Managed elsewhere", "Managed by the control plane", controlPlaneNotice)
+	return noticeMain("notice.control_plane.title", "notice.control_plane.heading", "notice.control_plane.message")
 }
-
-const lastOwnerNotice = "This is the last remaining owner. Appoint another owner before removing this one."
 
 func lastOwnerPage() templ.Component {
-	return noticePage("Last owner", "Last owner", lastOwnerNotice)
+	return noticePage("notice.last_owner.title", "notice.last_owner.title", "notice.last_owner.message")
 }
 func lastOwnerMain() templ.Component {
-	return noticeMain("Last owner", "Last owner", lastOwnerNotice)
+	return noticeMain("notice.last_owner.title", "notice.last_owner.title", "notice.last_owner.message")
 }
 
 func conflictPage() templ.Component {
-	return noticePage("Conflict", "Conflict", "That value is already taken in this tenant.")
+	return noticePage("notice.conflict.title", "notice.conflict.title", "notice.conflict.message")
 }
 func conflictMain() templ.Component {
-	return noticeMain("Conflict", "Conflict", "That value is already taken in this tenant.")
+	return noticeMain("notice.conflict.title", "notice.conflict.title", "notice.conflict.message")
 }
 
 func invalidRequestPage() templ.Component {
-	return noticePage("Invalid request", "Invalid request", "The submitted values are not valid.")
+	return noticePage("notice.invalid_request.title", "notice.invalid_request.title", "notice.invalid_request.message")
 }
 func invalidRequestMain() templ.Component {
-	return noticeMain("Invalid request", "Invalid request", "The submitted values are not valid.")
+	return noticeMain("notice.invalid_request.title", "notice.invalid_request.title", "notice.invalid_request.message")
 }
 
 func invalidTenantPage() templ.Component {
-	return noticePage("Tenant unavailable", "Tenant unavailable", "That tenant is suspended or is not linked to your account.")
+	return noticePage("notice.invalid_tenant.title", "notice.invalid_tenant.title", "notice.invalid_tenant.message")
 }
 func invalidTenantMain() templ.Component {
-	return noticeMain("Tenant unavailable", "Tenant unavailable", "That tenant is suspended or is not linked to your account.")
+	return noticeMain("notice.invalid_tenant.title", "notice.invalid_tenant.title", "notice.invalid_tenant.message")
 }
 
 // launchStatus is the card badge: ready once the tenant is synced into the
@@ -76,12 +70,4 @@ func launchStatus(launch appsyncdomain.Launch) string {
 	default:
 		return string(appsyncdomain.SyncPending)
 	}
-}
-
-// plural writes a count with the singular or plural form that follows it.
-func plural(count int, one, many string) string {
-	if count == 1 {
-		return "1 " + one
-	}
-	return strconv.Itoa(count) + " " + many
 }

@@ -20,7 +20,8 @@ This repository is the Beewii console, the server-first, out-of-band control pla
 - Change the database only through numbered up/down migration pairs embedded from `internal/adapter/driven/persistence/migrations`.
 - Keep HTTP server-rendered and keep every existing middleware protection active for every route.
 - Write idiomatic Go: define narrow interfaces at the consumer, propagate `context.Context`, wrap errors with `%w`, add focused tests, and comment only non-obvious logic.
-- Keep code, comments, documentation, logs, validation messages, and UI copy in English. Use plain ASCII punctuation.
+- Keep code, comments, documentation, logs, and validation messages in English. Use plain ASCII punctuation.
+- Never write UI copy in templates or handlers: add a key to `internal/i18n/locales/en.json`, translate it in every other catalog, and render it with `t(ctx, key)`. Translated catalogs may use the accented letters their language requires.
 - After a structural change, update `README.md` and the affected package `doc.go` files in the same change.
 - Preserve unrelated user changes. After generators or formatters run, inspect the diff and revert none of the user's work.
 

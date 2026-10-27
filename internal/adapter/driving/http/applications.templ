@@ -6,9 +6,9 @@ import (
 )
 
 templ applicationsMain(apps []appsyncdomain.AppState) {
-	@pageHeader("Applications", "Read from each application's provisioning API when this page loads.")
+	@pageHeader(t(ctx, "nav.applications"), t(ctx, "applications.lead"))
 	if len(apps) == 0 {
-		@ui.EmptyState("No application is declared", "Declare applications with CONSOLE_APPS and their CONSOLE_APP_<ID>_* settings.")
+		@ui.EmptyState(t(ctx, "applications.empty.title"), t(ctx, "applications.empty.description"))
 	} else {
 		<ul class="grid gap-4 md:grid-cols-2">
 			for _, app := range apps {
@@ -24,9 +24,9 @@ templ applicationsMain(apps []appsyncdomain.AppState) {
 						</span>
 						<span class="text-sm text-muted-foreground">
 							if app.Manifest.ContractVersion != "" {
-								Contract { app.Manifest.ContractVersion }, { plural(len(app.Manifest.Capabilities), "capability", "capabilities") }
+								{ t(ctx, "applications.contract", app.Manifest.ContractVersion, t(ctx, "count.apps_capabilities", len(app.Manifest.Capabilities))) }
 							} else {
-								Contract unknown
+								{ t(ctx, "applications.contract_unknown") }
 							}
 							if app.Code != "" {
 								<span class="font-mono text-xs">{ " " + app.Code }</span>
@@ -51,19 +51,19 @@ templ applicationMain(state applicationPageState) {
 	</div>
 	if app.Status != appsyncdomain.StatusReachable {
 		@ui.Notice("danger") {
-			{ app.App.Name } is { string(app.Status) } (code <span class="font-mono">{ app.Code }</span>). Provisioning to it pauses and retries; other applications are not affected.
+			{ t(ctx, "applications.down.before", app.App.Name, stateWord(ctx, string(app.Status))) }<span class="font-mono">{ app.Code }</span>{ t(ctx, "applications.down.after") }
 		}
 	}
 	<div class="grid gap-6 lg:grid-cols-2">
-		@ui.Section("contract-title", "Contract and capabilities") {
+		@ui.Section("contract-title", t(ctx, "applications.contract.heading")) {
 			<dl class="grid gap-3 text-sm">
-				<div><dt class="text-muted-foreground">Contract version</dt><dd class="font-mono text-xs">{ displayOr(app.Manifest.ContractVersion, "Unknown") }</dd></div>
-				<div><dt class="text-muted-foreground">Application version</dt><dd class="font-mono text-xs">{ displayOr(app.Manifest.Version, "Unknown") }</dd></div>
+				<div><dt class="text-muted-foreground">{ t(ctx, "applications.contract.version") }</dt><dd class="font-mono text-xs">{ displayOr(app.Manifest.ContractVersion, t(ctx, "status.unknown")) }</dd></div>
+				<div><dt class="text-muted-foreground">{ t(ctx, "applications.contract.app_version") }</dt><dd class="font-mono text-xs">{ displayOr(app.Manifest.Version, t(ctx, "status.unknown")) }</dd></div>
 				<div>
-					<dt class="text-muted-foreground">Capabilities</dt>
+					<dt class="text-muted-foreground">{ t(ctx, "applications.contract.capabilities") }</dt>
 					<dd>
 						if len(app.Manifest.Capabilities) == 0 {
-							None declared
+							{ t(ctx, "applications.contract.none_declared") }
 						} else {
 							<ul class="mt-1 flex flex-wrap gap-1">
 								for _, capability := range app.Manifest.Capabilities {
@@ -75,7 +75,7 @@ templ applicationMain(state applicationPageState) {
 				</div>
 			</dl>
 		}
-		@ui.Section("authority-title", "Write authority by family") {
+		@ui.Section("authority-title", t(ctx, "applications.authority.heading")) {
 			switch {
 				case len(app.Ownership) > 0:
 					<dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
@@ -85,16 +85,16 @@ templ applicationMain(state applicationPageState) {
 						}
 					</dl>
 				case app.OwnershipCode != "":
-					<p class="text-sm text-muted-foreground">Unavailable: <span class="font-mono text-xs">{ app.OwnershipCode }</span></p>
+					<p class="text-sm text-muted-foreground">{ t(ctx, "applications.authority.unavailable") }<span class="font-mono text-xs">{ app.OwnershipCode }</span></p>
 				case app.App.OwnershipPath != "":
-					<p class="text-sm text-muted-foreground">Not read.</p>
+					<p class="text-sm text-muted-foreground">{ t(ctx, "applications.authority.not_read") }</p>
 				default:
-					<p class="text-sm text-muted-foreground">Not declared.</p>
+					<p class="text-sm text-muted-foreground">{ t(ctx, "applications.authority.not_declared") }</p>
 			}
 		}
-		@ui.Section("bindings-title", "Service bindings") {
+		@ui.Section("bindings-title", t(ctx, "applications.bindings.heading")) {
 			if len(app.App.Bindings) == 0 {
-				<p class="text-sm text-muted-foreground">This application calls no other application.</p>
+				<p class="text-sm text-muted-foreground">{ t(ctx, "applications.bindings.none") }</p>
 			} else {
 				<ul class="grid gap-2 text-sm">
 					for _, binding := range app.App.Bindings {
@@ -103,11 +103,11 @@ templ applicationMain(state applicationPageState) {
 				</ul>
 			}
 		}
-		@ui.Section("app-tenants-title", "Tenants in this application") {
+		@ui.Section("app-tenants-title", t(ctx, "applications.tenants.heading")) {
 			if state.Unread {
-				<p class="text-sm text-muted-foreground">Sync statuses are unavailable right now.</p>
+				<p class="text-sm text-muted-foreground">{ t(ctx, "applications.tenants.unavailable") }</p>
 			} else if len(state.Tenants) == 0 {
-				<p class="text-sm text-muted-foreground">No tenant has been written to this application yet.</p>
+				<p class="text-sm text-muted-foreground">{ t(ctx, "applications.tenants.none") }</p>
 			} else {
 				<ul class="divide-y text-sm">
 					for _, entry := range state.Tenants {

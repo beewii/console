@@ -56,7 +56,7 @@ func (h *handler) organizationOverview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(state.Owners) == 1 {
-		state.Signals = append(state.Signals, ui.Signal{Tone: "warning", Title: "This organization has a single owner", Detail: state.Owners[0] + " is the only person who can manage owners.", Next: "appoint a second owner.", Href: "/o/" + access.Organization.Slug + "/members?role=owner", Action: "Members"})
+		state.Signals = append(state.Signals, ui.Signal{Tone: "warning", Title: t(r.Context(), "org.signal.single_owner.title"), Detail: t(r.Context(), "org.signal.single_owner.detail", state.Owners[0]), Next: t(r.Context(), "org.signal.single_owner.next"), Href: "/o/" + access.Organization.Slug + "/members?role=owner", Action: t(r.Context(), "nav.members")})
 	}
 	if state.ManageTeams {
 		teams, err := h.teamConsole.ListTeams(r.Context(), actor, access)
@@ -79,7 +79,7 @@ func (h *handler) organizationOverview(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, team := range state.EmptyTeams {
-			state.Signals = append(state.Signals, ui.Signal{Tone: "info", Title: "The team " + team.Name + " has no members", Detail: "An empty team grants nothing in the applications.", Next: "add members or delete the team.", Href: teamPath(access.Organization, team.Slug), Action: "Open"})
+			state.Signals = append(state.Signals, ui.Signal{Tone: "info", Title: t(r.Context(), "org.signal.empty_team.title", team.Name), Detail: t(r.Context(), "org.signal.empty_team.detail"), Next: t(r.Context(), "org.signal.empty_team.next"), Href: teamPath(access.Organization, team.Slug), Action: t(r.Context(), "org.signal.open")})
 		}
 	}
 	h.renderUser(w, r, http.StatusOK, h.organizationShell(r, "org-overview", access.Organization.Name), orgOverviewMain(state))
@@ -124,7 +124,7 @@ func (h *handler) organizationMembers(w http.ResponseWriter, r *http.Request) {
 	if _, err := tenantdomain.ParseOrganizationRole(state.Previous); err != nil {
 		state.Changed = nil
 	}
-	h.renderUser(w, r, http.StatusOK, h.organizationShell(r, "org-members", "Members"), orgMembersMain(state))
+	h.renderUser(w, r, http.StatusOK, h.organizationShell(r, "org-members", t(r.Context(), "nav.members")), orgMembersMain(state))
 }
 
 // setOrganizationMembership writes one membership. A role change returns to
@@ -215,7 +215,7 @@ func (h *handler) organizationMember(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	name := memberName(state.Member)
-	shell := h.userShell(r, "org-members", name, ui.Crumb{Label: access.Organization.Name, Href: "/o/" + access.Organization.Slug + "/overview"}, ui.Crumb{Label: "Members", Href: "/o/" + access.Organization.Slug + "/members"}, ui.Crumb{Label: name})
+	shell := h.userShell(r, "org-members", name, ui.Crumb{Label: access.Organization.Name, Href: "/o/" + access.Organization.Slug + "/overview"}, ui.Crumb{Label: t(r.Context(), "nav.members"), Href: "/o/" + access.Organization.Slug + "/members"}, ui.Crumb{Label: name})
 	h.renderUser(w, r, http.StatusOK, shell, memberPanelMain(state))
 }
 
@@ -276,7 +276,7 @@ func (h *handler) organizationAddMember(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	}
-	shell := h.userShell(r, "org-members", "Add member", ui.Crumb{Label: access.Organization.Name, Href: "/o/" + access.Organization.Slug + "/overview"}, ui.Crumb{Label: "Members", Href: "/o/" + access.Organization.Slug + "/members"}, ui.Crumb{Label: "Add member"})
+	shell := h.userShell(r, "org-members", t(r.Context(), "org_member.add"), ui.Crumb{Label: access.Organization.Name, Href: "/o/" + access.Organization.Slug + "/overview"}, ui.Crumb{Label: t(r.Context(), "nav.members"), Href: "/o/" + access.Organization.Slug + "/members"}, ui.Crumb{Label: t(r.Context(), "org_member.add")})
 	h.renderUser(w, r, status, shell, addMemberMain(state))
 }
 
@@ -297,5 +297,5 @@ func (h *handler) organizationActivity(w http.ResponseWriter, r *http.Request) {
 		accounts = append(accounts, tenantdomain.Account{UserID: member.UserID, Email: member.Email, DisplayName: member.DisplayName})
 	}
 	state := h.activityState(r, events, accounts, []tenantdomain.Organization{access.Organization}, "/o/"+access.Organization.Slug+"/activity")
-	h.renderUser(w, r, http.StatusOK, h.organizationShell(r, "org-activity", "Activity"), activityMain(state, "Changes to the members and teams of "+access.Organization.Name+"."))
+	h.renderUser(w, r, http.StatusOK, h.organizationShell(r, "org-activity", t(r.Context(), "nav.activity")), activityMain(state, t(r.Context(), "org.activity.lead", access.Organization.Name)))
 }

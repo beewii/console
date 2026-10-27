@@ -100,6 +100,18 @@
 // the layout, which renders data-theme on the html element. The content security
 // policy refuses inline style attributes, so views use classes only.
 //
+// The localize middleware sits in the common chain and resolves each request
+// language once: the console_locale cookie written by POST /locale, then
+// Accept-Language, then the configured default. It sets Content-Language and
+// Vary on every page. POST /locale, open on every host without a session like
+// POST /theme, accepts only a supported canonical tag and returns to a local
+// path. Templates and handlers render copy only through t(ctx, key) with keys
+// from internal/i18n; state words, roles and date parts are translated through
+// the status., role., role_label., role_help. and date. key prefixes, and the
+// notice and sign-in failure templates take keys rather than text. Logs, the
+// provisioning API and the IdP-facing back-channel logout responses stay in
+// English.
+//
 // Presentation-only validation stays in this adapter. Product rules and use
 // case orchestration belong to their core context and are reached through
 // narrow driving contracts only when a shared contract is useful.

@@ -6,11 +6,15 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"mime"
+	"mime/quotedprintable"
 	"net"
 	netsmtp "net/smtp"
 	"net/url"
 	"strings"
 	"time"
+
+	"golang.org/x/text/message"
 
 	"github.com/beewii/console/internal/core/accessmail/domain"
 	"github.com/beewii/console/internal/core/accessmail/port/driven"
@@ -20,12 +24,18 @@ type Config struct {
 	Address, From, Username, Password, BaseURL string
 	StartTLS                                   bool
 	Timeout                                    time.Duration
+	// Printer formats the subject and body in the deployment's default
+	// language. It is required: New panics without it.
+	Printer *message.Printer
 }
 type Sender struct{ config Config }
 
 var _ driven.Sender = (*Sender)(nil)
 
 func New(config Config) *Sender {
+	if config.Printer == nil {
+		panic("smtp: Config.Printer is required")
+	}
 	if config.Timeout <= 0 {
 		config.Timeout = 15 * time.Second
 	}
@@ -81,13 +91,11 @@ func (s *Sender) SendAccess(ctx context.Context, message domain.Message) error {
 	if err != nil {
 		return fmt.Errorf("open SMTP body: %w", err)
 	}
-	base, _ := url.Parse(s.config.BaseURL)
-	link := strings.TrimSuffix(s.config.BaseURL, "/") + "/sign-in"
-	messageIDHost := base.Hostname()
-	if messageIDHost == "" {
-		messageIDHost = "localhost"
+	body, err := s.accessMessage(message)
+	if err != nil {
+		_ = w.Close()
+		return err
 	}
-	body := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: Access to %s\r\nMessage-ID: <%s@%s>\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nAccess to %s is ready. Sign in with your verified provider email:\r\n%s\r\n", s.config.From, message.Recipient, message.TenantName, message.ID, messageIDHost, message.TenantName, link)
 	bw := bufio.NewWriter(w)
 	if _, err := bw.WriteString(body); err != nil {
 		_ = w.Close()
@@ -104,4 +112,25 @@ func (s *Sender) SendAccess(ctx context.Context, message domain.Message) error {
 		return fmt.Errorf("quit SMTP: %w", err)
 	}
 	return nil
+}
+
+// accessMessage renders the headers and the quoted-printable body. The
+// subject is RFC 2047 encoded because translations are not ASCII.
+func (s *Sender) accessMessage(message domain.Message) (string, error) {
+	base, _ := url.Parse(s.config.BaseURL)
+	link := strings.TrimSuffix(s.config.BaseURL, "/") + "/sign-in"
+	messageIDHost := base.Hostname()
+	if messageIDHost == "" {
+		messageIDHost = "localhost"
+	}
+	subject := mime.QEncoding.Encode("utf-8", s.config.Printer.Sprintf("email.access.subject", message.TenantName))
+	var text strings.Builder
+	encoder := quotedprintable.NewWriter(&text)
+	if _, err := encoder.Write([]byte(s.config.Printer.Sprintf("email.access.body", message.TenantName) + "\r\n" + link + "\r\n")); err != nil {
+		return "", fmt.Errorf("encode SMTP body: %w", err)
+	}
+	if err := encoder.Close(); err != nil {
+		return "", fmt.Errorf("encode SMTP body: %w", err)
+	}
+	return fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMessage-ID: <%s@%s>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n%s", s.config.From, message.Recipient, subject, message.ID, messageIDHost, text.String()), nil
 }

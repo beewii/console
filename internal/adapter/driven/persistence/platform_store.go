@@ -24,7 +24,7 @@ func NewPlatformStore(pool *pgxpool.Pool) *PlatformStore { return &PlatformStore
 const platformTenantSelect = `
 		SELECT t.id, t.slug, t.name,
 			CASE WHEN t.deleted_at IS NOT NULL THEN 'deleted' WHEN t.disabled_at IS NULL THEN 'active' ELSE 'suspended' END,
-			COALESCE(d.hostname, ''), COALESCE(o.status, 'not_queued')
+			COALESCE(d.hostname, ''), COALESCE(o.status, 'not_queued'), t.created_at
 		FROM tenants t
 		LEFT JOIN LATERAL (
 			SELECT hostname FROM tenant_domains WHERE tenant_id = t.id ORDER BY created_at, hostname LIMIT 1
@@ -37,7 +37,7 @@ const platformTenantSelect = `
 
 func (s *PlatformStore) Tenant(ctx context.Context, tenantID string) (platformdomain.Tenant, error) {
 	var item platformdomain.Tenant
-	err := s.pool.QueryRow(ctx, platformTenantSelect+` WHERE t.id = $1`, tenantID).Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.InitialEmailStatus)
+	err := s.pool.QueryRow(ctx, platformTenantSelect+` WHERE t.id = $1`, tenantID).Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.InitialEmailStatus, &item.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return platformdomain.Tenant{}, platformdomain.ErrNotFound
 	}
@@ -56,7 +56,7 @@ func (s *PlatformStore) ListTenants(ctx context.Context) ([]platformdomain.Tenan
 	var result []platformdomain.Tenant
 	for rows.Next() {
 		var item platformdomain.Tenant
-		if err := rows.Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.InitialEmailStatus); err != nil {
+		if err := rows.Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.InitialEmailStatus, &item.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan platform tenant: %w", err)
 		}
 		result = append(result, item)

@@ -1,0 +1,712 @@
+package httpadapter
+
+import (
+	"strconv"
+
+	"github.com/axadrn/shadcn-templ/v2/components/alertdialog"
+	"github.com/axadrn/shadcn-templ/v2/components/button"
+	"github.com/axadrn/shadcn-templ/v2/components/icon"
+	"github.com/axadrn/shadcn-templ/v2/components/input"
+	"github.com/axadrn/shadcn-templ/v2/components/nativeselect"
+	"github.com/axadrn/shadcn-templ/v2/components/textarea"
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
+)
+
+templ readOnlyNotice() {
+	@ui.Notice("warning") {
+		An external control plane owns these records in this deployment, so they are read-only here. Make changes where they are managed.
+	}
+}
+
+templ overviewMain(state overviewState) {
+	@pageHeader("Overview", "What needs you in this workspace, and where things stand.")
+	<div class="grid gap-3 sm:grid-cols-3">
+		if state.ShowPeople {
+			@ui.Stat("People", state.People, "active accounts", "/admin/accounts")
+		}
+		@ui.Stat("Organizations", state.Organizations, "active", "/admin/organizations")
+		@ui.Stat("Applications ready", state.AppsReady, "of "+strconv.Itoa(state.AppsTotal)+" declared", "/admin/applications")
+	</div>
+	<div class="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+		<section aria-labelledby="queue-title">
+			<h2 id="queue-title" class="mb-3 text-base font-semibold">To handle</h2>
+			@ui.AttentionList(state.Signals, "Nothing needs your attention.")
+		</section>
+		<div class="grid content-start gap-6">
+			if state.ShowPeople {
+				@ui.Section("owners-title", "Workspace owners") {
+					<ul class="grid gap-2">
+						for _, owner := range state.Owners {
+							<li class="flex items-center gap-2 text-sm">
+								@ui.Avatar(accountName(owner), "")
+								<a href={ templ.SafeURL("/admin/accounts/" + owner.UserID) } class="truncate hover:underline">{ accountName(owner) }</a>
+							</li>
+						}
+					</ul>
+				}
+			}
+			if state.ShowActivity {
+				@ui.Section("recent-title", "Recent activity") {
+					@activityFeed(state.Activity, "No activity yet.")
+					<p class="mt-3 text-sm"><a href="/admin/audit" class="font-medium underline underline-offset-4">All activity</a></p>
+				}
+			}
+		</div>
+	</div>
+}
+
+templ peopleNotice(notice string) {
+	switch notice {
+		case "created":
+			@ui.Notice("success") {
+				Account created. The access email is on its way.
+			}
+	}
+}
+
+// peopleMain is the directory. Row checkboxes belong to the bulk form; the
+// selection bar shows while any is checked and counts them with a CSS
+// counter, so selection needs no script.
+templ peopleMain(state peopleState) {
+	@pageHeader("People", strconv.Itoa(state.Total)+" accounts in this workspace. Addresses and sign-in state only; what people do in applications stays there.") {
+		if state.Writable {
+			@button.Button(button.Props{Href: "/admin/accounts/new"}) {
+				@icon.Plus()
+				Add people
+			}
+		}
+	}
+	@peopleNotice(state.Notice)
+	if !state.Writable {
+		@readOnlyNotice()
+	}
+	<form method="get" action="/admin/accounts" class="mb-4 flex flex-wrap items-center gap-2">
+		<label for="people-search" class="sr-only">Search people</label>
+		@input.Input(input.Props{ID: "people-search", Type: "search", Name: "q", Value: state.Query, Placeholder: "Search by name or email", Class: "w-full sm:w-64"})
+		if state.Status != "" {
+			<input type="hidden" name="status" value={ state.Status }/>
+		}
+		<nav aria-label="Filter people" class="flex flex-wrap gap-1">
+			for _, filter := range peopleFilters {
+				<a href={ templ.SafeURL(peopleHref(filter.Key, state.Query)) } aria-current={ currentAttr(filter.Key == state.Status) } class={ "inline-flex h-8 items-center rounded-full border px-3 text-sm", templ.KV("bw-veil-brand", filter.Key == state.Status), templ.KV("bg-background hover:bg-hover", filter.Key != state.Status) }>{ filter.Label }</a>
+			}
+		</nav>
+	</form>
+	if len(state.Rows) == 0 {
+		@ui.EmptyState("No one matches", "Change the search or the filter to see more people.")
+	} else {
+		<form id="people-bulk" method="post" action="/admin/accounts/bulk" hx-boost="false" class="group/bulk [counter-reset:selected]">
+			<div class="overflow-x-auto rounded-xl border bg-card">
+				<table class="w-full min-w-[720px] text-left text-sm">
+					<thead class="border-b text-muted-foreground">
+						<tr>
+							if state.Writable {
+								<th scope="col" class="w-10 px-4 py-2"><span class="sr-only">Select</span></th>
+							}
+							<th scope="col" class="px-4 py-2 font-medium">Person</th>
+							<th scope="col" class="px-4 py-2 font-medium">Organizations</th>
+							<th scope="col" class="px-4 py-2 font-medium">Workspace role</th>
+							<th scope="col" class="px-4 py-2 font-medium">Sign-in</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y">
+						for _, row := range state.Rows {
+							<tr class="h-14 hover:bg-hover">
+								if state.Writable {
+									<td class="px-4">
+										<input type="checkbox" name="user_id" value={ row.Account.UserID } aria-label={ "Select " + accountName(row.Account) } class="size-4 accent-brand [&:checked]:[counter-increment:selected]"/>
+									</td>
+								}
+								<td class="px-4">
+									<a href={ templ.SafeURL("/admin/accounts/" + row.Account.UserID) } class="flex items-center gap-3 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+										@ui.Avatar(accountName(row.Account), "")
+										<span class="min-w-0">
+											<span class="block truncate font-medium">{ accountName(row.Account) }</span>
+											if row.Account.DisplayName != "" {
+												<span class="block truncate text-xs text-muted-foreground">{ row.Account.Email }</span>
+											}
+										</span>
+									</a>
+								</td>
+								<td class="px-4">
+									<span class="flex flex-wrap gap-1">
+										for _, org := range row.Orgs {
+											@ui.OrgChip(org.Name, org.Role)
+										}
+									</span>
+								</td>
+								<td class="px-4">
+									if row.Account.TenantRole == tenantdomain.TenantRoleOwner {
+										Owner
+									} else {
+										Member
+									}
+								</td>
+								<td class="px-4">
+									@ui.StatusBadge(signInLabel(row.Account))
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+			if state.Writable {
+				<div class="bw-selection-bar hidden group-has-[input[name=user_id]:checked]/bulk:flex" role="region" aria-label="Selected people">
+					<span class="whitespace-nowrap pl-1 text-sm font-medium after:content-[counter(selected)_'_selected']" aria-hidden="true"></span>
+					<label for="bulk-action" class="sr-only">Action for the selected people</label>
+					<select id="bulk-action" name="action" class="h-8 rounded-md border border-primary-foreground/30 bg-primary px-2 text-sm text-primary-foreground">
+						for _, key := range []string{"suspend", "reactivate", "make-member", "make-owner"} {
+							<option value={ key }>{ bulkActions[key] }</option>
+						}
+					</select>
+					<button type="submit" class="h-8 rounded-md bg-primary-foreground px-3 text-sm font-medium text-primary hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Apply</button>
+					<button type="reset" class="ml-auto h-8 rounded-md px-3 text-sm hover:bg-primary-foreground/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Clear</button>
+				</div>
+			}
+		</form>
+	}
+}
+
+templ bulkResultMain(label string, results []bulkResult) {
+	@pageHeader(label, "Each person was changed on their own; a refusal leaves the others unaffected.")
+	@resultList(results)
+	<p class="mt-6"><a href="/admin/accounts" class="text-sm font-medium underline underline-offset-4">Back to People</a></p>
+}
+
+templ resultList(results []bulkResult) {
+	<ul class="divide-y rounded-xl border bg-card">
+		for _, result := range results {
+			<li class="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+				if result.OK {
+					@icon.CircleCheck(icon.Props{Size: 16, Class: "text-success", Attributes: templ.Attributes{"aria-label": "Done"}})
+				} else {
+					@icon.CircleAlert(icon.Props{Size: 16, Class: "text-destructive", Attributes: templ.Attributes{"aria-label": "Not done"}})
+				}
+				<span class="font-medium">{ result.Name }</span>
+				<span class="text-muted-foreground">{ result.Outcome }</span>
+			</li>
+		}
+	</ul>
+}
+
+templ personMain(state personState) {
+	{{ name := accountName(state.Account) }}
+	<div class="mb-6 flex flex-wrap items-center gap-4">
+		@ui.Avatar(name, "size-14 text-lg")
+		<div class="min-w-0 flex-1">
+			<h1 class="truncate text-2xl font-semibold tracking-tight">{ name }</h1>
+			<p class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+				{ state.Account.Email }
+				@ui.StatusBadge(string(state.Account.Status))
+			</p>
+		</div>
+		if state.Writable && state.Account.Status != tenantdomain.StatusDeleted && !state.Self {
+			<div class="flex flex-wrap gap-2">
+				<form method="post" action={ templ.SafeURL("/admin/accounts/" + state.Account.UserID + "/role") } hx-boost="false">
+					<input type="hidden" name="return" value={ "/admin/accounts/" + state.Account.UserID }/>
+					if state.Account.TenantRole == tenantdomain.TenantRoleOwner {
+						<input type="hidden" name="tenant_role" value="member"/>
+						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
+							Remove workspace owner
+						}
+					} else {
+						<input type="hidden" name="tenant_role" value="owner"/>
+						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
+							Make workspace owner
+						}
+					}
+				</form>
+				if state.Account.Status == tenantdomain.StatusActive {
+					@suspendPersonDialog(state)
+				} else {
+					<form method="post" action={ templ.SafeURL("/admin/accounts/" + state.Account.UserID + "/status") } hx-boost="false">
+						<input type="hidden" name="return" value={ "/admin/accounts/" + state.Account.UserID }/>
+						<input type="hidden" name="status" value="active"/>
+						@button.Button(button.Props{Type: button.TypeSubmit}) {
+							Reactivate account
+						}
+					</form>
+				}
+			</div>
+		}
+	</div>
+	if state.Notice == "email-requeued" {
+		@ui.Notice("success") {
+			The access email is queued again.
+		}
+	}
+	<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+		<div class="grid content-start gap-6">
+			if state.ShowOrgAccess {
+				@ui.Section("access-title", "Access") {
+					if len(state.Orgs) == 0 {
+						<p class="text-sm text-muted-foreground">Not a member of any organization, so no application opens for this person.</p>
+					} else {
+						<ul class="divide-y">
+							for _, org := range state.Orgs {
+								<li class="py-3 first:pt-0 last:pb-0">
+									<p class="flex items-center gap-2 text-sm">
+										@ui.OrgTile(org.Name)
+										<span class="font-medium">{ org.Name }</span>
+										<span class="text-muted-foreground">{ org.Role }</span>
+									</p>
+									if teams := teamsIn(state.Teams, org.Slug); len(teams) > 0 {
+										<p class="mt-1 pl-7 text-xs text-muted-foreground">Teams: { teams }</p>
+									}
+								</li>
+							}
+						</ul>
+					}
+				}
+			}
+			if state.ShowActivity {
+				@ui.Section("person-activity-title", "Activity") {
+					@activityFeed(state.Activity, "No recorded change concerns this person yet.")
+				}
+			}
+		</div>
+		<div class="grid content-start gap-6">
+			@ui.Section("signin-title", "Sign-in") {
+				<dl class="grid gap-3 text-sm">
+					<div><dt class="text-muted-foreground">Workspace role</dt><dd class="font-medium">{ workspaceRole(state.Account.TenantRole) }</dd></div>
+					<div><dt class="text-muted-foreground">First sign-in</dt><dd>@ui.StatusBadge(signInLabel(state.Account))</dd></div>
+					<div><dt class="text-muted-foreground">Access email</dt><dd>@ui.StatusBadge(state.Account.AccessEmail)</dd></div>
+				</dl>
+				if state.CanResend {
+					<form method="post" action={ templ.SafeURL("/admin/accounts/" + state.Account.UserID + "/access-email") } hx-boost="false" class="mt-4">
+						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+							@icon.Mail()
+							Resend access email
+						}
+					</form>
+				}
+				<p class="mt-4 text-xs text-muted-foreground">Name, password, and two-factor settings are managed by the identity provider.</p>
+			}
+		</div>
+	</div>
+}
+
+// suspendPersonDialog shows what suspension cuts before it happens. Nothing
+// is deleted: applications receive a suspended status.
+templ suspendPersonDialog(state personState) {
+	{{ name := accountName(state.Account) }}
+	@alertdialog.AlertDialog(alertdialog.Props{ID: "suspend-person"}) {
+		@button.Button(button.Props{Variant: button.VariantDestructive, Attributes: alertdialog.Trigger(ctx)}) {
+			Suspend account
+		}
+		@alertdialog.Content() {
+			<form method="post" action={ templ.SafeURL("/admin/accounts/" + state.Account.UserID + "/status") } hx-boost="false">
+				<input type="hidden" name="return" value={ "/admin/accounts/" + state.Account.UserID }/>
+				<input type="hidden" name="status" value="suspended"/>
+				@alertdialog.Header() {
+					@alertdialog.Title() {
+						Suspend { name }?
+					}
+					@alertdialog.Description() {
+						{ name } can no longer sign in to this workspace. Every application receives the suspension; nothing is deleted, and you can reactivate the account later.
+					}
+				}
+				if len(state.Orgs) > 0 || len(state.Teams) > 0 {
+					<ul class="my-4 grid gap-1 rounded-lg border bg-surface p-3 text-sm">
+						for _, org := range state.Orgs {
+							<li>Loses access to { org.Name } ({ org.Role })</li>
+						}
+						for _, team := range state.Teams {
+							<li>Leaves the team { team.TeamName } in { team.OrganizationName }</li>
+						}
+					</ul>
+				}
+				@alertdialog.Footer() {
+					@alertdialog.Cancel() {
+						Cancel
+					}
+					@alertdialog.Action(alertdialog.ActionProps{Variant: button.VariantDestructive, Attributes: templ.Attributes{"type": "submit"}}) {
+						Suspend account
+					}
+				}
+			</form>
+		}
+	}
+}
+
+templ addPeopleMain(state addPeopleState) {
+	@pageHeader("Add people", "Paste addresses, choose their access, review, then add. Each new person receives an email with a link to sign in.")
+	if state.Results != nil {
+		@resultList(state.Results)
+		<p class="mt-6 flex flex-wrap gap-4 text-sm">
+			<a href="/admin/accounts" class="font-medium underline underline-offset-4">Back to People</a>
+			<a href="/admin/accounts/new" class="font-medium underline underline-offset-4">Add more people</a>
+		</p>
+	} else {
+		<form method="post" action="/admin/accounts/new" hx-boost="false" class="grid max-w-[720px] gap-6">
+			<fieldset class="grid gap-2">
+				<legend class="mb-1 text-sm font-semibold">1. Addresses</legend>
+				<label for="emails" class="text-sm text-muted-foreground">One address per line, or separated by commas.</label>
+				@textarea.Textarea(textarea.Props{ID: "emails", Name: "emails", Value: state.Emails, Rows: 5, Placeholder: "ada@example.com"})
+				if state.Review != nil && len(state.Review.Invalid) > 0 {
+					<p role="alert" class="text-sm text-destructive">Not valid addresses: { joinComma(state.Review.Invalid) }</p>
+				}
+			</fieldset>
+			<fieldset class="grid gap-2">
+				<legend class="mb-1 text-sm font-semibold">2. Access</legend>
+				<div class="flex flex-wrap gap-4 text-sm">
+					<label class="flex items-center gap-2"><input type="radio" name="tenant_role" value="member" checked?={ state.Role != "owner" } class="accent-brand"/> Workspace member</label>
+					<label class="flex items-center gap-2"><input type="radio" name="tenant_role" value="owner" checked?={ state.Role == "owner" } class="accent-brand"/> Workspace owner</label>
+				</div>
+				if state.MembershipsWritable && len(state.Organizations) > 0 {
+					<p class="mt-2 text-sm text-muted-foreground">Organizations to join. People who already belong to one keep their role there; a suspended membership is reactivated with the role chosen here.</p>
+					<ul class="grid gap-2">
+						for _, organization := range state.Organizations {
+							{{ role, selected := state.Selected[organization.Slug] }}
+							<li class="flex flex-wrap items-center gap-3 rounded-lg border bg-card px-3 py-2">
+								<label class="flex flex-1 items-center gap-2 text-sm">
+									<input type="checkbox" name="organization" value={ organization.Slug } checked?={ selected } class="size-4 accent-brand"/>
+									@ui.OrgTile(organization.Name)
+									{ organization.Name }
+								</label>
+								<label for={ "role-" + organization.Slug } class="sr-only">Role in { organization.Name }</label>
+								@nativeselect.NativeSelect(nativeselect.Props{ID: "role-" + organization.Slug, Name: "role_" + organization.Slug, Size: nativeselect.SizeSm}) {
+									@nativeselect.Option(nativeselect.OptionProps{Value: "member", Selected: role == "" || role == "member"}) {
+										Member
+									}
+									@nativeselect.Option(nativeselect.OptionProps{Value: "admin", Selected: role == "admin"}) {
+										Admin
+									}
+									@nativeselect.Option(nativeselect.OptionProps{Value: "owner", Selected: role == "owner"}) {
+										Owner
+									}
+								}
+							</li>
+						}
+					</ul>
+				}
+			</fieldset>
+			if state.Review != nil && len(state.Review.Invalid) == 0 && len(state.Review.New)+len(state.Review.Existing) > 0 {
+				<section aria-labelledby="review-title" class="grid gap-2 rounded-xl border bg-card p-4">
+					<h2 id="review-title" class="text-sm font-semibold">3. Review</h2>
+					<p class="text-sm">{ plural(len(state.Review.New), "new account", "new accounts") } will be created and receive an access email.</p>
+					if len(state.Review.Existing) > 0 {
+						<p class="text-sm">{ plural(len(state.Review.Existing), "address already has", "addresses already have") } an account: { joinComma(state.Review.Existing) }. They only join the selected organizations.</p>
+					}
+					if len(state.Selected) > 0 {
+						<p class="text-sm">Everyone joins { plural(len(state.Selected), "organization", "organizations") }.</p>
+					}
+					<input type="hidden" name="step" value="apply"/>
+					<div class="mt-2 flex flex-wrap gap-2">
+						@button.Button(button.Props{Type: button.TypeSubmit}) {
+							Add { plural(len(state.Review.New)+len(state.Review.Existing), "person", "people") }
+						}
+						@button.Button(button.Props{Href: "/admin/accounts/new", Variant: button.VariantGhost}) {
+							Start over
+						}
+					</div>
+				</section>
+			} else {
+				<input type="hidden" name="step" value="review"/>
+				<div>
+					@button.Button(button.Props{Type: button.TypeSubmit}) {
+						Review
+					}
+				</div>
+			}
+		</form>
+	}
+}
+
+templ organizationsMain(state organizationsPageState) {
+	@pageHeader("Organizations", "Each organization is a place with its own members and teams. Joining one to manage its teams is recorded in the activity.")
+	if state.Notice == "created" {
+		@ui.Notice("success") {
+			Organization created.
+		}
+	}
+	if !state.Writable {
+		@readOnlyNotice()
+	}
+	if len(state.Cards) == 0 {
+		@ui.EmptyState("No organization yet", "Create the first organization to give people access to applications.")
+	} else {
+		<ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+			for _, card := range state.Cards {
+				<li class="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-xs">
+					<div class="flex items-center gap-3">
+						@ui.AppTile(card.Organization.Name, "")
+						<div class="min-w-0 flex-1">
+							<a href={ templ.SafeURL("/admin/organizations/" + card.Organization.Slug + "/members") } class="block truncate font-semibold hover:underline">{ card.Organization.Name }</a>
+							<span class="block truncate font-mono text-xs text-muted-foreground">{ card.Organization.Slug }</span>
+						</div>
+						if card.Organization.Status != tenantdomain.StatusActive {
+							@ui.StatusBadge(string(card.Organization.Status))
+						}
+					</div>
+					<p class="text-sm text-muted-foreground">{ plural(card.Members, "member", "members") }, { plural(len(card.Owners), "owner", "owners") }, { plural(card.Admins, "admin", "admins") }</p>
+					if len(card.Owners) == 1 && card.Organization.Status == tenantdomain.StatusActive {
+						<p class="bw-veil-warning rounded-lg border px-2 py-1 text-xs">Single owner: { card.Owners[0] }</p>
+					}
+					if state.Writable && card.Organization.Status != tenantdomain.StatusDeleted {
+						<form method="post" action={ templ.SafeURL("/admin/organizations/" + card.Organization.Slug + "/status") } hx-boost="false" class="mt-auto">
+							if card.Organization.Status == tenantdomain.StatusActive {
+								<input type="hidden" name="status" value="suspended"/>
+								@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+									Suspend
+								}
+							} else {
+								<input type="hidden" name="status" value="active"/>
+								@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+									Reactivate
+								}
+							}
+						</form>
+					}
+				</li>
+			}
+		</ul>
+	}
+	if state.Writable {
+		<section aria-labelledby="create-org-title" class="mt-8 max-w-[720px] rounded-xl border bg-card p-4">
+			<h2 id="create-org-title" class="text-sm font-semibold">Create an organization</h2>
+			<form method="post" action="/admin/organizations" hx-boost="false" class="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+				<label class="grid gap-1 text-sm">
+					Name
+					@input.Input(input.Props{Name: "name", Required: true, Attributes: templ.Attributes{"maxlength": "200"}})
+				</label>
+				<label class="grid gap-1 text-sm">
+					Address
+					@input.Input(input.Props{Name: "slug", Required: true, Class: "font-mono", Attributes: templ.Attributes{"maxlength": "63", "pattern": "[a-z0-9]+(?:-[a-z0-9]+)*"}})
+				</label>
+				@button.Button(button.Props{Type: button.TypeSubmit}) {
+					Create
+				}
+			</form>
+		</section>
+	}
+}
+
+templ tenantOrganizationMain(state tenantOrganizationState) {
+	@pageHeader(state.Organization.Name, "Members of this organization. Its teams and applications open to its members only.") {
+		if state.Joined {
+			@button.Button(button.Props{Href: "/o/" + state.Organization.Slug + "/overview", Variant: button.VariantOutline}) {
+				Open organization
+			}
+		} else if state.Writable && state.Organization.Status == tenantdomain.StatusActive {
+			@joinAsOwner(state.Organization)
+		}
+	}
+	if !state.Writable {
+		@readOnlyNotice()
+	}
+	if len(state.Members) == 0 {
+		@ui.EmptyState("No members", "Nobody belongs to this organization yet.")
+	} else {
+		<div class="overflow-x-auto rounded-xl border bg-card">
+			<table class="w-full min-w-[560px] text-left text-sm">
+				<thead class="border-b text-muted-foreground">
+					<tr>
+						<th scope="col" class="px-4 py-2 font-medium">Member</th>
+						<th scope="col" class="px-4 py-2 font-medium">Role</th>
+						<th scope="col" class="px-4 py-2 font-medium">Status</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y">
+					for _, member := range state.Members {
+						<tr class="h-14">
+							<td class="px-4">
+								<span class="flex items-center gap-3">
+									@ui.Avatar(memberName(member), "")
+									<span class="min-w-0">
+										<span class="block truncate font-medium">{ memberName(member) }</span>
+										if member.DisplayName != "" {
+											<span class="block truncate text-xs text-muted-foreground">{ member.Email }</span>
+										}
+									</span>
+								</span>
+							</td>
+							<td class="px-4 capitalize">{ string(member.Role) }</td>
+							<td class="px-4">
+								@ui.StatusBadge(string(member.Status))
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}
+
+// joinAsOwner confirms the escalation before writing it.
+templ joinAsOwner(organization tenantdomain.Organization) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: "join-organization"}) {
+		@button.Button(button.Props{Attributes: alertdialog.Trigger(ctx)}) {
+			Join as owner
+		}
+		@alertdialog.Content() {
+			<form method="post" action={ templ.SafeURL("/admin/organizations/" + organization.Slug + "/members") } hx-boost="false">
+				<input type="hidden" name="role" value="owner"/>
+				<input type="hidden" name="status" value="active"/>
+				<input type="hidden" name="user_id" value={ ctxUserID(ctx) }/>
+				<input type="hidden" name="return" value={ "/o/" + organization.Slug + "/overview" }/>
+				@alertdialog.Header() {
+					@alertdialog.Title() {
+						Join { organization.Name } as owner?
+					}
+					@alertdialog.Description() {
+						You become an owner of { organization.Name } and can manage its members and teams. The activity records that you joined.
+					}
+				}
+				@alertdialog.Footer() {
+					@alertdialog.Cancel() {
+						Cancel
+					}
+					@alertdialog.Action(alertdialog.ActionProps{Attributes: templ.Attributes{"type": "submit"}}) {
+						Join as owner
+					}
+				}
+			</form>
+		}
+	}
+}
+
+templ accessReviewMain(state accessReviewState) {
+	@pageHeader("Access review", "Who holds which role in each organization. A dash means no access.")
+	<nav aria-label="Filter roles" class="mb-4 flex flex-wrap gap-1">
+		for _, filter := range []struct{ Key, Label string }{{"", "Everyone"}, {"owner", "Owners"}, {"admin", "Admins"}} {
+			<a href={ templ.SafeURL(accessHref(filter.Key)) } aria-current={ currentAttr(filter.Key == state.Filter) } class={ "inline-flex h-8 items-center rounded-full border px-3 text-sm", templ.KV("bw-veil-brand", filter.Key == state.Filter), templ.KV("bg-background hover:bg-hover", filter.Key != state.Filter) }>{ filter.Label }</a>
+		}
+	</nav>
+	if len(state.Rows) == 0 {
+		@ui.EmptyState("No one matches", "Nobody holds that role in any organization.")
+	} else {
+		<div class="overflow-x-auto rounded-xl border bg-card">
+			<table class="w-full text-left text-sm">
+				<caption class="sr-only">Roles by person and organization</caption>
+				<thead class="border-b text-muted-foreground">
+					<tr>
+						<th scope="col" class="sticky left-0 bg-card px-4 py-2 font-medium">Person</th>
+						for _, organization := range state.Organizations {
+							<th scope="col" class="px-4 py-2 font-medium whitespace-nowrap">{ organization.Name }</th>
+						}
+					</tr>
+				</thead>
+				<tbody class="divide-y">
+					for _, row := range state.Rows {
+						<tr class="h-12">
+							<th scope="row" class="sticky left-0 bg-card px-4 text-left font-medium">
+								<a href={ templ.SafeURL("/admin/accounts/" + row.Account.UserID) } class="hover:underline">{ accountName(row.Account) }</a>
+								if row.Account.Status != tenantdomain.StatusActive {
+									<span class="ml-1 text-xs font-normal text-muted-foreground">({ string(row.Account.Status) })</span>
+								}
+							</th>
+							for _, role := range row.Roles {
+								<td class="px-4 capitalize">
+									if role == "" {
+										<span aria-hidden="true" class="text-muted-foreground">-</span>
+										<span class="sr-only">No access</span>
+									} else {
+										{ role }
+									}
+								</td>
+							}
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}
+
+templ activityMain(state activityState, lead string) {
+	@pageHeader("Activity", lead)
+	<div class="mb-4 flex flex-wrap items-center gap-2">
+		<nav aria-label="Filter by kind" class="flex flex-wrap gap-1">
+			for _, kind := range eventKinds {
+				<a href={ templ.SafeURL(activityHref(state.Base, kind.Key, state.Actor)) } aria-current={ currentAttr(kind.Key == state.Kind) } class={ "inline-flex h-8 items-center rounded-full border px-3 text-sm", templ.KV("bw-veil-brand", kind.Key == state.Kind), templ.KV("bg-background hover:bg-hover", kind.Key != state.Kind) }>{ kind.Label }</a>
+			}
+		</nav>
+		if len(state.People) > 0 {
+			<form method="get" action={ templ.SafeURL(state.Base) } class="flex items-center gap-2">
+				if state.Kind != "" {
+					<input type="hidden" name="type" value={ state.Kind }/>
+				}
+				<label for="activity-actor" class="text-sm text-muted-foreground">By</label>
+				@nativeselect.NativeSelect(nativeselect.Props{ID: "activity-actor", Name: "actor", Size: nativeselect.SizeSm}) {
+					@nativeselect.Option(nativeselect.OptionProps{Value: "", Selected: state.Actor == ""}) {
+						Anyone
+					}
+					for _, person := range state.People {
+						@nativeselect.Option(nativeselect.OptionProps{Value: person.UserID, Selected: state.Actor == person.UserID}) {
+							{ accountName(person) }
+						}
+					}
+				}
+				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+					Filter
+				}
+			</form>
+		}
+	</div>
+	<div class="rounded-xl border bg-card p-4">
+		@activityFeed(state.Days, "No activity matches.")
+	</div>
+}
+
+templ activityFeed(days []activityDay, emptyText string) {
+	if len(days) == 0 {
+		<p class="text-sm text-muted-foreground">{ emptyText }</p>
+	} else {
+		<div class="grid gap-4">
+			for _, day := range days {
+				<section>
+					<h3 class="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">{ day.Label }</h3>
+					<ul class="grid gap-2">
+						for _, item := range day.Items {
+							<li class="flex gap-3 text-sm">
+								<time datetime={ item.At.UTC().Format("2006-01-02T15:04:05Z") } class="w-12 flex-none font-mono text-xs leading-5 text-muted-foreground">{ item.At.UTC().Format("15:04") }</time>
+								<span>
+									{ item.Sentence }
+									if item.Via != "" {
+										<span class="block font-mono text-xs text-muted-foreground">{ item.Via }</span>
+									}
+								</span>
+							</li>
+						}
+					</ul>
+				</section>
+			}
+		</div>
+	}
+}
+
+templ workspaceAppsMain(apps []workspaceApp, declared bool) {
+	@pageHeader("Applications", "The applications of this workspace. Their settings stay in each application; these links open them.")
+	if !declared || len(apps) == 0 {
+		@ui.EmptyState("No applications", "This deployment does not declare any application, or they could not be read.")
+	} else {
+		<ul class="grid gap-4 md:grid-cols-2">
+			for _, app := range apps {
+				<li class="rounded-xl border bg-card p-4 shadow-xs">
+					<div class="flex items-center gap-3">
+						@ui.AppTile(app.Launch.Name, "bw-tile-lg")
+						<div class="min-w-0 flex-1">
+							<h2 class="font-semibold">{ app.Launch.Name }</h2>
+						</div>
+						@ui.StatusBadge(launchStatus(app.Launch))
+					</div>
+					if app.Launch.URL != "" {
+						<p class="mt-3 text-sm"><a href={ templ.SafeURL(app.Launch.URL) } target="_blank" rel="noopener noreferrer" class="font-medium underline underline-offset-4">Open { app.Launch.Name }<span class="sr-only"> (opens in a new tab)</span></a></p>
+					}
+					for _, settings := range app.Settings {
+						<div class="mt-3 border-t pt-3">
+							<p class="text-xs font-medium text-muted-foreground">Settings for { settings.Organization }</p>
+							<ul class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+								for _, link := range settings.Links {
+									<li><a href={ templ.SafeURL(link.URL) } target="_blank" rel="noopener noreferrer" class="underline underline-offset-4">{ link.Label }<span class="sr-only">{ " for " + settings.Organization + " in " + app.Launch.Name + " (opens in a new tab)" }</span></a></li>
+								}
+							</ul>
+						</div>
+					}
+				</li>
+			}
+		</ul>
+	}
+}

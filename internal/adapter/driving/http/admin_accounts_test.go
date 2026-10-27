@@ -62,7 +62,7 @@ func TestAdminCreateAccountWithAndWithoutCache(t *testing.T) {
 						t.Fatalf("status=%d, want %d: %s", response.Code, tt.status, response.Body)
 					}
 					if tt.status == http.StatusSeeOther {
-						if calls != 1 || response.Header().Get("Location") != "/admin/accounts" {
+						if calls != 1 || response.Header().Get("Location") != "/admin/accounts?notice=created" {
 							t.Fatalf("calls=%d location=%q", calls, response.Header().Get("Location"))
 						}
 						wantActor := tenantdomain.Actor{

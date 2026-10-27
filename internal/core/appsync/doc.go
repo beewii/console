@@ -91,9 +91,11 @@
 // an event held behind one of its unsettled lower sequences may arrive after a
 // tenant is ready.
 //
-// Support reads one tenant's state in every application for the platform's
-// support view: reachability, the tenant's representation reduced to slug,
-// name and status, its member count by status, and the support reads an
-// application is declared with, each showing only its named fields' scalar
-// values. Every read is tenant-scoped, bounded and read-only.
+// Support reads one tenant's state in every application: reachability, the
+// tenant's representation reduced to slug, name and status, its member count
+// by status, and the support reads an application is declared with, each
+// showing only its named fields' scalar values. Every read is tenant-scoped,
+// bounded and read-only. No page renders it: the administrator shell shows
+// no member count or declared read, and the read is kept for a future support
+// mode under its own control.
 package appsync

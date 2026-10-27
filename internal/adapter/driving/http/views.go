@@ -1,99 +1,17 @@
 package httpadapter
 
 import (
+	"strconv"
+
 	"github.com/a-h/templ"
-	"github.com/axadrn/shadcn-templ/v2/components/badge"
 
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 	authdomain "github.com/beewii/console/internal/core/auth/domain"
-	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
 type tenantsState struct {
 	Tenants       []authdomain.TenantAccess
 	PlatformAdmin bool
-}
-
-// View state is passed as one value per page so a template never has to decide
-// what the viewer may do. The handler answers that once, from the permissions.
-
-type organizationsState struct {
-	Organizations []tenantdomain.Organization
-	// Administrative shows the tenant console entry. It follows the tenant
-	// role, which is why a tenant owner sees the link on pages that are
-	// otherwise organization-scoped.
-	Administrative bool
-}
-
-type organizationState struct {
-	Access         tenantdomain.OrganizationAccess
-	Administrative bool
-	CanManage      bool
-	CanManageTeams bool
-	// Launches replaces the setup steps when applications are declared and
-	// the tenant host is known. Settings links are present for tenant owners.
-	// LauncherUnavailable reports that they could not be read.
-	Launches            []appsyncdomain.Launch
-	LauncherUnavailable bool
-}
-
-type teamsState struct {
-	Organization tenantdomain.Organization
-	Teams        []tenantdomain.Team
-	Writable     bool
-}
-
-// teamState splits writability because teams and their memberships can have
-// different owners.
-type teamState struct {
-	Organization    tenantdomain.Organization
-	Team            tenantdomain.Team
-	Members         []tenantdomain.TeamMember
-	Candidates      []tenantdomain.OrganizationMember
-	TeamWritable    bool
-	MembersWritable bool
-}
-
-func (s teamState) Path() string { return teamPath(s.Organization, s.Team.Slug) }
-
-// candidateLabel names an organization member in the add-member list. A
-// suspended organization membership can still join a team, so it is marked.
-func candidateLabel(member tenantdomain.OrganizationMember) string {
-	label := member.Email
-	if member.DisplayName != "" {
-		label = member.DisplayName + " (" + member.Email + ")"
-	}
-	if member.Status != tenantdomain.StatusActive {
-		label += " - " + string(member.Status)
-	}
-	return label
-}
-
-type adminOrganizationsState struct {
-	Organizations []tenantdomain.Organization
-	Writable      bool
-}
-
-type adminAccountsState struct {
-	Accounts []tenantdomain.Account
-	Writable bool
-}
-
-type membersState struct {
-	Organization tenantdomain.Organization
-	Members      []tenantdomain.OrganizationMember
-	Writable     bool
-	// Administrative selects the tenant console form action instead of the
-	// organization one, because the two routes carry different authorization.
-	Administrative bool
-	ManageOwners   bool
-}
-
-func (s membersState) FormAction() string {
-	if s.Administrative {
-		return "/admin/organizations/" + s.Organization.Slug + "/members"
-	}
-	return "/o/" + s.Organization.Slug + "/members"
 }
 
 func forbiddenAdminPage() templ.Component {
@@ -160,15 +78,10 @@ func launchStatus(launch appsyncdomain.Launch) string {
 	}
 }
 
-func launchVariant(launch appsyncdomain.Launch) badge.Variant {
-	switch {
-	case launch.Status.State == appsyncdomain.SyncError:
-		return badge.VariantDestructive
-	case launch.Status.Drift:
-		return badge.VariantSecondary
-	case launch.Status.Ready:
-		return badge.VariantOutline
-	default:
-		return badge.VariantSecondary
+// plural writes a count with the singular or plural form that follows it.
+func plural(count int, one, many string) string {
+	if count == 1 {
+		return "1 " + one
 	}
+	return strconv.Itoa(count) + " " + many
 }

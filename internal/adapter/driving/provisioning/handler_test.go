@@ -60,7 +60,7 @@ func (f *fakeTenancyStore) EnsureOrganizationMembership(_ context.Context, actor
 func (f *fakeTenancyStore) ResolveActiveTenantByHostname(context.Context, string) (tenantdomain.Tenant, error) {
 	return tenantdomain.Tenant{}, tenantdomain.ErrNotFound
 }
-func (f *fakeTenancyStore) ListAccessibleOrganizations(context.Context, string, string) ([]tenantdomain.Organization, error) {
+func (f *fakeTenancyStore) ListAccessibleOrganizations(context.Context, string, string) ([]tenantdomain.OrganizationAccess, error) {
 	return nil, nil
 }
 func (f *fakeTenancyStore) ResolveAccessibleOrganization(context.Context, string, string, string) (tenantdomain.OrganizationAccess, error) {
@@ -83,6 +83,24 @@ func (f *fakeTenancyStore) ListOrganizationMembers(context.Context, string, stri
 }
 func (f *fakeTenancyStore) ListEvents(context.Context, string, int) ([]tenantdomain.Event, error) {
 	return nil, nil
+}
+func (f *fakeTenancyStore) ListTenantMemberships(context.Context, string) ([]tenantdomain.OrganizationMembership, error) {
+	return nil, nil
+}
+func (f *fakeTenancyStore) ListAccountTeams(context.Context, string, string) ([]tenantdomain.AccountTeam, error) {
+	return nil, nil
+}
+func (f *fakeTenancyStore) ListOrganizationOwners(context.Context, string, string) ([]tenantdomain.Person, error) {
+	return nil, nil
+}
+func (f *fakeTenancyStore) ListOrganizationEvents(context.Context, string, string, int) ([]tenantdomain.Event, error) {
+	return nil, nil
+}
+func (f *fakeTenancyStore) FindAccountByEmail(context.Context, string, string) (tenantdomain.Account, error) {
+	return tenantdomain.Account{}, tenantdomain.ErrNotFound
+}
+func (f *fakeTenancyStore) RequeueAccessEmail(context.Context, tenantdomain.Actor, string) error {
+	return nil
 }
 func (f *fakeTenancyStore) CreateOrganization(_ context.Context, _ tenantdomain.Actor, item tenantdomain.Organization) (tenantdomain.Organization, error) {
 	return item, f.err

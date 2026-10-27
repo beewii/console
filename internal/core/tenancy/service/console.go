@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/beewii/console/internal/core/tenancy/domain"
 )
@@ -80,9 +79,8 @@ func (s *Service) CreateAccount(ctx context.Context, actor domain.Actor, email s
 	if err != nil {
 		return domain.Account{}, err
 	}
-	email = strings.ToLower(strings.TrimSpace(email))
-	if email == "" || len(email) > 320 || !strings.Contains(email, "@") || strings.IndexFunc(email, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
-		return domain.Account{}, &domain.ValidationError{Field: "email", Message: "must be a normalized email address"}
+	if email, err = domain.NormalizeEmail(email); err != nil {
+		return domain.Account{}, err
 	}
 	if role, err = domain.ParseTenantRole(string(role)); err != nil {
 		return domain.Account{}, err

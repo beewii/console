@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/axadrn/shadcn-templ/v2/components/badge"
-
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 )
 
 // applicationsReadBudget bounds the reads behind one applications page, so the
@@ -24,7 +24,6 @@ type applicationDirectory interface {
 	Overview(context.Context) []appsyncdomain.AppState
 	TenantStatuses(context.Context, []string) (map[string][]appsyncdomain.TenantAppStatus, error)
 	Launches(ctx context.Context, tenantID, tenantSlug, organizationSlug string, withSettings bool) ([]appsyncdomain.Launch, error)
-	Support(ctx context.Context, tenantID string) ([]appsyncdomain.TenantSupport, error)
 }
 
 // tenantAppLabel renders one tenant's status in one application, with the
@@ -51,23 +50,68 @@ func tenantAppLabel(status appsyncdomain.TenantAppStatus) string {
 
 func utcTime(at time.Time) string { return at.UTC().Format("15:04") + " UTC" }
 
-func applicationStatusVariant(status appsyncdomain.Status) badge.Variant {
-	switch status {
-	case appsyncdomain.StatusReachable:
-		return badge.VariantOutline
-	case appsyncdomain.StatusUnhealthy:
-		return badge.VariantSecondary
-	default:
-		return badge.VariantDestructive
+// freshOverview reads every application now, within the page budget, and
+// refreshes the cache the other platform pages read.
+func (h *handler) freshOverview(r *http.Request) []appsyncdomain.AppState {
+	if h.applications == nil {
+		return nil
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), applicationsReadBudget)
+	defer cancel()
+	states := h.applications.Overview(ctx)
+	if states == nil {
+		states = []appsyncdomain.AppState{}
+	}
+	h.overview.mutex.Lock()
+	h.overview.states, h.overview.expires = states, time.Now().Add(overviewCacheTTL)
+	h.overview.mutex.Unlock()
+	return states
 }
 
 func (h *handler) platformApplications(w http.ResponseWriter, r *http.Request) {
-	var apps []appsyncdomain.AppState
-	if h.applications != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), applicationsReadBudget)
-		defer cancel()
-		apps = h.applications.Overview(ctx)
+	apps := h.freshOverview(r)
+	h.renderPlatform(w, r, http.StatusOK, h.platformShell(r, "applications", "Applications", ui.Crumb{Label: "Applications"}), applicationsMain(apps))
+}
+
+type applicationPageState struct {
+	State   appsyncdomain.AppState
+	Tenants []applicationTenant
+	Unread  bool
+}
+
+type applicationTenant struct {
+	Tenant platformdomain.Tenant
+	Status appsyncdomain.TenantAppStatus
+}
+
+// platformApplication is one application's page: what it answered, which
+// families it writes, the bindings the console writes to it, and where each
+// tenant stands in it.
+func (h *handler) platformApplication(w http.ResponseWriter, r *http.Request) {
+	var state applicationPageState
+	found := false
+	for _, app := range h.freshOverview(r) {
+		if app.App.ID == r.PathValue("appID") {
+			state.State, found = app, true
+		}
 	}
-	h.renderPageOrFragment(w, r, http.StatusOK, applicationsPage(apps), applicationsMain(apps))
+	if !found {
+		h.notFound(w, r)
+		return
+	}
+	rows, unread, err := h.tenantRows(r)
+	if err != nil {
+		h.platformFailure(w, r, "list platform tenants", err)
+		return
+	}
+	state.Unread = unread
+	for _, row := range rows {
+		for _, status := range row.Apps {
+			if status.AppID == state.State.App.ID {
+				state.Tenants = append(state.Tenants, applicationTenant{Tenant: row.Tenant, Status: status})
+			}
+		}
+	}
+	name := state.State.App.Name
+	h.renderPlatform(w, r, http.StatusOK, h.platformShell(r, "applications", name, ui.Crumb{Label: "Applications", Href: "/platform/applications"}, ui.Crumb{Label: name}), applicationMain(state))
 }

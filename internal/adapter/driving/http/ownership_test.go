@@ -51,16 +51,21 @@ func TestMixedPlatformOwnershipHidesAndRejectsBootstrap(t *testing.T) {
 	ownership := map[string]string{"tenant": "local", "tenant_domain": "local", "organization": "local", "member": "control_plane", "organization_membership": "local"}
 	h := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, Platform: platform, Standalone: true, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour, Ownership: ownership})
 	for _, fragment := range []bool{false, true} {
-		r := httptest.NewRequest("GET", "http://app.localhost:8080/platform", nil)
-		r.AddCookie(session())
-		if fragment {
-			r.Header.Set("HX-Request", "true")
+		for path, want := range map[string]string{"/platform": "", "/platform/tenants": "", "/platform/tenants/" + httpTenantID: `action="/platform/tenants/` + httpTenantID + `/status"`} {
+			r := httptest.NewRequest("GET", "http://app.localhost:8080"+path, nil)
+			r.AddCookie(session())
+			if fragment {
+				r.Header.Set("HX-Request", "true")
+			}
+			res := httptest.NewRecorder()
+			h.ServeHTTP(res, r)
+			if res.Code != 200 || strings.Contains(res.Body.String(), `href="/platform/tenants/new"`) || !strings.Contains(res.Body.String(), want) {
+				t.Fatalf("mixed platform %s fragment=%t: %d %s", path, fragment, res.Code, res.Body)
+			}
 		}
-		res := httptest.NewRecorder()
-		h.ServeHTTP(res, r)
-		if res.Code != 200 || strings.Contains(res.Body.String(), `action="/platform/tenants"`) || !strings.Contains(res.Body.String(), `action="/platform/tenants/`+httpTenantID+`/status"`) {
-			t.Fatalf("mixed platform fragment=%t: %d %s", fragment, res.Code, res.Body)
-		}
+	}
+	if res := request(t, h, "GET", "http://app.localhost:8080/platform/tenants/new", nil, session()); res.Code != http.StatusForbidden {
+		t.Fatalf("create form status=%d", res.Code)
 	}
 	res := request(t, h, "POST", "http://app.localhost:8080/platform/tenants", strings.NewReader("name=Blocked&slug=blocked&owner_email=owner@example.test"), session())
 	if res.Code != http.StatusForbidden || platform.creates != 0 {

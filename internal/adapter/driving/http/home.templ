@@ -1,0 +1,93 @@
+package httpadapter
+
+import (
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
+)
+
+templ homeMain(state homeState) {
+	<h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">
+		if state.FirstName != "" {
+			Welcome back, { state.FirstName }
+		} else {
+			Welcome back
+		}
+	</h1>
+	<p class="mt-1 text-sm text-muted-foreground">Open an application. Each one starts in a new tab.</p>
+	<section aria-labelledby="apps-title" class="mt-8">
+		<h2 id="apps-title" class="sr-only">Applications</h2>
+		if !state.AppsDeclared {
+			@ui.EmptyState("No applications yet", "This deployment does not declare any application.")
+		} else if state.AppsUnread {
+			@ui.Notice("warning") {
+				Applications are unavailable right now. Reload the page in a moment.
+			}
+		} else {
+			<ul class="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+				for _, app := range state.Apps {
+					<li>
+						@homeApp(app)
+					</li>
+				}
+			</ul>
+			if note := appsNote(state.Apps); note != "" {
+				<p class="mt-4 text-sm text-muted-foreground">{ note }</p>
+			}
+		}
+	</section>
+	if state.AttentionHref != "" {
+		<section aria-labelledby="attention-title" class="mt-10 max-w-3xl">
+			<div class="mb-3 flex items-baseline justify-between gap-4">
+				<h2 id="attention-title" class="text-base font-semibold">To handle</h2>
+				if len(state.Attention) > homeSignalLimit {
+					<a href={ templ.SafeURL(state.AttentionHref) } class="text-sm font-medium underline underline-offset-4">View all { len(state.Attention) }</a>
+				}
+			</div>
+			@ui.AttentionList(firstSignals(state.Attention, homeSignalLimit), "Nothing needs your attention.")
+		</section>
+	}
+	if state.Member {
+		<p class="mt-10 max-w-3xl rounded-xl border bg-card px-4 py-3 text-sm">
+			You are a member of { plural(state.Organizations, "organization", "organizations") }.
+			<a href="/account/access" class="font-medium underline underline-offset-4">See your access</a>
+		</p>
+	}
+}
+
+templ homeApp(app appsyncdomain.Launch) {
+	if app.URL != "" {
+		<a href={ templ.SafeURL(app.URL) } target="_blank" rel="noopener noreferrer" class="group flex flex-col items-center gap-3 rounded-2xl p-4 text-center hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+			@ui.AppTile(app.Name, "size-[72px] rounded-[20px] text-2xl")
+			<span class="font-medium">{ app.Name }<span class="sr-only"> (opens in a new tab)</span></span>
+			if launchStatus(app) != "ready" {
+				@ui.StatusBadge(launchStatus(app))
+			}
+		</a>
+	} else {
+		<div class="flex flex-col items-center gap-3 rounded-2xl p-4 text-center opacity-70">
+			@ui.AppTile(app.Name, "size-[72px] rounded-[20px] text-2xl")
+			<span class="font-medium">{ app.Name }</span>
+			@ui.StatusBadge(launchStatus(app))
+		</div>
+	}
+}
+
+templ homeNoOrganization() {
+	<div class="mx-auto max-w-lg pt-8">
+		@ui.EmptyState("You are not in any organization yet", "Your account is active, but no organization has added you. Ask a workspace owner to add you; your applications appear here once they do.")
+	</div>
+}
+
+func appsNote(launches []appsyncdomain.Launch) string {
+	for _, launch := range launches {
+		if launch.URL == "" && launch.Status.State == appsyncdomain.SyncError {
+			return launch.Name + " could not be set up for this workspace. Your administrators can see why."
+		}
+	}
+	for _, launch := range launches {
+		if launch.URL == "" {
+			return launch.Name + " is being prepared for this workspace. Reload in a few seconds."
+		}
+	}
+	return ""
+}

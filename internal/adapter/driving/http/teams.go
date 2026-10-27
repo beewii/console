@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
@@ -41,7 +42,7 @@ func (h *handler) teams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := teamsState{Organization: access.Organization, Teams: teams, Writable: h.localResource("team")}
-	h.renderPageOrFragment(w, r, http.StatusOK, teamsPage(state), teamsMain(state))
+	h.renderUser(w, r, http.StatusOK, h.organizationShell(r, "org-teams", "Teams"), teamsMain(state))
 }
 
 func (h *handler) team(w http.ResponseWriter, r *http.Request) {
@@ -58,7 +59,8 @@ func (h *handler) team(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h.renderPageOrFragment(w, r, http.StatusOK, teamPage(state), teamMain(state))
+	shell := h.userShell(r, "org-teams", team.Name, ui.Crumb{Label: access.Organization.Name, Href: "/o/" + access.Organization.Slug + "/overview"}, ui.Crumb{Label: "Teams", Href: "/o/" + access.Organization.Slug + "/teams"}, ui.Crumb{Label: team.Name})
+	h.renderUser(w, r, http.StatusOK, shell, teamMain(state))
 }
 
 // parseTeamForm reports a malformed body with the console's invalid request page.
@@ -128,19 +130,61 @@ func (h *handler) setTeamMembership(w http.ResponseWriter, r *http.Request) {
 		h.tenancyFailure(w, r, "set team membership", err)
 		return
 	}
-	http.Redirect(w, r, teamPath(access.Organization, slug), http.StatusSeeOther)
+	http.Redirect(w, r, returnPath(r, teamPath(access.Organization, slug)), http.StatusSeeOther)
 }
 
 func (h *handler) removeTeamMembership(w http.ResponseWriter, r *http.Request) {
 	access := organizationAccessFromRequest(r)
 	slug := r.PathValue("teamSlug")
+	if !h.parseTeamForm(w, r) {
+		return
+	}
 	if err := h.teamConsole.RemoveTeamMembership(r.Context(), actorFromRequest(r), access, slug, r.PathValue("userID")); err != nil {
 		h.tenancyFailure(w, r, "remove team membership", err)
 		return
 	}
-	http.Redirect(w, r, teamPath(access.Organization, slug), http.StatusSeeOther)
+	http.Redirect(w, r, returnPath(r, teamPath(access.Organization, slug)), http.StatusSeeOther)
 }
+
+type teamsState struct {
+	Organization tenantdomain.Organization
+	Teams        []tenantdomain.Team
+	Writable     bool
+}
+
+// teamState splits writability because teams and their memberships can have
+// different owners.
+type teamState struct {
+	Organization    tenantdomain.Organization
+	Team            tenantdomain.Team
+	Members         []tenantdomain.TeamMember
+	Candidates      []tenantdomain.OrganizationMember
+	TeamWritable    bool
+	MembersWritable bool
+}
+
+func (s teamState) Path() string { return teamPath(s.Organization, s.Team.Slug) }
 
 func teamPath(organization tenantdomain.Organization, teamSlug string) string {
 	return "/o/" + organization.Slug + "/teams/" + teamSlug
+}
+
+// candidateLabel names an organization member in the add-member list. A
+// suspended organization membership can still join a team, so it is marked.
+func candidateLabel(member tenantdomain.OrganizationMember) string {
+	label := member.Email
+	if member.DisplayName != "" {
+		label = member.DisplayName + " (" + member.Email + ")"
+	}
+	if member.Status != tenantdomain.StatusActive {
+		label += " - " + string(member.Status)
+	}
+	return label
+}
+
+func teamMemberName(member tenantdomain.TeamMember) string {
+	if member.DisplayName != "" {
+		return member.DisplayName
+	}
+	return member.Email
 }

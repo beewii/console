@@ -214,6 +214,9 @@ type Account struct {
 	TenantRole          TenantRole
 	Status              Status
 	FirstLoginCompleted bool
+	// AccessEmail is the state of the account's access email: not_queued,
+	// pending, processing, sent, or failed. Only console reads fill it in.
+	AccessEmail string
 }
 
 type AccountCreation struct {

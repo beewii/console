@@ -1,0 +1,143 @@
+package ui
+
+import (
+	"strconv"
+
+	"github.com/axadrn/shadcn-templ/v2/components/empty"
+	"github.com/axadrn/shadcn-templ/v2/components/icon"
+)
+
+// Signal is one row of an attention queue: what is wrong, since when, what
+// happens next, and the action that resolves it. Tone is danger, warning, or
+// info.
+type Signal struct {
+	Tone, Title, Detail, Next string
+	Href, Action              string
+}
+
+// AttentionList renders the queue, or a calm line when nothing needs action.
+templ AttentionList(signals []Signal, emptyText string) {
+	if len(signals) == 0 {
+		<p class="flex items-center gap-2 rounded-xl border bg-card px-4 py-3 text-sm text-muted-foreground">
+			@icon.CircleCheck(icon.Props{Size: 16, Class: "text-success"})
+			{ emptyText }
+		</p>
+	} else {
+		<ul class="divide-y overflow-hidden rounded-xl border bg-card">
+			for _, signal := range signals {
+				<li class="flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-3">
+					<span class={ "mt-0.5 inline-flex size-6 flex-none items-center justify-center rounded-full border", signalVeil(signal.Tone) }>
+						if signal.Tone == "info" {
+							@icon.Clock(icon.Props{Size: 14})
+						} else {
+							@icon.TriangleAlert(icon.Props{Size: 14})
+						}
+						<span class="sr-only">{ signalWord(signal.Tone) }:</span>
+					</span>
+					<div class="min-w-0 flex-1">
+						<p class="text-sm font-medium">{ signal.Title }</p>
+						if signal.Detail != "" {
+							<p class="text-sm text-muted-foreground">{ signal.Detail }</p>
+						}
+						if signal.Next != "" {
+							<p class="mt-0.5 text-xs text-muted-foreground">Next: { signal.Next }</p>
+						}
+					</div>
+					if signal.Href != "" {
+						<a href={ templ.SafeURL(signal.Href) } class="inline-flex h-8 items-center rounded-lg border bg-background px-3 text-sm font-medium hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{ signal.Action }</a>
+					}
+				</li>
+			}
+		</ul>
+	}
+}
+
+// Stat is one clickable figure of an overview.
+templ Stat(label string, value int, detail, href string) {
+	<a href={ templ.SafeURL(href) } class="block rounded-xl border bg-card p-4 shadow-xs hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+		<span class="block text-sm text-muted-foreground">{ label }</span>
+		<span class="mt-1 block text-2xl font-semibold tabular-nums">{ strconv.Itoa(value) }</span>
+		if detail != "" {
+			<span class="mt-1 block text-xs text-muted-foreground">{ detail }</span>
+		}
+	</a>
+}
+
+// Section is a titled card of a page.
+templ Section(id, title string) {
+	<section aria-labelledby={ id } class="rounded-xl border bg-card shadow-xs">
+		<h2 id={ id } class="border-b px-4 py-3 text-sm font-semibold">{ title }</h2>
+		<div class="p-4">
+			{ children... }
+		</div>
+	</section>
+}
+
+// EmptyState explains why a list is empty in one sentence; children hold the
+// action.
+templ EmptyState(title, description string) {
+	@empty.Empty(empty.Props{Class: "rounded-xl border border-dashed bg-card"}) {
+		@empty.Header() {
+			@empty.Media(empty.MediaProps{Variant: empty.MediaVariantIcon}) {
+				@icon.Inbox()
+			}
+			@empty.Title() {
+				{ title }
+			}
+			@empty.Description() {
+				{ description }
+			}
+		}
+		@empty.Content() {
+			{ children... }
+		}
+	}
+}
+
+// Notice is an inline message under a page header. Tone is info, warning,
+// success, or danger.
+templ Notice(tone string) {
+	<div role="status" class={ "mb-6 rounded-xl border px-4 py-3 text-sm", "bw-veil-" + tone }>
+		{ children... }
+	</div>
+}
+
+templ OrgChip(name, role string) {
+	<span class="inline-flex h-6 items-center gap-1.5 rounded-full border bg-background pl-1 pr-2 text-xs">
+		<span aria-hidden="true" class={ "bw-tile size-4 rounded text-[8px]", tint(name) }>{ Initials(name) }</span>
+		{ name }
+		if role != "" && role != "member" {
+			<span class="text-muted-foreground">{ role }</span>
+		}
+	</span>
+}
+
+templ AppTile(name, class string) {
+	@appTile(name, class)
+}
+
+templ OrgTile(name string) {
+	@orgTile(name)
+}
+
+func signalVeil(tone string) string {
+	switch tone {
+	case "danger":
+		return "bw-veil-danger"
+	case "warning":
+		return "bw-veil-warning"
+	default:
+		return "bw-veil-info"
+	}
+}
+
+func signalWord(tone string) string {
+	switch tone {
+	case "danger":
+		return "Needs action"
+	case "warning":
+		return "Warning"
+	default:
+		return "Waiting"
+	}
+}

@@ -1,0 +1,83 @@
+package httpadapter
+
+import "github.com/beewii/console/internal/adapter/driving/http/ui"
+
+templ yourAccessMain(state yourAccessState) {
+	@pageHeader("Your access", "What you can open in this workspace, and why.")
+	<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+		@ui.Section("orgs-title", "Organizations") {
+			if len(state.Orgs) == 0 {
+				<p class="text-sm text-muted-foreground">You are not a member of any organization. Ask a workspace owner to add you.</p>
+			} else {
+				<ul class="divide-y">
+					for _, org := range state.Orgs {
+						<li class="py-3 first:pt-0 last:pb-0">
+							<p class="flex items-center gap-2 text-sm">
+								@ui.OrgTile(org.Organization.Name)
+								<span class="font-medium">{ org.Organization.Name }</span>
+								<span class="text-muted-foreground">{ roleLabel(org.Role) }</span>
+							</p>
+							<dl class="mt-1 grid gap-0.5 pl-7 text-xs text-muted-foreground">
+								if org.Teams != "" {
+									<div><dt class="inline">Teams: </dt><dd class="inline">{ org.Teams }</dd></div>
+								}
+								if org.Owners != "" {
+									<div><dt class="inline">Managed by: </dt><dd class="inline">{ org.Owners }</dd></div>
+								}
+							</dl>
+						</li>
+					}
+				</ul>
+			}
+		}
+		<div class="grid content-start gap-6">
+			@ui.Section("apps-access-title", "Applications") {
+				if len(state.Apps) == 0 {
+					<p class="text-sm text-muted-foreground">No application is available.</p>
+				} else {
+					<ul class="grid gap-2">
+						for _, app := range state.Apps {
+							<li class="flex items-center gap-2 text-sm">
+								@ui.AppTile(app.Name, "size-6 text-[10px]")
+								<span class="flex-1">{ app.Name }</span>
+								@ui.StatusBadge(launchStatus(app))
+							</li>
+						}
+					</ul>
+					<p class="mt-3 text-xs text-muted-foreground">Every member of this workspace can open its applications. What you can do inside each one depends on your organizations and teams there.</p>
+				}
+			}
+			@ui.Section("role-access-title", "Workspace role") {
+				<p class="text-sm">{ state.WorkspaceRole }</p>
+			}
+		</div>
+	</div>
+}
+
+templ profileMain(name, email, role string) {
+	@pageHeader("Profile and sign-in", "Your identity comes from your sign-in provider.")
+	<div class="max-w-[720px]">
+		@ui.Section("profile-title", "Profile") {
+			<dl class="grid gap-3 text-sm">
+				<div><dt class="text-muted-foreground">Name</dt><dd class="font-medium">{ displayOr(name, "Not provided") }</dd></div>
+				<div><dt class="text-muted-foreground">Email</dt><dd class="font-medium">{ email }</dd></div>
+				<div><dt class="text-muted-foreground">Role in this workspace</dt><dd class="font-medium">{ role }</dd></div>
+			</dl>
+			<p class="mt-4 text-xs text-muted-foreground">Change your name, password, or two-factor settings with your identity provider. The console reads them at sign-in.</p>
+		}
+	</div>
+}
+
+// searchGroup is one group of items the search dialog appends while typing.
+templ searchGroup(heading string, commands []ui.Command) {
+	if len(commands) > 0 {
+		<div cmdk-group role="presentation" data-value={ heading } class="cn-command-group">
+			<div cmdk-group-heading aria-hidden="true">{ heading }</div>
+			<div cmdk-group-items role="group" aria-label={ heading }>
+				for _, c := range commands {
+					@ui.CommandItem(c)
+				}
+			</div>
+		</div>
+	}
+}

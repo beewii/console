@@ -1,0 +1,319 @@
+package httpadapter
+
+import (
+	"strconv"
+
+	"github.com/axadrn/shadcn-templ/v2/components/alertdialog"
+	"github.com/axadrn/shadcn-templ/v2/components/button"
+	"github.com/axadrn/shadcn-templ/v2/components/icon"
+	"github.com/axadrn/shadcn-templ/v2/components/input"
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
+)
+
+templ orgOverviewMain(state orgOverviewState) {
+	@pageHeader(state.Organization.Name, "How this organization is composed, and what needs your attention.")
+	<div class="grid gap-3 sm:grid-cols-3">
+		@ui.Stat("Members", state.Members, plural(state.Suspended, "suspended", "suspended"), "/o/"+state.Organization.Slug+"/members")
+		@ui.Stat("Owners and admins", len(state.Owners)+len(state.Admins), plural(len(state.Owners), "owner", "owners"), "/o/"+state.Organization.Slug+"/members?role=owner")
+		if state.ManageTeams {
+			@ui.Stat("Teams", state.Teams, plural(len(state.EmptyTeams), "empty", "empty"), "/o/"+state.Organization.Slug+"/teams")
+		}
+	</div>
+	<section aria-labelledby="org-queue-title" class="mt-6 max-w-3xl">
+		<h2 id="org-queue-title" class="mb-3 text-base font-semibold">To handle</h2>
+		@ui.AttentionList(state.Signals, "This organization looks healthy.")
+	</section>
+}
+
+templ orgMembersMain(state orgMembersState) {
+	@pageHeader("Members", "People who belong to "+state.Organization.Name+". A membership is what opens its applications.") {
+		if state.Writable {
+			@button.Button(button.Props{Href: "/o/" + state.Organization.Slug + "/members/new"}) {
+				@icon.Plus()
+				Add member
+			}
+		}
+	}
+	if state.Changed != nil {
+		@ui.Notice("success") {
+			<form method="post" action={ templ.SafeURL("/o/" + state.Organization.Slug + "/members") } hx-boost="false" class="flex flex-wrap items-center gap-3">
+				<span>{ memberName(*state.Changed) } is now { string(state.Changed.Role) }.</span>
+				<input type="hidden" name="user_id" value={ state.Changed.UserID }/>
+				<input type="hidden" name="role" value={ state.Previous }/>
+				<input type="hidden" name="status" value={ string(state.Changed.Status) }/>
+				<button type="submit" class="font-medium underline underline-offset-4">Undo</button>
+			</form>
+		}
+	}
+	if !state.Writable {
+		@readOnlyNotice()
+	}
+	<nav aria-label="Filter members" class="mb-4 flex flex-wrap gap-1">
+		for _, filter := range []struct{ Key, Label string }{{"", "Everyone"}, {"owner", "Owners"}, {"admin", "Admins"}, {"member", "Members"}} {
+			<a href={ templ.SafeURL(membersHref(state.Organization.Slug, filter.Key)) } aria-current={ currentAttr(filter.Key == state.Role) } class={ "inline-flex h-8 items-center rounded-full border px-3 text-sm", templ.KV("bw-veil-brand", filter.Key == state.Role), templ.KV("bg-background hover:bg-hover", filter.Key != state.Role) }>{ filter.Label }</a>
+		}
+	</nav>
+	if len(state.Members) == 0 {
+		@ui.EmptyState("No one here", "No member holds that role.")
+	} else {
+		<div class="overflow-x-auto rounded-xl border bg-card">
+			<table class="w-full min-w-[640px] text-left text-sm">
+				<thead class="border-b text-muted-foreground">
+					<tr>
+						<th scope="col" class="px-4 py-2 font-medium">Member</th>
+						<th scope="col" class="px-4 py-2 font-medium">Role</th>
+						<th scope="col" class="px-4 py-2 font-medium">Status</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y">
+					for _, member := range state.Members {
+						<tr class="h-14">
+							<td class="px-4">
+								<a href={ templ.SafeURL("/o/" + state.Organization.Slug + "/members/" + member.UserID) } class="flex items-center gap-3 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+									@ui.Avatar(memberName(member), "")
+									<span class="min-w-0">
+										<span class="block truncate font-medium hover:underline">
+											{ memberName(member) }
+											if member.UserID == state.Self {
+												<span class="font-normal text-muted-foreground">(you)</span>
+											}
+										</span>
+										if member.DisplayName != "" {
+											<span class="block truncate text-xs text-muted-foreground">{ member.Email }</span>
+										}
+									</span>
+								</a>
+							</td>
+							<td class="px-4">
+								if canEditMember(state.Writable, state.ManageOwners, state.Self, member) {
+									@inlineRole(state.Organization, member, state.ManageOwners)
+								} else {
+									<span class="capitalize">{ string(member.Role) }</span>
+								}
+							</td>
+							<td class="px-4">
+								@ui.StatusBadge(string(member.Status))
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}
+
+// inlineRole changes a role in place. The form carries the previous role so
+// the page after it can offer Undo.
+templ inlineRole(organization tenantdomain.Organization, member tenantdomain.OrganizationMember, manageOwners bool) {
+	<form method="post" action={ templ.SafeURL("/o/" + organization.Slug + "/members") } hx-boost="false" class="flex items-center gap-2">
+		<input type="hidden" name="user_id" value={ member.UserID }/>
+		<input type="hidden" name="status" value={ string(member.Status) }/>
+		<input type="hidden" name="previous_role" value={ string(member.Role) }/>
+		<label for={ "role-" + member.UserID } class="sr-only">Role of { memberName(member) }</label>
+		<select id={ "role-" + member.UserID } name="role" class="h-8 rounded-md border bg-background px-2 text-sm">
+			for _, role := range assignableRoles(manageOwners) {
+				<option value={ role } selected?={ role == string(member.Role) }>{ roleLabel(role) }</option>
+			}
+		</select>
+		@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+			Save
+		}
+	</form>
+}
+
+templ memberPanelMain(state memberPanelState) {
+	{{ name := memberName(state.Member) }}
+	{{ editable := canEditMember(state.Writable, state.ManageOwners, ctxUserID(ctx), state.Member) }}
+	<div class="mx-auto max-w-[720px]">
+		<div class="mb-6 flex items-center gap-4">
+			@ui.Avatar(name, "size-14 text-lg")
+			<div class="min-w-0 flex-1">
+				<h1 class="truncate text-2xl font-semibold tracking-tight">{ name }</h1>
+				<p class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+					{ state.Member.Email }
+					@ui.StatusBadge(string(state.Member.Status))
+				</p>
+			</div>
+		</div>
+		<div class="grid gap-6">
+			@ui.Section("role-title", "Role in "+state.Organization.Name) {
+				if editable {
+					<form method="post" action={ templ.SafeURL("/o/" + state.Organization.Slug + "/members") } hx-boost="false" class="grid gap-3">
+						<input type="hidden" name="user_id" value={ state.Member.UserID }/>
+						<input type="hidden" name="status" value={ string(state.Member.Status) }/>
+						<input type="hidden" name="previous_role" value={ string(state.Member.Role) }/>
+						<fieldset class="grid gap-2">
+							<legend class="sr-only">Role</legend>
+							for _, role := range assignableRoles(state.ManageOwners) {
+								<label class="flex cursor-pointer items-start gap-3 rounded-xl border bg-background p-3 has-checked:border-brand-border has-checked:bg-brand-soft">
+									<input type="radio" name="role" value={ role } checked?={ role == string(state.Member.Role) } class="mt-1 accent-brand"/>
+									<span>
+										<span class="block text-sm font-medium">{ roleLabel(role) }</span>
+										<span class="block text-xs text-muted-foreground">{ roleHelp(role) }</span>
+									</span>
+								</label>
+							}
+						</fieldset>
+						<div>
+							@button.Button(button.Props{Type: button.TypeSubmit}) {
+								Save role
+							}
+						</div>
+					</form>
+				} else {
+					<p class="text-sm"><span class="font-medium capitalize">{ string(state.Member.Role) }</span></p>
+					if state.Self {
+						<p class="mt-1 text-xs text-muted-foreground">You cannot change your own role.</p>
+					} else if state.Member.Role == tenantdomain.OrganizationRoleOwner && !state.ManageOwners {
+						<p class="mt-1 text-xs text-muted-foreground">Only an owner can change another owner.</p>
+					}
+				}
+			}
+			if len(state.Teams) > 0 {
+				@ui.Section("teams-title", "Teams") {
+					<ul class="divide-y">
+						for _, entry := range state.Teams {
+							<li class="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
+								<span class="text-sm">{ entry.Team.Name }</span>
+								if state.TeamWritable && state.Member.Status == tenantdomain.StatusActive {
+									if entry.Member {
+										<form method="post" action={ templ.SafeURL(teamPath(state.Organization, entry.Team.Slug) + "/members/" + state.Member.UserID + "/delete") } hx-boost="false">
+											<input type="hidden" name="return" value={ "/o/" + state.Organization.Slug + "/members/" + state.Member.UserID }/>
+											<button type="submit" role="switch" aria-checked="true" aria-label={ "Remove from " + entry.Team.Name } class="relative inline-flex h-5 w-9 items-center rounded-full bg-brand transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><span class="ml-[18px] size-4 rounded-full bg-background"></span></button>
+										</form>
+									} else {
+										<form method="post" action={ templ.SafeURL(teamPath(state.Organization, entry.Team.Slug) + "/members") } hx-boost="false">
+											<input type="hidden" name="user_id" value={ state.Member.UserID }/>
+											<input type="hidden" name="status" value="active"/>
+											<input type="hidden" name="return" value={ "/o/" + state.Organization.Slug + "/members/" + state.Member.UserID }/>
+											<button type="submit" role="switch" aria-checked="false" aria-label={ "Add to " + entry.Team.Name } class="relative inline-flex h-5 w-9 items-center rounded-full bg-muted transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"><span class="ml-0.5 size-4 rounded-full bg-background shadow-xs"></span></button>
+										</form>
+									}
+								} else if entry.Member {
+									<span class="text-xs text-muted-foreground">Member</span>
+								}
+							</li>
+						}
+					</ul>
+				}
+			}
+			if editable && state.Member.Status != tenantdomain.StatusDeleted {
+				@ui.Section("membership-title", "Membership") {
+					if state.Member.Status == tenantdomain.StatusActive {
+						<p class="mb-3 text-sm text-muted-foreground">Suspending removes access to { state.Organization.Name } and its applications. Nothing is deleted.</p>
+						@suspendMemberDialog(state)
+					} else {
+						<form method="post" action={ templ.SafeURL("/o/" + state.Organization.Slug + "/members") } hx-boost="false">
+							<input type="hidden" name="user_id" value={ state.Member.UserID }/>
+							<input type="hidden" name="role" value={ string(state.Member.Role) }/>
+							<input type="hidden" name="status" value="active"/>
+							<input type="hidden" name="return" value={ "/o/" + state.Organization.Slug + "/members/" + state.Member.UserID }/>
+							@button.Button(button.Props{Type: button.TypeSubmit}) {
+								Reactivate membership
+							}
+						</form>
+					}
+				}
+			}
+		</div>
+	</div>
+}
+
+templ suspendMemberDialog(state memberPanelState) {
+	{{ name := memberName(state.Member) }}
+	@alertdialog.AlertDialog(alertdialog.Props{ID: "suspend-member"}) {
+		@button.Button(button.Props{Variant: button.VariantDestructive, Attributes: alertdialog.Trigger(ctx)}) {
+			Suspend membership
+		}
+		@alertdialog.Content() {
+			<form method="post" action={ templ.SafeURL("/o/" + state.Organization.Slug + "/members") } hx-boost="false">
+				<input type="hidden" name="user_id" value={ state.Member.UserID }/>
+				<input type="hidden" name="role" value={ string(state.Member.Role) }/>
+				<input type="hidden" name="status" value="suspended"/>
+				<input type="hidden" name="return" value={ "/o/" + state.Organization.Slug + "/members/" + state.Member.UserID }/>
+				@alertdialog.Header() {
+					@alertdialog.Title() {
+						Suspend { name } in { state.Organization.Name }?
+					}
+					@alertdialog.Description() {
+						{ name } loses access to { state.Organization.Name } and its applications. The workspace account stays active.
+					}
+				}
+				if teams := memberTeamNames(state.Teams); teams != "" {
+					<p class="my-4 rounded-lg border bg-surface p-3 text-sm">Team memberships kept but inactive: { teams }</p>
+				}
+				@alertdialog.Footer() {
+					@alertdialog.Cancel() {
+						Cancel
+					}
+					@alertdialog.Action(alertdialog.ActionProps{Variant: button.VariantDestructive, Attributes: templ.Attributes{"type": "submit"}}) {
+						Suspend membership
+					}
+				}
+			</form>
+		}
+	}
+}
+
+templ addMemberMain(state addMemberState) {
+	<div class="mx-auto max-w-[720px]">
+		@pageHeader("Add member", "Type the exact address of someone who already has an account in this workspace.")
+		<form method="get" action={ templ.SafeURL("/o/" + state.Organization.Slug + "/members/new") } class="flex flex-wrap items-end gap-2">
+			<label class="grid flex-1 gap-1 text-sm">
+				Email address
+				@input.Input(input.Props{Type: "email", Name: "email", Value: state.Email, Required: true, Attributes: templ.Attributes{"autocomplete": "off", "maxlength": "320", "aria-invalid": strconv.FormatBool(state.Invalid), "aria-describedby": "lookup-error"}})
+			</label>
+			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
+				@icon.Search()
+				Find
+			}
+		</form>
+		if state.Invalid {
+			<p id="lookup-error" role="alert" class="mt-2 text-sm text-destructive">Enter a complete email address.</p>
+		}
+		if state.Candidate != nil {
+			<div class="mt-6 rounded-xl border bg-card p-4">
+				<div class="flex items-center gap-3">
+					@ui.Avatar(accountName(*state.Candidate), "")
+					<div class="min-w-0 flex-1">
+						<p class="truncate font-medium">{ accountName(*state.Candidate) }</p>
+						<p class="truncate text-sm text-muted-foreground">{ state.Candidate.Email }</p>
+					</div>
+					@ui.StatusBadge(string(state.Candidate.Status))
+				</div>
+				if state.AlreadyIn {
+					<p class="mt-4 text-sm">Already a member of { state.Organization.Name }. <a href={ templ.SafeURL("/o/" + state.Organization.Slug + "/members/" + state.Candidate.UserID) } class="font-medium underline underline-offset-4">Open their panel</a></p>
+				} else if state.Writable && state.Candidate.Status == tenantdomain.StatusActive {
+					<form method="post" action={ templ.SafeURL("/o/" + state.Organization.Slug + "/members") } hx-boost="false" class="mt-4 grid gap-3">
+						<input type="hidden" name="user_id" value={ state.Candidate.UserID }/>
+						<input type="hidden" name="status" value="active"/>
+						<input type="hidden" name="return" value={ "/o/" + state.Organization.Slug + "/members/" + state.Candidate.UserID }/>
+						<fieldset class="flex flex-wrap gap-4 text-sm">
+							<legend class="mb-2 text-sm font-medium">Role</legend>
+							for _, role := range assignableRoles(state.ManageOwners) {
+								<label class="flex items-center gap-2"><input type="radio" name="role" value={ role } checked?={ role == "member" } class="accent-brand"/> { roleLabel(role) }</label>
+							}
+						</fieldset>
+						<div>
+							@button.Button(button.Props{Type: button.TypeSubmit}) {
+								Add to { state.Organization.Name }
+							}
+						</div>
+					</form>
+				} else if state.Candidate.Status != tenantdomain.StatusActive {
+					<p class="mt-4 text-sm text-muted-foreground">This account is suspended. A workspace owner must reactivate it first.</p>
+				}
+			</div>
+		}
+		if state.NotFound {
+			<div role="status" class="mt-6 rounded-xl border bg-card p-4 text-sm">
+				<p class="font-medium">No account uses { state.Email } in this workspace.</p>
+				<p class="mt-1 text-muted-foreground">A workspace owner creates accounts. Ask them to add this person, then come back.</p>
+				if len(state.Owners) > 0 {
+					<p class="mt-2 text-muted-foreground">Owners of { state.Organization.Name }: { personNames(state.Owners) }</p>
+				}
+			</div>
+		}
+	</div>
+}

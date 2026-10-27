@@ -23,7 +23,7 @@ type App struct {
 	// LaunchPath and SettingsLinks drive the launcher; see Launches.
 	LaunchPath    string
 	SettingsLinks []SettingsLink
-	// SupportReads are the settings the support view reads; see SupportRead.
+	// SupportReads are the settings Directory.Support reads; see SupportRead.
 	SupportReads []SupportRead
 	// Bindings are the other applications this one calls; Plan writes it an
 	// App Covenant service binding to each.

@@ -10,7 +10,11 @@
 // first account, organization and membership in the same transaction; request
 // IDs connect their facts without exposing the actor in the publication data.
 // Deleted tenants remain visible without mutation actions until scheduled purge.
-// Tenant reads one tenant for the platform's support view.
+// Tenant, TenantDomains and TenantEvents read one tenant's identity, creation
+// time, domains and platform audit for the administrator shell, never its
+// contents. AddressAvailable checks a slug and its default hostname before
+// creation; RequeueInitialEmail sends the first owner's access email again
+// while they have never signed in, and is not audited.
 // The provisioning lifecycle owns deletion and export acknowledgement; platform
 // status changes never reactivate a resource pending deletion.
 package platform

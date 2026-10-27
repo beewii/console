@@ -34,7 +34,7 @@ func (s *Service) ListTenants(ctx context.Context, actor domain.Actor) ([]domain
 	return items, nil
 }
 
-// Tenant reads one tenant for the platform's support view.
+// Tenant reads one tenant's identity for the administrator shell.
 func (s *Service) Tenant(ctx context.Context, actor domain.Actor, tenantID string) (domain.Tenant, error) {
 	if err := domain.Authorize(actor); err != nil {
 		return domain.Tenant{}, err
@@ -108,4 +108,90 @@ func (s *Service) SetDomainStatus(ctx context.Context, actor domain.Actor, tenan
 		return fmt.Errorf("set platform domain status: %w", err)
 	}
 	return nil
+}
+
+func (s *Service) TenantDomains(ctx context.Context, actor domain.Actor, tenantID string) ([]domain.Domain, error) {
+	if err := domain.Authorize(actor); err != nil {
+		return nil, err
+	}
+	tenantID, err := domain.NormalizeID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.store.TenantDomains(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list tenant domains: %w", err)
+	}
+	return items, nil
+}
+
+// maxTenantEvents bounds one page of a tenant's platform activity.
+const maxTenantEvents = 100
+
+func (s *Service) TenantEvents(ctx context.Context, actor domain.Actor, tenantID string) ([]domain.Event, error) {
+	if err := domain.Authorize(actor); err != nil {
+		return nil, err
+	}
+	tenantID, err := domain.NormalizeID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.store.TenantEvents(ctx, tenantID, maxTenantEvents)
+	if err != nil {
+		return nil, fmt.Errorf("list tenant events: %w", err)
+	}
+	return items, nil
+}
+
+// AddressAvailable reports whether a new tenant may use the slug, and with it
+// the default console hostname CreateTenant would give it, before the form is
+// submitted. CreateTenant still enforces uniqueness on its own.
+func (s *Service) AddressAvailable(ctx context.Context, actor domain.Actor, slug string) (bool, error) {
+	if err := domain.Authorize(actor); err != nil {
+		return false, err
+	}
+	slug, err := domain.NormalizeSlug(slug)
+	if err != nil {
+		return false, err
+	}
+	var hostname string
+	if s.reservedHostname != "" {
+		hostname = slug + "." + s.reservedHostname
+	}
+	taken, err := s.store.AddressTaken(ctx, slug, hostname)
+	if err != nil {
+		return false, fmt.Errorf("check tenant address: %w", err)
+	}
+	return !taken, nil
+}
+
+func (s *Service) RequeueInitialEmail(ctx context.Context, actor domain.Actor, tenantID string) error {
+	if err := domain.Authorize(actor); err != nil {
+		return err
+	}
+	tenantID, err := domain.NormalizeID(tenantID)
+	if err != nil {
+		return err
+	}
+	if err := s.store.RequeueInitialEmail(ctx, actor, tenantID); err != nil {
+		return fmt.Errorf("requeue initial access email: %w", err)
+	}
+	return nil
+}
+
+// InitialEmail reports where the first owner's access email stands, with what
+// decides whether it may be sent again.
+func (s *Service) InitialEmail(ctx context.Context, actor domain.Actor, tenantID string) (domain.InitialEmail, error) {
+	if err := domain.Authorize(actor); err != nil {
+		return domain.InitialEmail{}, err
+	}
+	tenantID, err := domain.NormalizeID(tenantID)
+	if err != nil {
+		return domain.InitialEmail{}, err
+	}
+	email, err := s.store.InitialEmail(ctx, tenantID)
+	if err != nil {
+		return domain.InitialEmail{}, fmt.Errorf("read initial access email: %w", err)
+	}
+	return email, nil
 }

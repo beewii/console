@@ -78,6 +78,7 @@ type handler struct {
 	globalMux             *http.ServeMux
 	baseMux               *http.ServeMux
 	tenantMux             *http.ServeMux
+	overview              overviewCache
 }
 
 func NewHandler(options Options) http.Handler {
@@ -129,12 +130,19 @@ func NewHandler(options Options) http.Handler {
 	h.baseMux.HandleFunc("GET /tenants", h.requireAuth(h.tenants))
 	h.baseMux.HandleFunc("POST /tenants/{tenantID}/select", h.requireAuth(h.selectTenant))
 	if options.Standalone && options.Platform != nil {
-		h.baseMux.HandleFunc("GET /platform", h.requirePlatform(h.platformOverview))
+		h.baseMux.HandleFunc("GET /platform", h.requirePlatform(h.platformOperations))
+		h.baseMux.HandleFunc("GET /platform/search", h.requirePlatform(h.platformSearch))
 		h.baseMux.HandleFunc("GET /platform/applications", h.requirePlatform(h.platformApplications))
+		h.baseMux.HandleFunc("GET /platform/applications/{appID}", h.requirePlatform(h.platformApplication))
+		h.baseMux.HandleFunc("GET /platform/tenants", h.requirePlatform(h.platformTenants))
+		h.baseMux.HandleFunc("GET /platform/tenants/new", h.requirePlatform(h.requireLocalBootstrap(h.platformNewTenant)))
+		h.baseMux.HandleFunc("GET /platform/tenants/address", h.requirePlatform(h.platformAddress))
 		h.baseMux.HandleFunc("GET /platform/tenants/{tenantID}", h.requirePlatform(h.platformTenant))
+		h.baseMux.HandleFunc("GET /platform/tenants/{tenantID}/provisioning", h.requirePlatform(h.platformTenantProvisioning))
 		h.baseMux.HandleFunc("POST /platform/tenants", h.requirePlatform(h.requireLocalBootstrap(h.platformCreateTenant)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/status", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformSetTenantStatus)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/domains/{hostname}/status", h.requirePlatform(h.requireConsoleWrites("tenant_domain", h.platformSetDomainStatus)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/access-email", h.requirePlatform(h.requireLocalBootstrap(h.platformRequeueInitialEmail)))
 	}
 	continueSignIn := authLimiter.middleware(h.continueSignIn)
 	h.baseMux.HandleFunc("GET /oidc/continue", func(w http.ResponseWriter, r *http.Request) {
@@ -178,26 +186,53 @@ func (h *handler) registerApplicationRoutes(mux *http.ServeMux, authLimiter *aut
 	mux.HandleFunc("GET /auth/complete", h.sessionHandoff)
 	mux.HandleFunc("POST /sign-out", h.requireAuth(h.signOut))
 	mux.HandleFunc("GET /organizations", h.requireAuth(h.organizations))
+	mux.HandleFunc("GET /search", h.requireAuth(h.search))
+	mux.HandleFunc("GET /account", h.requireAuth(h.profile))
+	mux.HandleFunc("GET /account/access", h.requireAuth(h.yourAccess))
+
+	// The Organization group: one organization's pages for the people who
+	// manage its members. A non-member gets the ordinary 404.
+	manageMembers := func(next http.HandlerFunc) http.HandlerFunc {
+		return h.requireOrganizationPermission(tenantdomain.PermissionManageOrganizationMembers, next)
+	}
 	mux.HandleFunc("GET /o/{organizationSlug}/{$}", h.requireAuth(h.organization))
-	mux.HandleFunc("GET /o/{organizationSlug}/members", h.requireOrganizationPermission(tenantdomain.PermissionManageOrganizationMembers, h.organizationMembers))
-	mux.HandleFunc("POST /o/{organizationSlug}/members", h.requireConsoleWrites("organization_membership", h.requireOrganizationPermission(tenantdomain.PermissionManageOrganizationMembers, h.setOrganizationMembership)))
+	mux.HandleFunc("GET /o/{organizationSlug}/overview", manageMembers(h.organizationOverview))
+	mux.HandleFunc("GET /o/{organizationSlug}/members", manageMembers(h.organizationMembers))
+	mux.HandleFunc("GET /o/{organizationSlug}/members/new", manageMembers(h.organizationAddMember))
+	mux.HandleFunc("GET /o/{organizationSlug}/members/{userID}", manageMembers(h.organizationMember))
+	mux.HandleFunc("GET /o/{organizationSlug}/activity", manageMembers(h.organizationActivity))
+	mux.HandleFunc("POST /o/{organizationSlug}/members", h.requireConsoleWrites("organization_membership", manageMembers(h.setOrganizationMembership)))
 	if h.teamConsole != nil {
 		h.registerTeamRoutes(mux)
 	}
 
-	// The tenant console. Reads stay available in every console mode because
-	// they are the tenant role's reason to exist; only the writes follow
-	// CONSOLE_DEPLOYMENT_MODE.
-	mux.HandleFunc("GET /admin", h.requirePermission(tenantdomain.PermissionManageOrganizations, h.adminOverview))
-	mux.HandleFunc("GET /admin/organizations/{organizationSlug}/members", h.requirePermission(tenantdomain.PermissionManageOrganizations, h.adminOrganizationMembers))
-	mux.HandleFunc("GET /admin/accounts", h.requirePermission(tenantdomain.PermissionManageAccounts, h.adminAccounts))
-	mux.HandleFunc("POST /admin/accounts", h.requireConsoleWrites("member", h.requirePermission(tenantdomain.PermissionManageAccounts, h.adminCreateAccount)))
+	// The Workspace group is the tenant console. Reads stay available in every
+	// console mode because they are the tenant role's reason to exist; only
+	// the writes follow CONSOLE_DEPLOYMENT_MODE.
+	organizations := func(next http.HandlerFunc) http.HandlerFunc {
+		return h.requirePermission(tenantdomain.PermissionManageOrganizations, next)
+	}
+	accounts := func(next http.HandlerFunc) http.HandlerFunc {
+		return h.requirePermission(tenantdomain.PermissionManageAccounts, next)
+	}
+	mux.HandleFunc("GET /admin", organizations(h.adminOverview))
+	mux.HandleFunc("GET /admin/organizations", organizations(h.adminOrganizations))
+	mux.HandleFunc("GET /admin/organizations/{organizationSlug}/members", organizations(h.adminOrganizationMembers))
+	mux.HandleFunc("GET /admin/applications", organizations(h.adminApplications))
+	mux.HandleFunc("GET /admin/access", organizations(accounts(h.adminAccess)))
+	mux.HandleFunc("GET /admin/accounts", accounts(h.adminAccounts))
+	mux.HandleFunc("GET /admin/accounts/new", h.requireConsoleWrites("member", accounts(h.adminAddPeopleForm)))
+	mux.HandleFunc("GET /admin/accounts/{userID}", accounts(h.adminAccount))
 	mux.HandleFunc("GET /admin/audit", h.requirePermission(tenantdomain.PermissionViewAuditLog, h.adminAudit))
-	mux.HandleFunc("POST /admin/organizations", h.requireConsoleWrites("organization", h.requirePermission(tenantdomain.PermissionManageOrganizations, h.adminCreateOrganization)))
-	mux.HandleFunc("POST /admin/organizations/{organizationSlug}/status", h.requireConsoleWrites("organization", h.requirePermission(tenantdomain.PermissionManageOrganizations, h.adminSetOrganizationStatus)))
-	mux.HandleFunc("POST /admin/organizations/{organizationSlug}/members", h.requireConsoleWrites("organization_membership", h.requirePermission(tenantdomain.PermissionManageOrganizations, h.adminSetOrganizationMembership)))
-	mux.HandleFunc("POST /admin/accounts/{userID}/status", h.requireConsoleWrites("member", h.requirePermission(tenantdomain.PermissionManageAccounts, h.adminSetAccountStatus)))
-	mux.HandleFunc("POST /admin/accounts/{userID}/role", h.requireConsoleWrites("member", h.requirePermission(tenantdomain.PermissionManageAccounts, h.adminSetAccountRole)))
+	mux.HandleFunc("POST /admin/accounts", h.requireConsoleWrites("member", accounts(h.adminCreateAccount)))
+	mux.HandleFunc("POST /admin/accounts/new", h.requireConsoleWrites("member", accounts(h.adminAddPeople)))
+	mux.HandleFunc("POST /admin/accounts/bulk", h.requireConsoleWrites("member", accounts(h.adminBulkAccounts)))
+	mux.HandleFunc("POST /admin/organizations", h.requireConsoleWrites("organization", organizations(h.adminCreateOrganization)))
+	mux.HandleFunc("POST /admin/organizations/{organizationSlug}/status", h.requireConsoleWrites("organization", organizations(h.adminSetOrganizationStatus)))
+	mux.HandleFunc("POST /admin/organizations/{organizationSlug}/members", h.requireConsoleWrites("organization_membership", organizations(h.adminSetOrganizationMembership)))
+	mux.HandleFunc("POST /admin/accounts/{userID}/status", h.requireConsoleWrites("member", accounts(h.adminSetAccountStatus)))
+	mux.HandleFunc("POST /admin/accounts/{userID}/role", h.requireConsoleWrites("member", accounts(h.adminSetAccountRole)))
+	mux.HandleFunc("POST /admin/accounts/{userID}/access-email", h.requireConsoleWrites("member", accounts(h.adminRequeueAccessEmail)))
 }
 
 func (h *handler) dispatch(w http.ResponseWriter, r *http.Request) {

@@ -65,15 +65,14 @@ func (s *TenancyStore) ListTenantAccounts(ctx context.Context, tenantID string) 
 	var result []domain.Account
 	err := withTenantReadOnly(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT tenant_id, id, email, COALESCE(display_name, ''), tenant_role, `+lifecycleStatusExpression+`, first_login_at IS NOT NULL
-			FROM users WHERE tenant_id = $1 ORDER BY email, id`, tenantID)
+			`+accountSelect+` WHERE u.tenant_id = $1 ORDER BY u.email, u.id`, tenantID)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var item domain.Account
-			if err := rows.Scan(&item.TenantID, &item.UserID, &item.Email, &item.DisplayName, &item.TenantRole, &item.Status, &item.FirstLoginCompleted); err != nil {
+			item, err := scanAccount(rows)
+			if err != nil {
 				return err
 			}
 			result = append(result, item)

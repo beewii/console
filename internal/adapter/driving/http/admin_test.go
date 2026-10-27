@@ -12,6 +12,7 @@ import (
 func ownerFakes() (*fakeAuth, *fakeTenancy) {
 	auth, tenancy := defaultFakes()
 	auth.identity.TenantRole = string(tenantdomain.TenantRoleOwner)
+	tenancy.accounts = []tenantdomain.Account{{TenantID: httpTenantID, UserID: httpUserID, Email: "owner@example.test", DisplayName: "Ada Owner", TenantRole: tenantdomain.TenantRoleOwner, Status: tenantdomain.StatusActive, FirstLoginCompleted: true, AccessEmail: tenantdomain.AccessEmailSent}}
 	return auth, tenancy
 }
 
@@ -19,7 +20,7 @@ func session() *http.Cookie {
 	return &http.Cookie{Name: developmentSessionCookieName, Value: "valid"}
 }
 
-var consoleReads = []string{"/admin", "/admin/accounts", "/admin/audit", "/admin/organizations/main/members"}
+var consoleReads = []string{"/admin", "/admin/accounts", "/admin/accounts/" + httpUserID, "/admin/audit", "/admin/organizations", "/admin/organizations/main/members", "/admin/access", "/admin/applications"}
 
 var consoleWriteRequests = []struct {
 	path, body string
@@ -29,6 +30,8 @@ var consoleWriteRequests = []struct {
 	{path: "/admin/organizations/main/members", body: "user_id=" + httpUserID + "&role=owner&status=active"},
 	{path: "/admin/accounts/" + httpUserID + "/status", body: "status=suspended"},
 	{path: "/admin/accounts/" + httpUserID + "/role", body: "tenant_role=member"},
+	{path: "/admin/accounts/bulk", body: "action=suspend&user_id=" + httpUserID},
+	{path: "/admin/accounts/" + httpUserID + "/access-email", body: ""},
 }
 
 // This is the invariant the whole tenant role rests on. Supervising the tenant
@@ -62,14 +65,21 @@ func TestTenantOwnerWithoutMembershipCannotOpenAnOrganization(t *testing.T) {
 	}
 }
 
-// An account with no organization access at all is sent to the console when it
-// supervises the tenant, rather than to the dead end a plain member gets.
-func TestTenantOwnerWithoutMembershipLandsOnTheConsole(t *testing.T) {
+// An account with no organization access still gets the home when it
+// supervises the tenant, with its queue, rather than the dead end a plain
+// member gets.
+func TestTenantOwnerWithoutMembershipGetsTheHome(t *testing.T) {
 	auth, tenancy := ownerFakes()
 	handler := newTestHandler(auth, tenancy, true)
 	rec := request(t, handler, http.MethodGet, "http://demo.localhost/", nil, session())
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/admin" {
-		t.Fatalf("status=%d location=%q", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "To handle") {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body)
+	}
+	auth, tenancy = defaultFakes()
+	tenancy.organizations = nil
+	member := request(t, newTestHandler(auth, tenancy, true), http.MethodGet, "http://demo.localhost/", nil, session())
+	if member.Code != http.StatusForbidden || !strings.Contains(member.Body.String(), "not in any organization") {
+		t.Fatalf("member status=%d", member.Code)
 	}
 }
 
@@ -115,11 +125,11 @@ const consoleWriteForm = `<form method="post" action="/admin`
 // read stays available and only the writes are refused.
 func TestReadOnlyConsoleServesEveryReadAndRefusesEveryWrite(t *testing.T) {
 	auth, tenancy := ownerFakes()
-	// The overview is the page that carries the write forms, so it is the one
-	// that proves the read-only assertion below is not vacuous.
+	// The organizations page carries a write form, so it is the one that
+	// proves the read-only assertion below is not vacuous.
 	writableAuth, writableTenancy := ownerFakes()
 	writable := newTestHandler(writableAuth, writableTenancy, true)
-	if body := request(t, writable, http.MethodGet, "http://demo.localhost/admin", nil, session()).Body.String(); !strings.Contains(body, consoleWriteForm) {
+	if body := request(t, writable, http.MethodGet, "http://demo.localhost/admin/organizations", nil, session()).Body.String(); !strings.Contains(body, consoleWriteForm) {
 		t.Fatalf("a writable console rendered no write form: %s", body)
 	}
 	handler := newTestHandlerWithConsole(auth, tenancy, true, false)
@@ -150,14 +160,21 @@ func TestConsoleWritesApplyAndRedirect(t *testing.T) {
 	auth, tenancy := ownerFakes()
 	handler := newTestHandler(auth, tenancy, true)
 	locations := map[string]string{
-		"/admin/organizations":                      "/admin",
-		"/admin/organizations/main/status":          "/admin",
-		"/admin/organizations/main/members":         "/admin/organizations/main/members",
-		"/admin/accounts/" + httpUserID + "/status": "/admin/accounts",
-		"/admin/accounts/" + httpUserID + "/role":   "/admin/accounts",
+		"/admin/organizations":                            "/admin/organizations?notice=created",
+		"/admin/organizations/main/status":                "/admin/organizations",
+		"/admin/organizations/main/members":               "/admin/organizations/main/members",
+		"/admin/accounts/" + httpUserID + "/status":       "/admin/accounts",
+		"/admin/accounts/" + httpUserID + "/role":         "/admin/accounts",
+		"/admin/accounts/" + httpUserID + "/access-email": "/admin/accounts/" + httpUserID + "?notice=email-requeued",
 	}
 	for _, tt := range consoleWriteRequests {
 		rec := request(t, handler, http.MethodPost, "http://demo.localhost"+tt.path, strings.NewReader(tt.body), session())
+		if tt.path == "/admin/accounts/bulk" {
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Done") {
+				t.Errorf("POST %s status=%d", tt.path, rec.Code)
+			}
+			continue
+		}
 		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != locations[tt.path] {
 			t.Errorf("POST %s status=%d location=%q", tt.path, rec.Code, rec.Header().Get("Location"))
 		}
@@ -254,7 +271,7 @@ func TestAuditRendersUserAndProvisioningActors(t *testing.T) {
 		if response.Code != http.StatusOK {
 			t.Fatalf("audit status=%d", response.Code)
 		}
-		for _, actor := range []string{httpUserID, "spiffe://control.example/provisioner", tenantdomain.ProvisioningCLIActor} {
+		for _, actor := range []string{"Ada Owner created an organization", "The control plane made a change", "spiffe://control.example/provisioner", tenantdomain.ProvisioningCLIActor} {
 			if !strings.Contains(response.Body.String(), actor) {
 				t.Fatalf("actor %q missing (fragment=%v)", actor, fragment)
 			}

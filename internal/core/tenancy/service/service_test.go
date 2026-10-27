@@ -27,6 +27,9 @@ type recordingStore struct {
 	change       domain.MembershipChange
 	eventLimit   int
 	account      domain.Account
+	accounts     []domain.Account
+	listOrg      string
+	email        string
 	calls        int
 	err          error
 }
@@ -51,7 +54,7 @@ func (s *recordingStore) ResolveActiveTenantByHostname(_ context.Context, hostna
 	s.calls, s.hostname = s.calls+1, hostname
 	return domain.Tenant{ID: testTenant, Slug: "demo", Name: "Demo"}, s.err
 }
-func (s *recordingStore) ListAccessibleOrganizations(_ context.Context, tenantID, userID string) ([]domain.Organization, error) {
+func (s *recordingStore) ListAccessibleOrganizations(_ context.Context, tenantID, userID string) ([]domain.OrganizationAccess, error) {
 	s.calls, s.listTenant, s.listUser = s.calls+1, tenantID, userID
 	return nil, s.err
 }
@@ -69,7 +72,31 @@ func (s *recordingStore) ListTenantOrganizations(_ context.Context, tenantID str
 }
 func (s *recordingStore) ListTenantAccounts(_ context.Context, tenantID string) ([]domain.Account, error) {
 	s.calls, s.listTenant = s.calls+1, tenantID
+	return s.accounts, s.err
+}
+func (s *recordingStore) ListTenantMemberships(_ context.Context, tenantID string) ([]domain.OrganizationMembership, error) {
+	s.calls, s.listTenant = s.calls+1, tenantID
 	return nil, s.err
+}
+func (s *recordingStore) ListAccountTeams(_ context.Context, tenantID, userID string) ([]domain.AccountTeam, error) {
+	s.calls, s.listTenant, s.listUser = s.calls+1, tenantID, userID
+	return nil, s.err
+}
+func (s *recordingStore) ListOrganizationOwners(_ context.Context, tenantID, organizationID string) ([]domain.Person, error) {
+	s.calls, s.listTenant, s.listOrg = s.calls+1, tenantID, organizationID
+	return nil, s.err
+}
+func (s *recordingStore) ListOrganizationEvents(_ context.Context, tenantID, organizationID string, limit int) ([]domain.Event, error) {
+	s.calls, s.listTenant, s.listOrg, s.eventLimit = s.calls+1, tenantID, organizationID, limit
+	return nil, s.err
+}
+func (s *recordingStore) FindAccountByEmail(_ context.Context, tenantID, email string) (domain.Account, error) {
+	s.calls, s.listTenant, s.email = s.calls+1, tenantID, email
+	return s.account, s.err
+}
+func (s *recordingStore) RequeueAccessEmail(_ context.Context, actor domain.Actor, userID string) error {
+	s.calls, s.actor, s.listUser = s.calls+1, actor, userID
+	return s.err
 }
 func (s *recordingStore) ListOrganizationMembers(_ context.Context, tenantID, organizationID string) ([]domain.OrganizationMember, error) {
 	s.calls, s.listTenant = s.calls+1, tenantID

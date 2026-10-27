@@ -1,88 +1,530 @@
 package httpadapter
 
-import "github.com/axadrn/shadcn-templ/v2/components/button"
+import (
+	"strconv"
 
-templ platformPage(state platformState) {
-	@layout("Platform") { @platformMain(state) }
+	"github.com/axadrn/shadcn-templ/v2/components/alertdialog"
+	"github.com/axadrn/shadcn-templ/v2/components/button"
+	"github.com/axadrn/shadcn-templ/v2/components/copybutton"
+	"github.com/axadrn/shadcn-templ/v2/components/icon"
+	"github.com/axadrn/shadcn-templ/v2/components/input"
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
+)
+
+templ platformForbiddenPage() {
+	@layout("Platform access refused") {
+		@platformForbiddenMain()
+	}
 }
 
-templ platformMain(state platformState) {
-	<title>Platform</title>
-	<main id="main-content" class="mx-auto max-w-5xl px-5 py-10 text-zinc-950 sm:px-8">
-		<div class="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200 pb-5">
-			<h1 class="text-2xl font-semibold">Platform</h1>
-			<div class="flex flex-wrap gap-4">
-				<a href="/platform/applications" class="text-sm font-medium underline underline-offset-4">Applications</a>
-				<a href="/tenants" class="text-sm font-medium underline underline-offset-4">Tenant selector</a>
-			</div>
-		</div>
+templ platformForbiddenMain() {
+	<title>Platform access refused</title>
+	@noticeCard("Platform administration is not open to you", "This area requires the admin:platform permission from your identity provider, in a standalone deployment. It never opens a workspace's contents.") {
+		<a class="text-sm font-medium underline underline-offset-4" href="/tenants" hx-boost="false">Return to my workspace</a>
+	}
+}
+
+templ operationsMain(state operationsState) {
+	@pageHeader("Operations", "What needs action now across every tenant, and whether each application answers.") {
 		if state.Create {
-			<section aria-labelledby="create-tenant-title" class="py-8">
-				<h2 id="create-tenant-title" class="text-lg font-semibold">Create tenant</h2>
-				<p id="initial-organization-help" class="mt-2 text-sm text-zinc-600">Every tenant starts with a Home organization. The first owner receives owner access to it.</p>
-				<form method="post" action="/platform/tenants" hx-boost="false" aria-describedby="initial-organization-help" class="mt-4 grid gap-4 border border-zinc-200 bg-white p-4 sm:grid-cols-2">
-					<label class="text-sm font-medium">Name<input class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2" name="name" required maxlength="200"/></label>
-					<label class="text-sm font-medium">Slug<input class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2" name="slug" required maxlength="63" pattern="[a-z0-9]+(?:-[a-z0-9]+)*"/></label>
-					<div><label class="text-sm font-medium">Domain (optional)<input class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2" name="domain" maxlength="253" aria-describedby="tenant-domain-help"/></label><p id="tenant-domain-help" class="mt-1 text-xs text-zinc-600">Defaults to <span class="font-mono">{ "<slug>." + state.SharedHostname }</span>.</p></div>
-					<label class="text-sm font-medium">First owner email<input class="mt-1 block w-full rounded-md border border-zinc-300 px-3 py-2" type="email" name="owner_email" required maxlength="320"/></label>
-					<div class="sm:col-span-2">@button.Button(button.Props{Type:button.TypeSubmit}) { Create tenant }</div>
-				</form>
-			</section>
+			@button.Button(button.Props{Href: "/platform/tenants/new"}) {
+				@icon.Plus()
+				Create tenant
+			}
 		}
-		<section aria-labelledby="tenant-list-title" class="border-t border-zinc-200 py-8">
-			<h2 id="tenant-list-title" class="text-lg font-semibold">Tenants</h2>
-			if state.StatusUnavailable {
-				<p role="status" class="mt-2 text-sm text-zinc-600">Application sync status is unavailable right now.</p>
-			}
-			if len(state.Tenants) == 0 {
-				<p class="mt-4 text-zinc-600">No tenant has been created.</p>
-			} else {
-				<div class="mt-4 overflow-x-auto">
-					<table class="w-full border-collapse text-left text-sm">
-						<thead><tr class="border-b border-zinc-300"><th scope="col" class="py-3 pr-4 font-medium">Tenant</th><th scope="col" class="py-3 pr-4 font-medium">Domain</th><th scope="col" class="py-3 pr-4 font-medium">Access email</th>
-							if state.ApplicationColumn {
-								<th scope="col" class="py-3 pr-4 font-medium">Applications</th>
-							}
-							<th scope="col" class="py-3 font-medium">Actions</th></tr></thead>
-						<tbody>
-							for _, tenant := range state.Tenants {
-								<tr class="border-b border-zinc-200 align-top">
-									<td class="py-4 pr-4"><a href={ templ.SafeURL("/platform/tenants/" + tenant.ID) } class="font-medium underline underline-offset-4">{ tenant.Name }</a><br/><span class="text-zinc-600">{ tenant.Slug } &middot; { string(tenant.Status) }</span></td>
-									<td class="py-4 pr-4">
-										if tenant.Domain == "" {
-											<span class="text-zinc-500">None</span>
-										} else {
-											{ tenant.Domain }
-										}
-									</td>
-									<td class="py-4 pr-4">{ tenant.InitialEmailStatus }</td>
-									if state.ApplicationColumn {
-										<td class="py-4 pr-4">
-											if statuses, ok := state.TenantApps[tenant.ID]; ok {
-												<ul>
-													for _, status := range statuses {
-														<li>{ status.AppName }: { tenantAppLabel(status) }</li>
-													}
-												</ul>
-											} else {
-												<span class="text-zinc-500">Unknown</span>
-											}
-										</td>
-									}
-									<td class="py-4"><div class="flex flex-wrap gap-2">
-										if state.TenantsWritable && string(tenant.Status) != "deleted" {
-											<form method="post" action={ "/platform/tenants/" + tenant.ID + "/status" } hx-boost="false"><input type="hidden" name="status" value={ oppositePlatformStatus(tenant.Status) }/>@button.Button(button.Props{Type:button.TypeSubmit, Variant:button.VariantOutline, Size:button.SizeSm}) { { platformStatusAction(tenant.Status) } }</form>
-										}
-										if tenant.Domain != "" && state.DomainsWritable && string(tenant.Status) != "deleted" {
-											<form method="post" action={ "/platform/tenants/" + tenant.ID + "/domains/" + tenant.Domain + "/status" } hx-boost="false"><input type="hidden" name="status" value="suspended"/>@button.Button(button.Props{Type:button.TypeSubmit, Variant:button.VariantOutline, Size:button.SizeSm}) { Suspend domain }</form>
-										}
-									</div></td>
-								</tr>
-							}
-						</tbody>
-					</table>
-				</div>
-			}
+	}
+	if state.Unavailable {
+		@ui.Notice("warning") {
+			Application sync statuses are unavailable right now, so tenant states may be incomplete.
+		}
+	}
+	<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+		<section aria-labelledby="ops-queue-title">
+			<h2 id="ops-queue-title" class="mb-3 text-base font-semibold">To handle</h2>
+			@ui.AttentionList(state.Signals, "Nothing needs action. Every tenant and application looks healthy.")
 		</section>
-	</main>
+		<div class="grid content-start gap-6">
+			@ui.Section("health-title", "Applications") {
+				if len(state.Apps) == 0 {
+					<p class="text-sm text-muted-foreground">No application is declared.</p>
+				} else {
+					<ul class="grid gap-2">
+						for _, app := range state.Apps {
+							<li class="flex items-center gap-2 text-sm">
+								@ui.AppTile(app.App.Name, "size-6 text-[10px]")
+								<a href={ templ.SafeURL("/platform/applications/" + app.App.ID) } class="flex-1 hover:underline">{ app.App.Name }</a>
+								@ui.StatusBadge(string(app.Status))
+							</li>
+						}
+					</ul>
+				}
+			}
+			@ui.Section("states-title", "Tenants by state") {
+				<ul class="grid gap-2 text-sm">
+					for _, view := range tenantViews[1:] {
+						<li>
+							<a href={ templ.SafeURL("/platform/tenants?view=" + view.Key) } class="grid grid-cols-[8rem_1fr_2.5rem] items-center gap-2 rounded-md hover:bg-hover">
+								<span>{ view.Label }</span>
+								<span class="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true"><span class={ "block h-full rounded-full", stateBar(view.Key), barWidth(state.Counts[view.Key], state.Total) }></span></span>
+								<span class="text-right tabular-nums">{ strconv.Itoa(state.Counts[view.Key]) }</span>
+							</a>
+						</li>
+					}
+					<li class="grid grid-cols-[8rem_1fr_2.5rem] items-center gap-2">
+						<span>Ready</span>
+						<span class="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true"><span class={ "block h-full rounded-full bg-success", barWidth(state.Counts["ready"], state.Total) }></span></span>
+						<span class="text-right tabular-nums">{ strconv.Itoa(state.Counts["ready"]) }</span>
+					</li>
+				</ul>
+			}
+			@ui.Section("recent-tenants-title", "Recently created") {
+				if len(state.Recent) == 0 {
+					<p class="text-sm text-muted-foreground">No tenant yet.</p>
+				} else {
+					<ul class="grid gap-2 text-sm">
+						for _, row := range state.Recent {
+							<li class="flex items-center gap-2">
+								<a href={ templ.SafeURL("/platform/tenants/" + row.Tenant.ID) } class="flex-1 truncate hover:underline">{ row.Tenant.Name }</a>
+								@ui.StatusBadge(row.Readiness())
+							</li>
+						}
+					</ul>
+				}
+			}
+		</div>
+	</div>
+}
+
+templ platformTenantsMain(state tenantsPageState) {
+	@pageHeader("Tenants", "Identity, lifecycle, and provisioning of every customer. Never their contents.") {
+		if state.Create {
+			@button.Button(button.Props{Href: "/platform/tenants/new"}) {
+				@icon.Plus()
+				Create tenant
+			}
+		}
+	}
+	if state.Unavailable {
+		@ui.Notice("warning") {
+			Application sync statuses are unavailable right now.
+		}
+	}
+	<nav aria-label="Tenant views" class="mb-4 flex flex-wrap gap-x-4 border-b">
+		for _, view := range tenantViews {
+			<a href={ templ.SafeURL(tenantsHref(view.Key, state.Query, 1)) } aria-current={ currentAttr(view.Key == state.View) } class={ "-mb-px inline-flex h-10 items-center gap-2 border-b-2 text-sm", templ.KV("border-brand font-medium", view.Key == state.View), templ.KV("border-transparent text-muted-foreground hover:text-foreground", view.Key != state.View) }>
+				{ view.Label }
+				<span class="rounded-full bg-secondary px-1.5 text-xs tabular-nums">{ strconv.Itoa(state.Counts[view.Key]) }</span>
+			</a>
+		}
+	</nav>
+	<form method="get" action="/platform/tenants" class="mb-4 flex flex-wrap gap-2">
+		if state.View != "" {
+			<input type="hidden" name="view" value={ state.View }/>
+		}
+		<label for="tenant-search" class="sr-only">Search tenants</label>
+		@input.Input(input.Props{ID: "tenant-search", Type: "search", Name: "q", Value: state.Query, Placeholder: "Name, slug, or domain", Class: "w-full sm:w-72"})
+	</form>
+	if state.Total == 0 {
+		@ui.EmptyState("No tenant yet", "Create the first tenant: it gets a domain, a Home organization, and a first owner who receives an access email.") {
+			if state.Create {
+				@button.Button(button.Props{Href: "/platform/tenants/new"}) {
+					Create tenant
+				}
+			}
+		}
+	} else if len(state.Rows) == 0 {
+		@ui.EmptyState("No tenant matches", "Change the view or the search.")
+	} else {
+		<div class="overflow-x-auto rounded-xl border bg-card">
+			<table class="w-full min-w-[640px] text-left text-sm">
+				<thead class="border-b text-muted-foreground">
+					<tr>
+						<th scope="col" class="px-4 py-2 font-medium">Tenant</th>
+						<th scope="col" class="hidden px-4 py-2 font-medium xl:table-cell">Domain</th>
+						<th scope="col" class="px-4 py-2 font-medium">State</th>
+						<th scope="col" class="px-4 py-2 font-medium">Applications</th>
+						<th scope="col" class="hidden px-4 py-2 font-medium xl:table-cell">Access email</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y">
+					for _, row := range state.Rows {
+						<tr class="h-14 hover:bg-hover">
+							<td class="px-4">
+								<a href={ templ.SafeURL("/platform/tenants/" + row.Tenant.ID) } class="block rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+									<span class="block font-medium">{ row.Tenant.Name }</span>
+									<span class="block font-mono text-xs text-muted-foreground">{ row.Tenant.Slug }</span>
+								</a>
+							</td>
+							<td class="hidden px-4 font-mono text-xs xl:table-cell">{ displayOr(row.Tenant.Domain, "None") }</td>
+							<td class="px-4">
+								@ui.StatusBadge(row.Readiness())
+							</td>
+							<td class="px-4">
+								<span class="flex flex-wrap gap-1.5">
+									for _, status := range row.Apps {
+										<span class="inline-flex items-center gap-1 text-xs" title={ status.AppName + ": " + tenantAppLabel(status) }>
+											<span aria-hidden="true" class={ "size-2 rounded-full", appDot(status) }></span>
+											{ status.AppName }
+											<span class="sr-only">{ ": " + tenantAppLabel(status) }</span>
+										</span>
+									}
+								</span>
+							</td>
+							<td class="hidden px-4 xl:table-cell">
+								@ui.StatusBadge(row.Tenant.InitialEmailStatus)
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+		if state.Pages > 1 {
+			<nav aria-label="Pages" class="mt-4 flex items-center justify-between text-sm">
+				<span class="text-muted-foreground">Page { strconv.Itoa(state.Page) } of { strconv.Itoa(state.Pages) }</span>
+				<span class="flex gap-2">
+					if state.Page > 1 {
+						@button.Button(button.Props{Href: tenantsHref(state.View, state.Query, state.Page-1), Variant: button.VariantOutline, Size: button.SizeSm}) {
+							Previous
+						}
+					}
+					if state.Page < state.Pages {
+						@button.Button(button.Props{Href: tenantsHref(state.View, state.Query, state.Page+1), Variant: button.VariantOutline, Size: button.SizeSm}) {
+							Next
+						}
+					}
+				</span>
+			</nav>
+		}
+	}
+}
+
+templ tenantNotice(state tenantPageState) {
+	if state.Created {
+		@ui.Notice("success") {
+			Tenant created with its Home organization and first owner. Provisioning into each application follows below.
+		}
+	}
+	switch state.Notice {
+		case "suspended":
+			@ui.Notice("warning") {
+				Tenant suspended. Its people can no longer sign in, and every application receives the suspension.
+			}
+		case "active":
+			@ui.Notice("success") {
+				Tenant reactivated.
+			}
+		case "confirm":
+			@ui.Notice("danger") {
+				Not suspended: the confirmation did not match the tenant's slug.
+			}
+		case "email-requeued":
+			@ui.Notice("success") {
+				The first owner's access email is queued again.
+			}
+	}
+}
+
+templ tenantMain(state tenantPageState) {
+	{{ tenant := state.Row.Tenant }}
+	<div class="mb-6 flex flex-wrap items-start gap-4">
+		@ui.AppTile(tenant.Name, "bw-tile-lg")
+		<div class="min-w-0 flex-1">
+			<h1 class="truncate text-2xl font-semibold tracking-tight">{ tenant.Name }</h1>
+			<p class="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+				<span class="font-mono">{ tenant.Slug }</span>
+				@ui.StatusBadge(state.Row.Readiness())
+			</p>
+		</div>
+		if state.TenantsWritable && tenant.Status != platformdomain.StatusDeleted {
+			if tenant.Status == platformdomain.StatusActive {
+				@suspendTenantDialog(tenant)
+			} else {
+				<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/status") } hx-boost="false">
+					<input type="hidden" name="status" value="active"/>
+					@button.Button(button.Props{Type: button.TypeSubmit}) {
+						Reactivate tenant
+					}
+				</form>
+			}
+		}
+	</div>
+	@tenantNotice(state)
+	<nav aria-label="Tenant sections" class="mb-6 flex flex-wrap gap-x-4 border-b">
+		for _, tab := range tenantTabs {
+			<a href={ templ.SafeURL(tenantTabHref(tenant.ID, tab.Key)) } aria-current={ currentAttr(tab.Key == state.Tab) } class={ "-mb-px inline-flex h-10 items-center border-b-2 text-sm", templ.KV("border-brand font-medium", tab.Key == state.Tab), templ.KV("border-transparent text-muted-foreground hover:text-foreground", tab.Key != state.Tab) }>{ tab.Label }</a>
+		}
+	</nav>
+	switch state.Tab {
+		case "provisioning":
+			@tenantProvisioning(state)
+		case "domains":
+			@tenantDomains(state)
+		case "activity":
+			@ui.Section("tenant-activity-title", "Activity") {
+				if len(state.Events) == 0 {
+					<p class="text-sm text-muted-foreground">No platform activity recorded for this tenant.</p>
+				} else {
+					<ul class="grid gap-2 text-sm">
+						for _, event := range state.Events {
+							<li class="flex gap-3">
+								<time datetime={ event.OccurredAt.UTC().Format("2006-01-02T15:04:05Z") } class="w-28 flex-none font-mono text-xs leading-5 text-muted-foreground">{ ago(event.OccurredAt) }</time>
+								<span>{ platformEventSentence(event) }</span>
+							</li>
+						}
+					</ul>
+				}
+			}
+		default:
+			@tenantOverview(state)
+	}
+}
+
+templ tenantOverview(state tenantPageState) {
+	{{ tenant := state.Row.Tenant }}
+	<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+		@ui.Section("lifecycle-title", "Lifecycle") {
+			<ol class="grid gap-4">
+				for _, step := range lifecycle(state.Row) {
+					<li class="flex gap-3">
+						if step.Done {
+							@icon.CircleCheck(icon.Props{Size: 18, Class: "mt-0.5 flex-none text-success", Attributes: templ.Attributes{"aria-label": "Done"}})
+						} else {
+							@icon.Clock(icon.Props{Size: 18, Class: "mt-0.5 flex-none text-muted-foreground", Attributes: templ.Attributes{"aria-label": "Not yet"}})
+						}
+						<div>
+							<p class="text-sm font-medium">{ step.Label }</p>
+							<p class="text-sm text-muted-foreground">{ step.Detail }</p>
+						</div>
+					</li>
+				}
+			</ol>
+		}
+		<div class="grid content-start gap-6">
+			@ui.Section("identity-title", "Identity") {
+				<dl class="grid gap-3 text-sm">
+					<div><dt class="text-muted-foreground">Identifier</dt><dd class="flex items-center gap-2 font-mono text-xs">{ tenant.ID } @copybutton.CopyButton(copybutton.Props{Value: tenant.ID, Attrs: templ.Attributes{"aria-label": "Copy the tenant identifier"}})</dd></div>
+					<div><dt class="text-muted-foreground">Console domain</dt><dd class="font-mono text-xs">{ displayOr(tenant.Domain, "None") }</dd></div>
+					<div>
+						<dt class="text-muted-foreground">First owner's access email</dt>
+						<dd class="mt-1">@ui.StatusBadge(tenant.InitialEmailStatus)</dd>
+					</div>
+				</dl>
+				if state.CanResend {
+					<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/access-email") } hx-boost="false" class="mt-4">
+						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+							@icon.Mail()
+							Resend access email
+						}
+					</form>
+				}
+				<p class="mt-4 text-xs text-muted-foreground">Members, organizations, quotas, and application content are not shown here.</p>
+			}
+		</div>
+	</div>
+}
+
+// tenantProvisioning polls itself every 3 seconds until every application has
+// observed the tenant or failed, then stops.
+templ tenantProvisioning(state tenantPageState) {
+	<section id="tenant-provisioning" aria-labelledby="provisioning-title" class="rounded-xl border bg-card shadow-xs"
+		if !provisioningSettled(state.Row.Apps) {
+			hx-get={ "/platform/tenants/" + state.Row.Tenant.ID + "/provisioning" }
+			hx-trigger="every 3s"
+			hx-swap="outerHTML"
+		}
+	>
+		<h2 id="provisioning-title" class="border-b px-4 py-3 text-sm font-semibold">Provisioning by application</h2>
+		if len(state.Row.Apps) == 0 {
+			<p class="p-4 text-sm text-muted-foreground">No application is declared, or their statuses could not be read.</p>
+		} else {
+			<ul class="divide-y" aria-live="polite">
+				for _, status := range state.Row.Apps {
+					<li class="grid gap-2 p-4 sm:grid-cols-[minmax(0,1fr)_auto]">
+						<div>
+							<p class="flex items-center gap-2 font-medium">
+								@ui.AppTile(status.AppName, "size-6 text-[10px]")
+								{ status.AppName }
+							</p>
+							<dl class="mt-2 grid gap-1 text-sm text-muted-foreground sm:grid-cols-2">
+								<div><dt class="inline">Last write: </dt><dd class="inline">{ ago(status.SyncedAt) }</dd></div>
+								<div><dt class="inline">Last event read: </dt><dd class="inline">{ displayOr(status.LastEventType, "none") }{ eventAt(status) }</dd></div>
+								if status.ErrorCode != "" {
+									<div><dt class="inline">Error code: </dt><dd class="inline font-mono text-xs">{ status.ErrorCode }</dd></div>
+								}
+							</dl>
+							if bindings := state.Apps[status.AppID].Bindings; len(bindings) > 0 {
+								<p class="mt-2 text-xs text-muted-foreground">Service bindings written: { bindingNames(bindings) }</p>
+							}
+						</div>
+						<div>
+							@ui.StatusBadge(appState(status))
+						</div>
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}
+
+templ tenantDomains(state tenantPageState) {
+	@ui.Section("domains-title", "Domains") {
+		if len(state.Domains) == 0 {
+			<p class="text-sm text-muted-foreground">This tenant has no console domain.</p>
+		} else {
+			<ul class="divide-y">
+				for _, domain := range state.Domains {
+					<li class="flex flex-wrap items-center gap-3 py-3 first:pt-0 last:pb-0">
+						<span class="flex-1 font-mono text-sm">{ domain.Hostname }</span>
+						@ui.StatusBadge(string(domain.Status))
+						if state.DomainsWritable && state.Row.Tenant.Status != platformdomain.StatusDeleted {
+							<form method="post" action={ templ.SafeURL("/platform/tenants/" + state.Row.Tenant.ID + "/domains/" + domain.Hostname + "/status") } hx-boost="false">
+								if domain.Status == platformdomain.StatusActive {
+									<input type="hidden" name="status" value="suspended"/>
+									@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+										Suspend domain
+									}
+								} else {
+									<input type="hidden" name="status" value="active"/>
+									@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+										Reactivate domain
+									}
+								}
+							</form>
+						}
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+// suspendTenantDialog asks for the slug before suspending; the server checks
+// it again.
+templ suspendTenantDialog(tenant platformdomain.Tenant) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: "suspend-tenant"}) {
+		@button.Button(button.Props{Variant: button.VariantDestructive, Attributes: alertdialog.Trigger(ctx)}) {
+			Suspend tenant
+		}
+		@alertdialog.Content() {
+			<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/status") } hx-boost="false">
+				<input type="hidden" name="status" value="suspended"/>
+				@alertdialog.Header() {
+					@alertdialog.Title() {
+						Suspend { tenant.Name }?
+					}
+					@alertdialog.Description() {
+						Nobody in { tenant.Name } can sign in while it is suspended, and every application receives the suspension. Nothing is deleted.
+					}
+				}
+				<label class="my-4 grid gap-1 text-sm">
+					<span>Type <span class="font-mono font-semibold">{ tenant.Slug }</span> to confirm</span>
+					@input.Input(input.Props{Name: "confirm", Required: true, Class: "font-mono", Attributes: templ.Attributes{"autocomplete": "off", "pattern": regexpQuote(tenant.Slug)}})
+				</label>
+				@alertdialog.Footer() {
+					@alertdialog.Cancel() {
+						Cancel
+					}
+					@alertdialog.Action(alertdialog.ActionProps{Variant: button.VariantDestructive, Attributes: templ.Attributes{"type": "submit"}}) {
+						Suspend tenant
+					}
+				}
+			</form>
+		}
+	}
+}
+
+templ createTenantMain(state createTenantState) {
+	<div class="mx-auto max-w-[720px]">
+		@pageHeader("Create tenant", "A tenant starts with a console domain, a Home organization, and a first owner who receives an access email.")
+		if state.Error != "" {
+			<p role="alert" class="bw-veil-danger mb-6 rounded-xl border px-4 py-3 text-sm">{ state.Error }</p>
+		}
+		<form method="post" action="/platform/tenants" hx-boost="false" class="grid gap-6">
+			<fieldset class="grid gap-3 rounded-xl border bg-card p-4">
+				<legend class="px-1 text-sm font-semibold">1. Identity</legend>
+				<label class="grid gap-1 text-sm">
+					Name
+					@input.Input(input.Props{Name: "name", Value: state.Input.Name, Required: true, Attributes: templ.Attributes{"maxlength": "200", "aria-invalid": strconv.FormatBool(state.Field == "name")}})
+				</label>
+				<label class="grid gap-1 text-sm">
+					Address
+					<span class="flex items-center overflow-hidden rounded-md border bg-background focus-within:outline-2 focus-within:outline-ring">
+						@input.Input(input.Props{Name: "slug", Value: state.Input.Slug, Required: true, Class: "rounded-none border-0 font-mono shadow-none focus-visible:ring-0", Attributes: templ.Attributes{"maxlength": "63", "pattern": "[a-z0-9]+(?:-[a-z0-9]+)*", "aria-describedby": "slug-status", "aria-invalid": strconv.FormatBool(state.Field == "slug"), "hx-get": "/platform/tenants/address", "hx-trigger": "input changed delay:300ms", "hx-target": "#slug-status", "hx-swap": "outerHTML", "hx-params": "slug", "autocomplete": "off"}})
+						if state.SharedHostname != "" {
+							<span class="whitespace-nowrap border-l bg-muted px-2 py-1.5 font-mono text-xs text-muted-foreground">{ "." + state.SharedHostname }</span>
+						}
+					</span>
+					@addressStatus("", "")
+				</label>
+			</fieldset>
+			<fieldset class="grid gap-3 rounded-xl border bg-card p-4">
+				<legend class="px-1 text-sm font-semibold">2. Domain</legend>
+				<label class="grid gap-1 text-sm">
+					Console domain (optional)
+					@input.Input(input.Props{Name: "domain", Value: state.Input.Domain, Class: "font-mono", Attributes: templ.Attributes{"maxlength": "253", "aria-describedby": "domain-help", "aria-invalid": strconv.FormatBool(state.Field == "domain")}})
+				</label>
+				<p id="domain-help" class="text-xs text-muted-foreground">Leave empty to use the address above on the shared console host.</p>
+			</fieldset>
+			<fieldset class="grid gap-3 rounded-xl border bg-card p-4">
+				<legend class="px-1 text-sm font-semibold">3. First owner</legend>
+				<label class="grid gap-1 text-sm">
+					Email address
+					@input.Input(input.Props{Type: "email", Name: "owner_email", Value: state.Input.OwnerEmail, Required: true, Attributes: templ.Attributes{"maxlength": "320", "aria-describedby": "owner-help", "aria-invalid": strconv.FormatBool(state.Field == "owner_email")}})
+				</label>
+				<p id="owner-help" class="text-xs text-muted-foreground">They become owner of the tenant and of its Home organization, and receive an email with a link to sign in. The address is not shown on the platform afterwards.</p>
+			</fieldset>
+			<div class="flex flex-wrap gap-2">
+				@button.Button(button.Props{Type: button.TypeSubmit}) {
+					Create tenant
+				}
+				@button.Button(button.Props{Href: "/platform/tenants", Variant: button.VariantGhost}) {
+					Cancel
+				}
+			</div>
+		</form>
+	</div>
+}
+
+// addressStatus is the live answer under the slug field.
+templ addressStatus(state, message string) {
+	<p id="slug-status" aria-live="polite" class={ "min-h-5 text-xs", templ.KV("text-success-strong", state == "available"), templ.KV("text-destructive", state == "taken" || state == "invalid") }>{ message }</p>
+}
+
+// barWidths are literal so the Tailwind build finds them: one class per
+// tenth of the bar.
+var barWidths = []string{"w-0", "w-[10%]", "w-[20%]", "w-[30%]", "w-[40%]", "w-[50%]", "w-[60%]", "w-[70%]", "w-[80%]", "w-[90%]", "w-full"}
+
+func barWidth(count, total int) string {
+	if total <= 0 {
+		return barWidths[0]
+	}
+	return barWidths[(count*10+total/2)/total]
+}
+
+func stateBar(view string) string {
+	switch view {
+	case "attention":
+		return "bg-destructive"
+	case "provisioning":
+		return "bg-info"
+	case "suspended":
+		return "bg-warning"
+	}
+	return "bg-muted-foreground"
+}
+
+// appDot colors an application's state in the tenant list; the state word is
+// in the title and for screen readers.
+func appDot(status appsyncdomain.TenantAppStatus) string {
+	switch {
+	case status.State == appsyncdomain.SyncError:
+		return "bg-destructive"
+	case status.Drift:
+		return "bg-info"
+	case status.Ready:
+		return "bg-success"
+	}
+	return "bg-muted-foreground"
 }

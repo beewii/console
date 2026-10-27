@@ -12,12 +12,14 @@ import (
 	"time"
 
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
+	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
 func launcherHandler(t *testing.T, tenantRole string, directory applicationDirectory) http.Handler {
 	t.Helper()
 	auth, tenancy := defaultFakes()
 	auth.identity.TenantRole = tenantRole
+	tenancy.organizations = []tenantdomain.Organization{tenancy.resolveOrganization}
 	options := Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Development: true}
 	if directory != nil {
 		options.Applications = directory
@@ -32,11 +34,13 @@ var sampleLaunches = []appsyncdomain.Launch{
 	{AppID: "new", Name: "New", Status: appsyncdomain.TenantAppStatus{State: appsyncdomain.SyncPending}},
 }
 
-func TestOrganizationPageIsTheLauncherOnATenantHost(t *testing.T) {
+// The home page of a tenant host is the launcher: each application opens in a
+// new tab, and a state other than ready is spelled out.
+func TestHomeIsTheLauncherOnATenantHost(t *testing.T) {
 	var args []any
-	handler := launcherHandler(t, "owner", fakeDirectory{launches: sampleLaunches, launchArgs: &args})
+	handler := launcherHandler(t, "member", fakeDirectory{launches: sampleLaunches, launchArgs: &args})
 	for _, mode := range []string{"document", "fragment"} {
-		req := httptest.NewRequest(http.MethodGet, "http://demo.localhost/o/main/", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://demo.localhost/", nil)
 		req.AddCookie(session())
 		if mode == "fragment" {
 			req.Header.Set("HX-Request", "true")
@@ -48,73 +52,72 @@ func TestOrganizationPageIsTheLauncherOnATenantHost(t *testing.T) {
 			t.Fatalf("%s status=%d", mode, rec.Code)
 		}
 		for _, content := range []string{
-			`aria-labelledby="launcher-title"`,
-			`href="https://demo.chat.example.com/" target="_blank" rel="noopener noreferrer"`, `(opens in a new tab)</span>`, `>ready<`,
-			`Xolo &lt;gateway&gt;`, `>error conflict<`, `href="https://demo.xolo.example.com/orgs/main/admin/providers"`,
-			`>pending<`, `Being prepared for this tenant.`,
+			`aria-labelledby="apps-title"`,
+			`href="https://demo.chat.example.com/" target="_blank" rel="noopener noreferrer"`, `(opens in a new tab)</span>`,
+			`Xolo &lt;gateway&gt;`, `Error conflict`, `Pending`, `New is being prepared for this workspace.`,
 		} {
 			if !strings.Contains(body, content) {
 				t.Errorf("%s missing %q", mode, content)
 			}
 		}
-		if strings.Contains(body, "make setup") {
-			t.Errorf("%s still shows the setup steps", mode)
+		// Settings links belong to the tenant owner's Applications page.
+		if strings.Contains(body, "admin/providers") {
+			t.Errorf("%s shows settings links on the home page", mode)
 		}
 	}
-	if fmt.Sprint(args) != fmt.Sprint([]any{httpTenantID, "demo", "main", true}) {
+	if fmt.Sprint(args) != fmt.Sprint([]any{httpTenantID, "demo", "", false}) {
 		t.Errorf("launcher asked with %v", args)
 	}
 }
 
 func TestLauncherSettingsOnlyForTenantOwners(t *testing.T) {
-	var args []any
-	handler := launcherHandler(t, "member", fakeDirectory{launches: sampleLaunches[:1], launchArgs: &args})
-	rec := request(t, handler, http.MethodGet, "http://demo.localhost/o/main/", nil, session())
-	if rec.Code != http.StatusOK || len(args) != 4 || args[3] != false {
-		t.Fatalf("status=%d args=%v", rec.Code, args)
+	owner := launcherHandler(t, "owner", fakeDirectory{launches: sampleLaunches})
+	rec := request(t, owner, http.MethodGet, "http://demo.localhost/admin/applications", nil, session())
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `href="https://demo.xolo.example.com/orgs/main/admin/providers"`) || !strings.Contains(rec.Body.String(), "Settings for Main") {
+		t.Fatalf("owner status=%d", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), `aria-labelledby="launcher-title"`) || strings.Contains(rec.Body.String(), "Settings:") {
-		t.Fatalf("member view = %s", rec.Body)
+	member := launcherHandler(t, "member", fakeDirectory{launches: sampleLaunches})
+	if rec := request(t, member, http.MethodGet, "http://demo.localhost/admin/applications", nil, session()); rec.Code != http.StatusForbidden {
+		t.Fatalf("member status=%d", rec.Code)
 	}
 }
 
-func TestOrganizationPageKeepsSetupStepsWithoutApplications(t *testing.T) {
-	rec := request(t, launcherHandler(t, "owner", nil), http.MethodGet, "http://demo.localhost/o/main/", nil, session())
-	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "launcher-title") || !strings.Contains(rec.Body.String(), "make setup") {
+func TestHomeWithoutDeclaredApplications(t *testing.T) {
+	rec := request(t, launcherHandler(t, "member", nil), http.MethodGet, "http://demo.localhost/", nil, session())
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "No applications yet") {
 		t.Fatalf("status=%d", rec.Code)
 	}
 }
 
-func TestLauncherReadFailureKeepsTheOrganizationPage(t *testing.T) {
-	rec := request(t, launcherHandler(t, "owner", fakeDirectory{launchError: errors.New("database down")}), http.MethodGet, "http://demo.localhost/o/main/", nil, session())
+func TestLauncherReadFailureKeepsTheHomePage(t *testing.T) {
+	rec := request(t, launcherHandler(t, "member", fakeDirectory{launchError: errors.New("database down")}), http.MethodGet, "http://demo.localhost/", nil, session())
 	body := rec.Body.String()
-	if rec.Code != http.StatusOK || strings.Contains(body, "database down") || !strings.Contains(body, "Applications are unavailable right now.") ||
-		strings.Contains(body, "make setup") || strings.Contains(body, "Set up your application") || strings.Contains(body, "Install the pinned tools") {
+	if rec.Code != http.StatusOK || strings.Contains(body, "database down") || !strings.Contains(body, "Applications are unavailable right now.") {
 		t.Fatalf("status=%d body=%s", rec.Code, body)
 	}
 }
 
 func TestFailedFirstSyncDoesNotAskToWait(t *testing.T) {
 	failed := []appsyncdomain.Launch{{AppID: "xolo", Name: "Xolo", Status: appsyncdomain.TenantAppStatus{State: appsyncdomain.SyncError, ErrorCode: "conflict"}}}
-	rec := request(t, launcherHandler(t, "owner", fakeDirectory{launches: failed}), http.MethodGet, "http://demo.localhost/o/main/", nil, session())
+	rec := request(t, launcherHandler(t, "member", fakeDirectory{launches: failed}), http.MethodGet, "http://demo.localhost/", nil, session())
 	body := rec.Body.String()
-	if !strings.Contains(body, ">error conflict<") || !strings.Contains(body, "Setup failed in this application.") || strings.Contains(body, "Reload in a few seconds") {
+	if !strings.Contains(body, "Error conflict") || !strings.Contains(body, "Xolo could not be set up for this workspace.") || strings.Contains(body, "Reload in a few seconds") {
 		t.Fatalf("body = %s", body)
 	}
 }
 
 func TestSyncedButUnobservedApplicationOpensAsPending(t *testing.T) {
 	launches := []appsyncdomain.Launch{{AppID: "chat", Name: "Chat", URL: "https://demo.chat.example.com/", Status: appsyncdomain.TenantAppStatus{State: appsyncdomain.SyncSynced}}}
-	body := request(t, launcherHandler(t, "member", fakeDirectory{launches: launches}), http.MethodGet, "http://demo.localhost/o/main/", nil, session()).Body.String()
-	if !strings.Contains(body, ">pending<") || !strings.Contains(body, `href="https://demo.chat.example.com/"`) || strings.Contains(body, ">ready<") {
+	body := request(t, launcherHandler(t, "member", fakeDirectory{launches: launches}), http.MethodGet, "http://demo.localhost/", nil, session()).Body.String()
+	if !strings.Contains(body, "Pending") || !strings.Contains(body, `href="https://demo.chat.example.com/"`) || strings.Contains(body, "> Ready") {
 		t.Fatalf("body = %s", body)
 	}
 }
 
 func TestDriftingApplicationShowsUpdating(t *testing.T) {
 	launches := []appsyncdomain.Launch{{AppID: "chat", Name: "Chat", URL: "https://demo.chat.example.com/", Status: appsyncdomain.TenantAppStatus{State: appsyncdomain.SyncSynced, Ready: true, Drift: true}}}
-	body := request(t, launcherHandler(t, "member", fakeDirectory{launches: launches}), http.MethodGet, "http://demo.localhost/o/main/", nil, session()).Body.String()
-	if !strings.Contains(body, ">updating<") || strings.Contains(body, ">ready<") {
+	body := request(t, launcherHandler(t, "member", fakeDirectory{launches: launches}), http.MethodGet, "http://demo.localhost/", nil, session()).Body.String()
+	if !strings.Contains(body, "Updating") {
 		t.Fatalf("body = %s", body)
 	}
 }

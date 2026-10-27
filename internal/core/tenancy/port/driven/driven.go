@@ -13,7 +13,7 @@ type Store interface {
 	EnsureOrganization(context.Context, domain.ProvisioningActor, domain.Organization, *domain.WriteCondition) (domain.Organization, error)
 	EnsureOrganizationMembership(context.Context, domain.ProvisioningActor, domain.OrganizationMembership, *domain.WriteCondition) (domain.OrganizationMembership, error)
 	ResolveActiveTenantByHostname(context.Context, string) (domain.Tenant, error)
-	ListAccessibleOrganizations(context.Context, string, string) ([]domain.Organization, error)
+	ListAccessibleOrganizations(context.Context, string, string) ([]domain.OrganizationAccess, error)
 	ResolveAccessibleOrganization(context.Context, string, string, string) (domain.OrganizationAccess, error)
 
 	// Tenant-scoped reads for the console. They return metadata only: no
@@ -23,6 +23,18 @@ type Store interface {
 	ListTenantAccounts(context.Context, string) ([]domain.Account, error)
 	ListOrganizationMembers(context.Context, string, string) ([]domain.OrganizationMember, error)
 	ListEvents(context.Context, string, int) ([]domain.Event, error)
+	// ListTenantMemberships returns every organization membership of the
+	// tenant: who holds which role where, for the access review.
+	ListTenantMemberships(context.Context, string) ([]domain.OrganizationMembership, error)
+	// ListAccountTeams returns the team memberships of one account.
+	ListAccountTeams(context.Context, string, string) ([]domain.AccountTeam, error)
+	// ListOrganizationOwners names the active owners of one organization.
+	ListOrganizationOwners(context.Context, string, string) ([]domain.Person, error)
+	// ListOrganizationEvents returns the audit records about one organization,
+	// its memberships, its teams, and their memberships, newest first.
+	ListOrganizationEvents(context.Context, string, string, int) ([]domain.Event, error)
+	// FindAccountByEmail matches one normalized address exactly.
+	FindAccountByEmail(context.Context, string, string) (domain.Account, error)
 
 	// Mutations. Each writes its audit records in the same transaction as the
 	// change, so an applied change can never lack its record, and each enforces
@@ -32,4 +44,8 @@ type Store interface {
 	SetOrganizationMembership(context.Context, domain.Actor, domain.MembershipChange) (domain.OrganizationMembership, error)
 	SetAccountStatus(context.Context, domain.Actor, string, domain.Status) (domain.Account, error)
 	SetAccountTenantRole(context.Context, domain.Actor, string, domain.TenantRole) (domain.Account, error)
+	// RequeueAccessEmail queues the account's access email again when
+	// domain.CanRequeueAccessEmail allows it, else returns ErrConflict. It is
+	// not audited, unlike the mutations above.
+	RequeueAccessEmail(context.Context, domain.Actor, string) error
 }

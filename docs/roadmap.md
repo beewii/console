@@ -258,6 +258,10 @@ application, sync errors, health and readable settings, without any content.
   guarantee is enforced where values leave the App Covenant adapter, and the
   page tests render exactly those values.
 
+Superseded in the console shells slice: the page keeps the tenant's
+identity and provisioning and no longer renders member counts or support
+reads, which the administrator shell must not show.
+
 ## Slice 6: resilience (0.5 day)
 
 Outcome: proof of the out-of-band argument without a demo stack.
@@ -287,6 +291,32 @@ Outcome: proof of the out-of-band argument without a demo stack.
 | 4 Observation | 2 | 2 |
 | 5 Support view | 1 | 1.5 |
 | 6 Resilience | 2 | 0.5 |
+| 7 Console shells | 0-6 | - |
+
+## Slice 7: console shells
+
+Outcome: the two shells of the design "BeeWii Console - UX des deux shells"
+(canvas v3), on the BeeWii design system and shadcn-templ v2 beta.15.
+
+- User shell on tenant hosts: a full-screen home (launcher, a queue of what
+  the role should handle, the viewer's access), then a collapsible sidebar
+  with the Workspace group (overview, people, person page, Add people, bulk
+  actions, organizations, access review, activity in sentences,
+  applications), the Organization group (overview, members with inline roles
+  and Undo, member panel, add member by exact address, teams, activity), and
+  You (Your access, profile). Ctrl K searches pages, actions, and the people
+  the viewer manages. "Workspace" names the tenant in this shell.
+- Administrator shell under `/platform`: Operations (queue, application
+  health, tenants by state), Tenants (views, search, pages), a tenant page
+  with lifecycle, provisioning (polled while it settles), domains, and
+  activity, a creation form with a live address check, a typed confirmation
+  to suspend, and a page per application.
+- New reads and writes: access email state per account and its resend for a
+  tenant owner and for the platform (not audited: an account event is
+  published to applications as a member change), tenant memberships, a
+  person's teams, organization owners by name, organization activity, the
+  exact address lookup, tenant creation time, domains, platform activity, and
+  the address check. No migration.
 
 ## Deviations from repository rules (to document when implemented)
 

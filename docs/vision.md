@@ -47,9 +47,13 @@ it already has. On restart the console catches up from its own change feed.
   records, per tenant, the last event type and time without payload contents.
   It flags drift between desired and effective state. A tenant is ready when
   every application has synced and observed it.
-- Support view: a platform administrator opens a tenant and sees its state in
-  each application, sync errors, health, and readable settings such as quotas.
-  No conversation, prompt, file or consumption is readable.
+- Tenant page: a platform administrator opens a tenant and sees its identity,
+  domains, lifecycle, and provisioning in each application (sync, observation,
+  drift, errors, service bindings). The administrator shell shows
+  administrative and technical metadata only: no member, member count,
+  organization, quota, budget, or content of a tenant. The support reads
+  (`CONSOLE_APP_<ID>_SUPPORT_READS`) are still read by the core but no longer
+  rendered; they are kept for a future support mode under its own control.
 
 ## Invariants
 

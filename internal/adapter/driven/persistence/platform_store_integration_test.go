@@ -312,9 +312,10 @@ func TestPlatformStoreCreateTenantBootstrapsHomeOrganization(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list initial owner organizations: %v", err)
 	}
-	if len(organizations) != 1 || organizations[0].ID != organizationID ||
-		organizations[0].Slug != platformdomain.InitialOrganizationSlug ||
-		organizations[0].Name != platformdomain.InitialOrganizationName {
+	if len(organizations) != 1 || organizations[0].Organization.ID != organizationID ||
+		organizations[0].Organization.Slug != platformdomain.InitialOrganizationSlug ||
+		organizations[0].Organization.Name != platformdomain.InitialOrganizationName ||
+		organizations[0].Role != tenantdomain.OrganizationRoleOwner {
 		t.Fatalf("accessible organizations=%+v", organizations)
 	}
 	access, err := NewTenancyStore(store.pool).ResolveAccessibleOrganization(

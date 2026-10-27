@@ -25,6 +25,9 @@
 // configuration accepts but the resolver rejects is a startup that looks
 // healthy and serves nothing. Keep this the only core dependency here; anything
 // beyond validation helpers belongs in an adapter.
+//
+// DefaultLocale must name a catalog of internal/i18n by its canonical tag; it
+// is the language of last resort for pages and the language of access emails.
 // Apps lists declared application IDs; Load reads each one's
 // CONSOLE_APP_<ID>_* variables into Applications with the same parser,
 // because their names are only known at runtime. Declared applications need

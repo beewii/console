@@ -1,8 +1,6 @@
 package httpadapter
 
 import (
-	"strconv"
-
 	"github.com/axadrn/shadcn-templ/v2/components/alertdialog"
 	"github.com/axadrn/shadcn-templ/v2/components/button"
 	"github.com/axadrn/shadcn-templ/v2/components/icon"
@@ -15,27 +13,27 @@ import (
 
 templ readOnlyNotice() {
 	@ui.Notice("warning") {
-		An external control plane owns these records in this deployment, so they are read-only here. Make changes where they are managed.
+		{ t(ctx, "workspace.read_only") }
 	}
 }
 
 templ overviewMain(state overviewState) {
-	@pageHeader("Overview", "What needs you in this workspace, and where things stand.")
+	@pageHeader(t(ctx, "nav.overview"), t(ctx, "overview.lead"))
 	<div class="grid gap-3 sm:grid-cols-3">
 		if state.ShowPeople {
-			@ui.Stat("People", state.People, "active accounts", "/admin/accounts")
+			@ui.Stat(t(ctx, "nav.people"), state.People, t(ctx, "overview.stat.people_detail"), "/admin/accounts")
 		}
-		@ui.Stat("Organizations", state.Organizations, "active", "/admin/organizations")
-		@ui.Stat("Applications ready", state.AppsReady, "of "+strconv.Itoa(state.AppsTotal)+" declared", "/admin/applications")
+		@ui.Stat(t(ctx, "nav.organizations"), state.Organizations, t(ctx, "overview.stat.organizations_detail"), "/admin/organizations")
+		@ui.Stat(t(ctx, "overview.stat.apps"), state.AppsReady, t(ctx, "overview.stat.apps_detail", state.AppsTotal), "/admin/applications")
 	</div>
 	<div class="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
 		<section aria-labelledby="queue-title">
-			<h2 id="queue-title" class="mb-3 text-base font-semibold">To handle</h2>
-			@ui.AttentionList(state.Signals, "Nothing needs your attention.")
+			<h2 id="queue-title" class="mb-3 text-base font-semibold">{ t(ctx, "attention.heading") }</h2>
+			@ui.AttentionList(state.Signals, t(ctx, "attention.empty"))
 		</section>
 		<div class="grid content-start gap-6">
 			if state.ShowPeople {
-				@ui.Section("owners-title", "Workspace owners") {
+				@ui.Section("owners-title", t(ctx, "overview.owners")) {
 					<ul class="grid gap-2">
 						for _, owner := range state.Owners {
 							<li class="flex items-center gap-2 text-sm">
@@ -47,9 +45,9 @@ templ overviewMain(state overviewState) {
 				}
 			}
 			if state.ShowActivity {
-				@ui.Section("recent-title", "Recent activity") {
-					@activityFeed(state.Activity, "No activity yet.")
-					<p class="mt-3 text-sm"><a href="/admin/audit" class="font-medium underline underline-offset-4">All activity</a></p>
+				@ui.Section("recent-title", t(ctx, "overview.recent")) {
+					@activityFeed(state.Activity, t(ctx, "overview.no_activity"))
+					<p class="mt-3 text-sm"><a href="/admin/audit" class="font-medium underline underline-offset-4">{ t(ctx, "overview.all_activity") }</a></p>
 				}
 			}
 		</div>
@@ -60,7 +58,7 @@ templ peopleNotice(notice string) {
 	switch notice {
 		case "created":
 			@ui.Notice("success") {
-				Account created. The access email is on its way.
+				{ t(ctx, "people.notice.created") }
 			}
 	}
 }
@@ -69,11 +67,11 @@ templ peopleNotice(notice string) {
 // selection bar shows while any is checked and counts them with a CSS
 // counter, so selection needs no script.
 templ peopleMain(state peopleState) {
-	@pageHeader("People", strconv.Itoa(state.Total)+" accounts in this workspace. Addresses and sign-in state only; what people do in applications stays there.") {
+	@pageHeader(t(ctx, "nav.people"), t(ctx, "people.lead", state.Total)) {
 		if state.Writable {
 			@button.Button(button.Props{Href: "/admin/accounts/new"}) {
 				@icon.Plus()
-				Add people
+				{ t(ctx, "search.action.add_people") }
 			}
 		}
 	}
@@ -82,19 +80,19 @@ templ peopleMain(state peopleState) {
 		@readOnlyNotice()
 	}
 	<form method="get" action="/admin/accounts" class="mb-4 flex flex-wrap items-center gap-2">
-		<label for="people-search" class="sr-only">Search people</label>
-		@input.Input(input.Props{ID: "people-search", Type: "search", Name: "q", Value: state.Query, Placeholder: "Search by name or email", Class: "w-full sm:w-64"})
+		<label for="people-search" class="sr-only">{ t(ctx, "people.search_label") }</label>
+		@input.Input(input.Props{ID: "people-search", Type: "search", Name: "q", Value: state.Query, Placeholder: t(ctx, "people.search_placeholder"), Class: "w-full sm:w-64"})
 		if state.Status != "" {
 			<input type="hidden" name="status" value={ state.Status }/>
 		}
-		<nav aria-label="Filter people" class="flex flex-wrap gap-1">
+		<nav aria-label={ t(ctx, "people.filter_label") } class="flex flex-wrap gap-1">
 			for _, filter := range peopleFilters {
-				<a href={ templ.SafeURL(peopleHref(filter.Key, state.Query)) } aria-current={ currentAttr(filter.Key == state.Status) } class={ "inline-flex h-8 items-center rounded-full border px-3 text-sm", templ.KV("bw-veil-brand", filter.Key == state.Status), templ.KV("bg-background hover:bg-hover", filter.Key != state.Status) }>{ filter.Label }</a>
+				<a href={ templ.SafeURL(peopleHref(filter.Key, state.Query)) } aria-current={ currentAttr(filter.Key == state.Status) } class={ "inline-flex h-8 items-center rounded-full border px-3 text-sm", templ.KV("bw-veil-brand", filter.Key == state.Status), templ.KV("bg-background hover:bg-hover", filter.Key != state.Status) }>{ t(ctx, filter.Label) }</a>
 			}
 		</nav>
 	</form>
 	if len(state.Rows) == 0 {
-		@ui.EmptyState("No one matches", "Change the search or the filter to see more people.")
+		@ui.EmptyState(t(ctx, "people.no_match"), t(ctx, "people.empty.description"))
 	} else {
 		<form id="people-bulk" method="post" action="/admin/accounts/bulk" hx-boost="false" class="group/bulk [counter-reset:selected]">
 			<div class="overflow-x-auto rounded-xl border bg-card">
@@ -102,12 +100,12 @@ templ peopleMain(state peopleState) {
 					<thead class="border-b text-muted-foreground">
 						<tr>
 							if state.Writable {
-								<th scope="col" class="w-10 px-4 py-2"><span class="sr-only">Select</span></th>
+								<th scope="col" class="w-10 px-4 py-2"><span class="sr-only">{ t(ctx, "people.col.select") }</span></th>
 							}
-							<th scope="col" class="px-4 py-2 font-medium">Person</th>
-							<th scope="col" class="px-4 py-2 font-medium">Organizations</th>
-							<th scope="col" class="px-4 py-2 font-medium">Workspace role</th>
-							<th scope="col" class="px-4 py-2 font-medium">Sign-in</th>
+							<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "people.col.person") }</th>
+							<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "nav.organizations") }</th>
+							<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "field.workspace_role") }</th>
+							<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "people.sign_in") }</th>
 						</tr>
 					</thead>
 					<tbody class="divide-y">
@@ -115,7 +113,7 @@ templ peopleMain(state peopleState) {
 							<tr class="h-14 hover:bg-hover">
 								if state.Writable {
 									<td class="px-4">
-										<input type="checkbox" name="user_id" value={ row.Account.UserID } aria-label={ "Select " + accountName(row.Account) } class="size-4 accent-brand [&:checked]:[counter-increment:selected]"/>
+										<input type="checkbox" name="user_id" value={ row.Account.UserID } aria-label={ t(ctx, "people.select_person", accountName(row.Account)) } class="size-4 accent-brand [&:checked]:[counter-increment:selected]"/>
 									</td>
 								}
 								<td class="px-4">
@@ -138,9 +136,9 @@ templ peopleMain(state peopleState) {
 								</td>
 								<td class="px-4">
 									if row.Account.TenantRole == tenantdomain.TenantRoleOwner {
-										Owner
+										{ t(ctx, "role_label.owner") }
 									} else {
-										Member
+										{ t(ctx, "role_label.member") }
 									}
 								</td>
 								<td class="px-4">
@@ -152,16 +150,16 @@ templ peopleMain(state peopleState) {
 				</table>
 			</div>
 			if state.Writable {
-				<div class="bw-selection-bar hidden group-has-[input[name=user_id]:checked]/bulk:flex" role="region" aria-label="Selected people">
-					<span class="whitespace-nowrap pl-1 text-sm font-medium after:content-[counter(selected)_'_selected']" aria-hidden="true"></span>
-					<label for="bulk-action" class="sr-only">Action for the selected people</label>
+				<div class="bw-selection-bar hidden group-has-[input[name=user_id]:checked]/bulk:flex" role="region" aria-label={ t(ctx, "people.selection.label") }>
+					<span class="whitespace-nowrap pl-1 text-sm font-medium after:content-[counter(selected)_attr(data-suffix)]" data-suffix={ t(ctx, "people.selection.suffix") } aria-hidden="true"></span>
+					<label for="bulk-action" class="sr-only">{ t(ctx, "people.selection.action_label") }</label>
 					<select id="bulk-action" name="action" class="h-8 rounded-md border border-primary-foreground/30 bg-primary px-2 text-sm text-primary-foreground">
 						for _, key := range []string{"suspend", "reactivate", "make-member", "make-owner"} {
-							<option value={ key }>{ bulkActions[key] }</option>
+							<option value={ key }>{ t(ctx, bulkActions[key]) }</option>
 						}
 					</select>
-					<button type="submit" class="h-8 rounded-md bg-primary-foreground px-3 text-sm font-medium text-primary hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Apply</button>
-					<button type="reset" class="ml-auto h-8 rounded-md px-3 text-sm hover:bg-primary-foreground/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Clear</button>
+					<button type="submit" class="h-8 rounded-md bg-primary-foreground px-3 text-sm font-medium text-primary hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{ t(ctx, "people.selection.apply") }</button>
+					<button type="reset" class="ml-auto h-8 rounded-md px-3 text-sm hover:bg-primary-foreground/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{ t(ctx, "people.selection.clear") }</button>
 				</div>
 			}
 		</form>
@@ -169,9 +167,9 @@ templ peopleMain(state peopleState) {
 }
 
 templ bulkResultMain(label string, results []bulkResult) {
-	@pageHeader(label, "Each person was changed on their own; a refusal leaves the others unaffected.")
+	@pageHeader(label, t(ctx, "bulk.lead"))
 	@resultList(results)
-	<p class="mt-6"><a href="/admin/accounts" class="text-sm font-medium underline underline-offset-4">Back to People</a></p>
+	<p class="mt-6"><a href="/admin/accounts" class="text-sm font-medium underline underline-offset-4">{ t(ctx, "bulk.back") }</a></p>
 }
 
 templ resultList(results []bulkResult) {
@@ -179,9 +177,9 @@ templ resultList(results []bulkResult) {
 		for _, result := range results {
 			<li class="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
 				if result.OK {
-					@icon.CircleCheck(icon.Props{Size: 16, Class: "text-success", Attributes: templ.Attributes{"aria-label": "Done"}})
+					@icon.CircleCheck(icon.Props{Size: 16, Class: "text-success", Attributes: templ.Attributes{"aria-label": t(ctx, "bulk.done")}})
 				} else {
-					@icon.CircleAlert(icon.Props{Size: 16, Class: "text-destructive", Attributes: templ.Attributes{"aria-label": "Not done"}})
+					@icon.CircleAlert(icon.Props{Size: 16, Class: "text-destructive", Attributes: templ.Attributes{"aria-label": t(ctx, "bulk.not_done")}})
 				}
 				<span class="font-medium">{ result.Name }</span>
 				<span class="text-muted-foreground">{ result.Outcome }</span>
@@ -208,12 +206,12 @@ templ personMain(state personState) {
 					if state.Account.TenantRole == tenantdomain.TenantRoleOwner {
 						<input type="hidden" name="tenant_role" value="member"/>
 						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
-							Remove workspace owner
+							{ t(ctx, "person.remove_owner") }
 						}
 					} else {
 						<input type="hidden" name="tenant_role" value="owner"/>
 						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
-							Make workspace owner
+							{ t(ctx, "bulk.make_owner") }
 						}
 					}
 				</form>
@@ -224,7 +222,7 @@ templ personMain(state personState) {
 						<input type="hidden" name="return" value={ "/admin/accounts/" + state.Account.UserID }/>
 						<input type="hidden" name="status" value="active"/>
 						@button.Button(button.Props{Type: button.TypeSubmit}) {
-							Reactivate account
+							{ t(ctx, "person.reactivate") }
 						}
 					</form>
 				}
@@ -233,15 +231,15 @@ templ personMain(state personState) {
 	</div>
 	if state.Notice == "email-requeued" {
 		@ui.Notice("success") {
-			The access email is queued again.
+			{ t(ctx, "person.notice.requeued") }
 		}
 	}
 	<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
 		<div class="grid content-start gap-6">
 			if state.ShowOrgAccess {
-				@ui.Section("access-title", "Access") {
+				@ui.Section("access-title", t(ctx, "person.access")) {
 					if len(state.Orgs) == 0 {
-						<p class="text-sm text-muted-foreground">Not a member of any organization, so no application opens for this person.</p>
+						<p class="text-sm text-muted-foreground">{ t(ctx, "person.no_organization") }</p>
 					} else {
 						<ul class="divide-y">
 							for _, org := range state.Orgs {
@@ -249,10 +247,10 @@ templ personMain(state personState) {
 									<p class="flex items-center gap-2 text-sm">
 										@ui.OrgTile(org.Name)
 										<span class="font-medium">{ org.Name }</span>
-										<span class="text-muted-foreground">{ org.Role }</span>
+										<span class="text-muted-foreground">{ t(ctx, "role."+org.Role) }</span>
 									</p>
 									if teams := teamsIn(state.Teams, org.Slug); len(teams) > 0 {
-										<p class="mt-1 pl-7 text-xs text-muted-foreground">Teams: { teams }</p>
+										<p class="mt-1 pl-7 text-xs text-muted-foreground">{ t(ctx, "person.teams", teams) }</p>
 									}
 								</li>
 							}
@@ -261,27 +259,27 @@ templ personMain(state personState) {
 				}
 			}
 			if state.ShowActivity {
-				@ui.Section("person-activity-title", "Activity") {
-					@activityFeed(state.Activity, "No recorded change concerns this person yet.")
+				@ui.Section("person-activity-title", t(ctx, "nav.activity")) {
+					@activityFeed(state.Activity, t(ctx, "person.activity_empty"))
 				}
 			}
 		</div>
 		<div class="grid content-start gap-6">
-			@ui.Section("signin-title", "Sign-in") {
+			@ui.Section("signin-title", t(ctx, "people.sign_in")) {
 				<dl class="grid gap-3 text-sm">
-					<div><dt class="text-muted-foreground">Workspace role</dt><dd class="font-medium">{ workspaceRole(state.Account.TenantRole) }</dd></div>
-					<div><dt class="text-muted-foreground">First sign-in</dt><dd>@ui.StatusBadge(signInLabel(state.Account))</dd></div>
-					<div><dt class="text-muted-foreground">Access email</dt><dd>@ui.StatusBadge(state.Account.AccessEmail)</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "field.workspace_role") }</dt><dd class="font-medium">{ workspaceRole(ctx, state.Account.TenantRole) }</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "person.first_sign_in") }</dt><dd>@ui.StatusBadge(signInLabel(state.Account))</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "person.access_email") }</dt><dd>@ui.StatusBadge(state.Account.AccessEmail)</dd></div>
 				</dl>
 				if state.CanResend {
 					<form method="post" action={ templ.SafeURL("/admin/accounts/" + state.Account.UserID + "/access-email") } hx-boost="false" class="mt-4">
 						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
 							@icon.Mail()
-							Resend access email
+							{ t(ctx, "person.resend") }
 						}
 					</form>
 				}
-				<p class="mt-4 text-xs text-muted-foreground">Name, password, and two-factor settings are managed by the identity provider.</p>
+				<p class="mt-4 text-xs text-muted-foreground">{ t(ctx, "person.provider_note") }</p>
 			}
 		</div>
 	</div>
@@ -293,7 +291,7 @@ templ suspendPersonDialog(state personState) {
 	{{ name := accountName(state.Account) }}
 	@alertdialog.AlertDialog(alertdialog.Props{ID: "suspend-person"}) {
 		@button.Button(button.Props{Variant: button.VariantDestructive, Attributes: alertdialog.Trigger(ctx)}) {
-			Suspend account
+			{ t(ctx, "person.suspend.button") }
 		}
 		@alertdialog.Content() {
 			<form method="post" action={ templ.SafeURL("/admin/accounts/" + state.Account.UserID + "/status") } hx-boost="false">
@@ -301,28 +299,28 @@ templ suspendPersonDialog(state personState) {
 				<input type="hidden" name="status" value="suspended"/>
 				@alertdialog.Header() {
 					@alertdialog.Title() {
-						Suspend { name }?
+						{ t(ctx, "person.suspend.title", name) }
 					}
 					@alertdialog.Description() {
-						{ name } can no longer sign in to this workspace. Every application receives the suspension; nothing is deleted, and you can reactivate the account later.
+						{ t(ctx, "person.suspend.description", name) }
 					}
 				}
 				if len(state.Orgs) > 0 || len(state.Teams) > 0 {
 					<ul class="my-4 grid gap-1 rounded-lg border bg-surface p-3 text-sm">
 						for _, org := range state.Orgs {
-							<li>Loses access to { org.Name } ({ org.Role })</li>
+							<li>{ t(ctx, "person.suspend.loses", org.Name, t(ctx, "role."+org.Role)) }</li>
 						}
 						for _, team := range state.Teams {
-							<li>Leaves the team { team.TeamName } in { team.OrganizationName }</li>
+							<li>{ t(ctx, "person.suspend.leaves", team.TeamName, team.OrganizationName) }</li>
 						}
 					</ul>
 				}
 				@alertdialog.Footer() {
 					@alertdialog.Cancel() {
-						Cancel
+						{ t(ctx, "workspace.cancel") }
 					}
 					@alertdialog.Action(alertdialog.ActionProps{Variant: button.VariantDestructive, Attributes: templ.Attributes{"type": "submit"}}) {
-						Suspend account
+						{ t(ctx, "person.suspend.button") }
 					}
 				}
 			</form>
@@ -331,31 +329,31 @@ templ suspendPersonDialog(state personState) {
 }
 
 templ addPeopleMain(state addPeopleState) {
-	@pageHeader("Add people", "Paste addresses, choose their access, review, then add. Each new person receives an email with a link to sign in.")
+	@pageHeader(t(ctx, "search.action.add_people"), t(ctx, "add_people.lead"))
 	if state.Results != nil {
 		@resultList(state.Results)
 		<p class="mt-6 flex flex-wrap gap-4 text-sm">
-			<a href="/admin/accounts" class="font-medium underline underline-offset-4">Back to People</a>
-			<a href="/admin/accounts/new" class="font-medium underline underline-offset-4">Add more people</a>
+			<a href="/admin/accounts" class="font-medium underline underline-offset-4">{ t(ctx, "bulk.back") }</a>
+			<a href="/admin/accounts/new" class="font-medium underline underline-offset-4">{ t(ctx, "add_people.more") }</a>
 		</p>
 	} else {
 		<form method="post" action="/admin/accounts/new" hx-boost="false" class="grid max-w-[720px] gap-6">
 			<fieldset class="grid gap-2">
-				<legend class="mb-1 text-sm font-semibold">1. Addresses</legend>
-				<label for="emails" class="text-sm text-muted-foreground">One address per line, or separated by commas.</label>
+				<legend class="mb-1 text-sm font-semibold">{ t(ctx, "add_people.step.addresses") }</legend>
+				<label for="emails" class="text-sm text-muted-foreground">{ t(ctx, "add_people.addresses_help") }</label>
 				@textarea.Textarea(textarea.Props{ID: "emails", Name: "emails", Value: state.Emails, Rows: 5, Placeholder: "ada@example.com"})
 				if state.Review != nil && len(state.Review.Invalid) > 0 {
-					<p role="alert" class="text-sm text-destructive">Not valid addresses: { joinComma(state.Review.Invalid) }</p>
+					<p role="alert" class="text-sm text-destructive">{ t(ctx, "add_people.invalid", joinComma(state.Review.Invalid)) }</p>
 				}
 			</fieldset>
 			<fieldset class="grid gap-2">
-				<legend class="mb-1 text-sm font-semibold">2. Access</legend>
+				<legend class="mb-1 text-sm font-semibold">{ t(ctx, "add_people.step.access") }</legend>
 				<div class="flex flex-wrap gap-4 text-sm">
-					<label class="flex items-center gap-2"><input type="radio" name="tenant_role" value="member" checked?={ state.Role != "owner" } class="accent-brand"/> Workspace member</label>
-					<label class="flex items-center gap-2"><input type="radio" name="tenant_role" value="owner" checked?={ state.Role == "owner" } class="accent-brand"/> Workspace owner</label>
+					<label class="flex items-center gap-2"><input type="radio" name="tenant_role" value="member" checked?={ state.Role != "owner" } class="accent-brand"/> { t(ctx, "workspace_role.member") }</label>
+					<label class="flex items-center gap-2"><input type="radio" name="tenant_role" value="owner" checked?={ state.Role == "owner" } class="accent-brand"/> { t(ctx, "workspace_role.owner") }</label>
 				</div>
 				if state.MembershipsWritable && len(state.Organizations) > 0 {
-					<p class="mt-2 text-sm text-muted-foreground">Organizations to join. People who already belong to one keep their role there; a suspended membership is reactivated with the role chosen here.</p>
+					<p class="mt-2 text-sm text-muted-foreground">{ t(ctx, "add_people.organizations_help") }</p>
 					<ul class="grid gap-2">
 						for _, organization := range state.Organizations {
 							{{ role, selected := state.Selected[organization.Slug] }}
@@ -365,16 +363,16 @@ templ addPeopleMain(state addPeopleState) {
 									@ui.OrgTile(organization.Name)
 									{ organization.Name }
 								</label>
-								<label for={ "role-" + organization.Slug } class="sr-only">Role in { organization.Name }</label>
+								<label for={ "role-" + organization.Slug } class="sr-only">{ t(ctx, "add_people.role_in", organization.Name) }</label>
 								@nativeselect.NativeSelect(nativeselect.Props{ID: "role-" + organization.Slug, Name: "role_" + organization.Slug, Size: nativeselect.SizeSm}) {
 									@nativeselect.Option(nativeselect.OptionProps{Value: "member", Selected: role == "" || role == "member"}) {
-										Member
+										{ t(ctx, "role_label.member") }
 									}
 									@nativeselect.Option(nativeselect.OptionProps{Value: "admin", Selected: role == "admin"}) {
-										Admin
+										{ t(ctx, "role_label.admin") }
 									}
 									@nativeselect.Option(nativeselect.OptionProps{Value: "owner", Selected: role == "owner"}) {
-										Owner
+										{ t(ctx, "role_label.owner") }
 									}
 								}
 							</li>
@@ -384,21 +382,21 @@ templ addPeopleMain(state addPeopleState) {
 			</fieldset>
 			if state.Review != nil && len(state.Review.Invalid) == 0 && len(state.Review.New)+len(state.Review.Existing) > 0 {
 				<section aria-labelledby="review-title" class="grid gap-2 rounded-xl border bg-card p-4">
-					<h2 id="review-title" class="text-sm font-semibold">3. Review</h2>
-					<p class="text-sm">{ plural(len(state.Review.New), "new account", "new accounts") } will be created and receive an access email.</p>
+					<h2 id="review-title" class="text-sm font-semibold">{ t(ctx, "add_people.step.review") }</h2>
+					<p class="text-sm">{ t(ctx, "add_people.review.new", len(state.Review.New)) }</p>
 					if len(state.Review.Existing) > 0 {
-						<p class="text-sm">{ plural(len(state.Review.Existing), "address already has", "addresses already have") } an account: { joinComma(state.Review.Existing) }. They only join the selected organizations.</p>
+						<p class="text-sm">{ t(ctx, "add_people.review.existing", len(state.Review.Existing), joinComma(state.Review.Existing)) }</p>
 					}
 					if len(state.Selected) > 0 {
-						<p class="text-sm">Everyone joins { plural(len(state.Selected), "organization", "organizations") }.</p>
+						<p class="text-sm">{ t(ctx, "add_people.review.organizations", len(state.Selected)) }</p>
 					}
 					<input type="hidden" name="step" value="apply"/>
 					<div class="mt-2 flex flex-wrap gap-2">
 						@button.Button(button.Props{Type: button.TypeSubmit}) {
-							Add { plural(len(state.Review.New)+len(state.Review.Existing), "person", "people") }
+							{ t(ctx, "add_people.submit", len(state.Review.New)+len(state.Review.Existing)) }
 						}
 						@button.Button(button.Props{Href: "/admin/accounts/new", Variant: button.VariantGhost}) {
-							Start over
+							{ t(ctx, "add_people.start_over") }
 						}
 					</div>
 				</section>
@@ -406,7 +404,7 @@ templ addPeopleMain(state addPeopleState) {
 				<input type="hidden" name="step" value="review"/>
 				<div>
 					@button.Button(button.Props{Type: button.TypeSubmit}) {
-						Review
+						{ t(ctx, "add_people.review_button") }
 					}
 				</div>
 			}
@@ -415,17 +413,17 @@ templ addPeopleMain(state addPeopleState) {
 }
 
 templ organizationsMain(state organizationsPageState) {
-	@pageHeader("Organizations", "Each organization is a place with its own members and teams. Joining one to manage its teams is recorded in the activity.")
+	@pageHeader(t(ctx, "nav.organizations"), t(ctx, "organizations_page.lead"))
 	if state.Notice == "created" {
 		@ui.Notice("success") {
-			Organization created.
+			{ t(ctx, "organizations_page.notice.created") }
 		}
 	}
 	if !state.Writable {
 		@readOnlyNotice()
 	}
 	if len(state.Cards) == 0 {
-		@ui.EmptyState("No organization yet", "Create the first organization to give people access to applications.")
+		@ui.EmptyState(t(ctx, "organizations_page.empty.title"), t(ctx, "organizations_page.empty.description"))
 	} else {
 		<ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
 			for _, card := range state.Cards {
@@ -440,21 +438,21 @@ templ organizationsMain(state organizationsPageState) {
 							@ui.StatusBadge(string(card.Organization.Status))
 						}
 					</div>
-					<p class="text-sm text-muted-foreground">{ plural(card.Members, "member", "members") }, { plural(len(card.Owners), "owner", "owners") }, { plural(card.Admins, "admin", "admins") }</p>
+					<p class="text-sm text-muted-foreground">{ t(ctx, "organizations_page.counts", t(ctx, "count.members", card.Members), t(ctx, "count.owners", len(card.Owners)), t(ctx, "count.admins", card.Admins)) }</p>
 					if len(card.Owners) == 1 && card.Organization.Status == tenantdomain.StatusActive {
-						<p class="bw-veil-warning rounded-lg border px-2 py-1 text-xs">Single owner: { card.Owners[0] }</p>
+						<p class="bw-veil-warning rounded-lg border px-2 py-1 text-xs">{ t(ctx, "organizations_page.single_owner", card.Owners[0]) }</p>
 					}
 					if state.Writable && card.Organization.Status != tenantdomain.StatusDeleted {
 						<form method="post" action={ templ.SafeURL("/admin/organizations/" + card.Organization.Slug + "/status") } hx-boost="false" class="mt-auto">
 							if card.Organization.Status == tenantdomain.StatusActive {
 								<input type="hidden" name="status" value="suspended"/>
 								@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
-									Suspend
+									{ t(ctx, "bulk.suspend") }
 								}
 							} else {
 								<input type="hidden" name="status" value="active"/>
 								@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
-									Reactivate
+									{ t(ctx, "bulk.reactivate") }
 								}
 							}
 						</form>
@@ -465,18 +463,18 @@ templ organizationsMain(state organizationsPageState) {
 	}
 	if state.Writable {
 		<section aria-labelledby="create-org-title" class="mt-8 max-w-[720px] rounded-xl border bg-card p-4">
-			<h2 id="create-org-title" class="text-sm font-semibold">Create an organization</h2>
+			<h2 id="create-org-title" class="text-sm font-semibold">{ t(ctx, "organizations_page.create.title") }</h2>
 			<form method="post" action="/admin/organizations" hx-boost="false" class="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
 				<label class="grid gap-1 text-sm">
-					Name
+					{ t(ctx, "field.name") }
 					@input.Input(input.Props{Name: "name", Required: true, Attributes: templ.Attributes{"maxlength": "200"}})
 				</label>
 				<label class="grid gap-1 text-sm">
-					Address
+					{ t(ctx, "organizations_page.create.address") }
 					@input.Input(input.Props{Name: "slug", Required: true, Class: "font-mono", Attributes: templ.Attributes{"maxlength": "63", "pattern": "[a-z0-9]+(?:-[a-z0-9]+)*"}})
 				</label>
 				@button.Button(button.Props{Type: button.TypeSubmit}) {
-					Create
+					{ t(ctx, "organizations_page.create.submit") }
 				}
 			</form>
 		</section>
@@ -484,10 +482,10 @@ templ organizationsMain(state organizationsPageState) {
 }
 
 templ tenantOrganizationMain(state tenantOrganizationState) {
-	@pageHeader(state.Organization.Name, "Members of this organization. Its teams and applications open to its members only.") {
+	@pageHeader(state.Organization.Name, t(ctx, "tenant_org.lead")) {
 		if state.Joined {
 			@button.Button(button.Props{Href: "/o/" + state.Organization.Slug + "/overview", Variant: button.VariantOutline}) {
-				Open organization
+				{ t(ctx, "tenant_org.open") }
 			}
 		} else if state.Writable && state.Organization.Status == tenantdomain.StatusActive {
 			@joinAsOwner(state.Organization)
@@ -497,15 +495,15 @@ templ tenantOrganizationMain(state tenantOrganizationState) {
 		@readOnlyNotice()
 	}
 	if len(state.Members) == 0 {
-		@ui.EmptyState("No members", "Nobody belongs to this organization yet.")
+		@ui.EmptyState(t(ctx, "tenant_org.empty.title"), t(ctx, "tenant_org.empty.description"))
 	} else {
 		<div class="overflow-x-auto rounded-xl border bg-card">
 			<table class="w-full min-w-[560px] text-left text-sm">
 				<thead class="border-b text-muted-foreground">
 					<tr>
-						<th scope="col" class="px-4 py-2 font-medium">Member</th>
-						<th scope="col" class="px-4 py-2 font-medium">Role</th>
-						<th scope="col" class="px-4 py-2 font-medium">Status</th>
+						<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "tenant_org.col.member") }</th>
+						<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "tenant_org.col.role") }</th>
+						<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "tenant_org.col.status") }</th>
 					</tr>
 				</thead>
 				<tbody class="divide-y">
@@ -522,7 +520,7 @@ templ tenantOrganizationMain(state tenantOrganizationState) {
 									</span>
 								</span>
 							</td>
-							<td class="px-4 capitalize">{ string(member.Role) }</td>
+							<td class="px-4 capitalize">{ t(ctx, "role."+string(member.Role)) }</td>
 							<td class="px-4">
 								@ui.StatusBadge(string(member.Status))
 							</td>
@@ -538,7 +536,7 @@ templ tenantOrganizationMain(state tenantOrganizationState) {
 templ joinAsOwner(organization tenantdomain.Organization) {
 	@alertdialog.AlertDialog(alertdialog.Props{ID: "join-organization"}) {
 		@button.Button(button.Props{Attributes: alertdialog.Trigger(ctx)}) {
-			Join as owner
+			{ t(ctx, "tenant_org.join.button") }
 		}
 		@alertdialog.Content() {
 			<form method="post" action={ templ.SafeURL("/admin/organizations/" + organization.Slug + "/members") } hx-boost="false">
@@ -548,18 +546,18 @@ templ joinAsOwner(organization tenantdomain.Organization) {
 				<input type="hidden" name="return" value={ "/o/" + organization.Slug + "/overview" }/>
 				@alertdialog.Header() {
 					@alertdialog.Title() {
-						Join { organization.Name } as owner?
+						{ t(ctx, "tenant_org.join.title", organization.Name) }
 					}
 					@alertdialog.Description() {
-						You become an owner of { organization.Name } and can manage its members and teams. The activity records that you joined.
+						{ t(ctx, "tenant_org.join.description", organization.Name) }
 					}
 				}
 				@alertdialog.Footer() {
 					@alertdialog.Cancel() {
-						Cancel
+						{ t(ctx, "workspace.cancel") }
 					}
 					@alertdialog.Action(alertdialog.ActionProps{Attributes: templ.Attributes{"type": "submit"}}) {
-						Join as owner
+						{ t(ctx, "tenant_org.join.button") }
 					}
 				}
 			</form>
@@ -568,21 +566,21 @@ templ joinAsOwner(organization tenantdomain.Organization) {
 }
 
 templ accessReviewMain(state accessReviewState) {
-	@pageHeader("Access review", "Who holds which role in each organization. A dash means no access.")
-	<nav aria-label="Filter roles" class="mb-4 flex flex-wrap gap-1">
-		for _, filter := range []struct{ Key, Label string }{{"", "Everyone"}, {"owner", "Owners"}, {"admin", "Admins"}} {
-			<a href={ templ.SafeURL(accessHref(filter.Key)) } aria-current={ currentAttr(filter.Key == state.Filter) } class={ "inline-flex h-8 items-center rounded-full border px-3 text-sm", templ.KV("bw-veil-brand", filter.Key == state.Filter), templ.KV("bg-background hover:bg-hover", filter.Key != state.Filter) }>{ filter.Label }</a>
+	@pageHeader(t(ctx, "nav.access_review"), t(ctx, "access_review.lead"))
+	<nav aria-label={ t(ctx, "access_review.filter_label") } class="mb-4 flex flex-wrap gap-1">
+		for _, filter := range []struct{ Key, Label string }{{"", "access_review.filter.everyone"}, {"owner", "access_review.filter.owners"}, {"admin", "access_review.filter.admins"}} {
+			<a href={ templ.SafeURL(accessHref(filter.Key)) } aria-current={ currentAttr(filter.Key == state.Filter) } class={ "inline-flex h-8 items-center rounded-full border px-3 text-sm", templ.KV("bw-veil-brand", filter.Key == state.Filter), templ.KV("bg-background hover:bg-hover", filter.Key != state.Filter) }>{ t(ctx, filter.Label) }</a>
 		}
 	</nav>
 	if len(state.Rows) == 0 {
-		@ui.EmptyState("No one matches", "Nobody holds that role in any organization.")
+		@ui.EmptyState(t(ctx, "people.no_match"), t(ctx, "access_review.empty.description"))
 	} else {
 		<div class="overflow-x-auto rounded-xl border bg-card">
 			<table class="w-full text-left text-sm">
-				<caption class="sr-only">Roles by person and organization</caption>
+				<caption class="sr-only">{ t(ctx, "access_review.caption") }</caption>
 				<thead class="border-b text-muted-foreground">
 					<tr>
-						<th scope="col" class="sticky left-0 bg-card px-4 py-2 font-medium">Person</th>
+						<th scope="col" class="sticky left-0 bg-card px-4 py-2 font-medium">{ t(ctx, "people.col.person") }</th>
 						for _, organization := range state.Organizations {
 							<th scope="col" class="px-4 py-2 font-medium whitespace-nowrap">{ organization.Name }</th>
 						}
@@ -594,16 +592,16 @@ templ accessReviewMain(state accessReviewState) {
 							<th scope="row" class="sticky left-0 bg-card px-4 text-left font-medium">
 								<a href={ templ.SafeURL("/admin/accounts/" + row.Account.UserID) } class="hover:underline">{ accountName(row.Account) }</a>
 								if row.Account.Status != tenantdomain.StatusActive {
-									<span class="ml-1 text-xs font-normal text-muted-foreground">({ string(row.Account.Status) })</span>
+									<span class="ml-1 text-xs font-normal text-muted-foreground">({ t(ctx, "access_review.suspended") })</span>
 								}
 							</th>
 							for _, role := range row.Roles {
 								<td class="px-4 capitalize">
 									if role == "" {
 										<span aria-hidden="true" class="text-muted-foreground">-</span>
-										<span class="sr-only">No access</span>
+										<span class="sr-only">{ t(ctx, "access_review.no_access") }</span>
 									} else {
-										{ role }
+										{ t(ctx, "role."+role) }
 									}
 								</td>
 							}
@@ -616,11 +614,11 @@ templ accessReviewMain(state accessReviewState) {
 }
 
 templ activityMain(state activityState, lead string) {
-	@pageHeader("Activity", lead)
+	@pageHeader(t(ctx, "nav.activity"), lead)
 	<div class="mb-4 flex flex-wrap items-center gap-2">
-		<nav aria-label="Filter by kind" class="flex flex-wrap gap-1">
+		<nav aria-label={ t(ctx, "activity_page.filter_label") } class="flex flex-wrap gap-1">
 			for _, kind := range eventKinds {
-				<a href={ templ.SafeURL(activityHref(state.Base, kind.Key, state.Actor)) } aria-current={ currentAttr(kind.Key == state.Kind) } class={ "inline-flex h-8 items-center rounded-full border px-3 text-sm", templ.KV("bw-veil-brand", kind.Key == state.Kind), templ.KV("bg-background hover:bg-hover", kind.Key != state.Kind) }>{ kind.Label }</a>
+				<a href={ templ.SafeURL(activityHref(state.Base, kind.Key, state.Actor)) } aria-current={ currentAttr(kind.Key == state.Kind) } class={ "inline-flex h-8 items-center rounded-full border px-3 text-sm", templ.KV("bw-veil-brand", kind.Key == state.Kind), templ.KV("bg-background hover:bg-hover", kind.Key != state.Kind) }>{ t(ctx, kind.Label) }</a>
 			}
 		</nav>
 		if len(state.People) > 0 {
@@ -628,10 +626,10 @@ templ activityMain(state activityState, lead string) {
 				if state.Kind != "" {
 					<input type="hidden" name="type" value={ state.Kind }/>
 				}
-				<label for="activity-actor" class="text-sm text-muted-foreground">By</label>
+				<label for="activity-actor" class="text-sm text-muted-foreground">{ t(ctx, "activity_page.by") }</label>
 				@nativeselect.NativeSelect(nativeselect.Props{ID: "activity-actor", Name: "actor", Size: nativeselect.SizeSm}) {
 					@nativeselect.Option(nativeselect.OptionProps{Value: "", Selected: state.Actor == ""}) {
-						Anyone
+						{ t(ctx, "activity_page.anyone") }
 					}
 					for _, person := range state.People {
 						@nativeselect.Option(nativeselect.OptionProps{Value: person.UserID, Selected: state.Actor == person.UserID}) {
@@ -640,13 +638,13 @@ templ activityMain(state activityState, lead string) {
 					}
 				}
 				@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
-					Filter
+					{ t(ctx, "activity_page.filter") }
 				}
 			</form>
 		}
 	</div>
 	<div class="rounded-xl border bg-card p-4">
-		@activityFeed(state.Days, "No activity matches.")
+		@activityFeed(state.Days, t(ctx, "activity_page.empty"))
 	</div>
 }
 
@@ -678,9 +676,9 @@ templ activityFeed(days []activityDay, emptyText string) {
 }
 
 templ workspaceAppsMain(apps []workspaceApp, declared bool) {
-	@pageHeader("Applications", "The applications of this workspace. Their settings stay in each application; these links open them.")
+	@pageHeader(t(ctx, "nav.applications"), t(ctx, "workspace_apps.lead"))
 	if !declared || len(apps) == 0 {
-		@ui.EmptyState("No applications", "This deployment does not declare any application, or they could not be read.")
+		@ui.EmptyState(t(ctx, "workspace_apps.empty.title"), t(ctx, "workspace_apps.empty.description"))
 	} else {
 		<ul class="grid gap-4 md:grid-cols-2">
 			for _, app := range apps {
@@ -693,14 +691,14 @@ templ workspaceAppsMain(apps []workspaceApp, declared bool) {
 						@ui.StatusBadge(launchStatus(app.Launch))
 					</div>
 					if app.Launch.URL != "" {
-						<p class="mt-3 text-sm"><a href={ templ.SafeURL(app.Launch.URL) } target="_blank" rel="noopener noreferrer" class="font-medium underline underline-offset-4">Open { app.Launch.Name }<span class="sr-only"> (opens in a new tab)</span></a></p>
+						<p class="mt-3 text-sm"><a href={ templ.SafeURL(app.Launch.URL) } target="_blank" rel="noopener noreferrer" class="font-medium underline underline-offset-4">{ t(ctx, "workspace_apps.open", app.Launch.Name) }<span class="sr-only">{ t(ctx, "common.new_tab") }</span></a></p>
 					}
 					for _, settings := range app.Settings {
 						<div class="mt-3 border-t pt-3">
-							<p class="text-xs font-medium text-muted-foreground">Settings for { settings.Organization }</p>
+							<p class="text-xs font-medium text-muted-foreground">{ t(ctx, "workspace_apps.settings_for", settings.Organization) }</p>
 							<ul class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm">
 								for _, link := range settings.Links {
-									<li><a href={ templ.SafeURL(link.URL) } target="_blank" rel="noopener noreferrer" class="underline underline-offset-4">{ link.Label }<span class="sr-only">{ " for " + settings.Organization + " in " + app.Launch.Name + " (opens in a new tab)" }</span></a></li>
+									<li><a href={ templ.SafeURL(link.URL) } target="_blank" rel="noopener noreferrer" class="underline underline-offset-4">{ link.Label }<span class="sr-only">{ t(ctx, "workspace_apps.link_for", settings.Organization, app.Launch.Name) + t(ctx, "common.new_tab") }</span></a></li>
 								}
 							</ul>
 						</div>

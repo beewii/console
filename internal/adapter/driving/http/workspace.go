@@ -1,6 +1,7 @@
 package httpadapter
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -38,7 +39,7 @@ func (h *handler) adminOverview(w http.ResponseWriter, r *http.Request) {
 		h.tenancyFailure(w, r, "list tenant organizations", err)
 		return
 	}
-	shell := h.userShell(r, "overview", "Overview", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "Overview"})
+	shell := h.userShell(r, "overview", t(r.Context(), "nav.overview"), ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.overview")})
 	launches := h.launches(r, "")
 	state := overviewState{Organizations: activeCount(organizations), ShowPeople: shell.Can.ManageAccounts, ShowActivity: shell.Can.ViewAuditLog && shell.Can.ManageAccounts}
 	for _, launch := range launches {
@@ -68,7 +69,7 @@ func (h *handler) adminOverview(w http.ResponseWriter, r *http.Request) {
 			h.tenancyFailure(w, r, "list audit events", err)
 			return
 		}
-		state.Activity = groupByDay(events, newEventNames(accounts, organizations), time.Now())
+		state.Activity = groupByDay(r.Context(), events, newEventNames(accounts, organizations), time.Now())
 	}
 	state.Signals = h.workspaceSignals(r, launches)
 	shell.Attention = len(state.Signals)
@@ -90,13 +91,13 @@ type peopleState struct {
 }
 
 // peopleFilters are the views of the People page; each matches a sign-in or
-// lifecycle state.
+// lifecycle state. Labels are message keys.
 var peopleFilters = []struct{ Key, Label string }{
-	{"", "All"},
-	{"active", "Active"},
-	{"invited", "Not signed in"},
-	{"email-failed", "Email failed"},
-	{"suspended", "Suspended"},
+	{"", "people.filter.all"},
+	{"active", "status.active"},
+	{"invited", "people.filter.invited"},
+	{"email-failed", "people.filter.email_failed"},
+	{"suspended", "status.suspended"},
 }
 
 func peopleMatches(account tenantdomain.Account, status, query string) bool {
@@ -150,7 +151,7 @@ func (h *handler) adminAccounts(w http.ResponseWriter, r *http.Request) {
 			state.Rows = append(state.Rows, peopleRow{Account: account, Orgs: orgsByUser[account.UserID]})
 		}
 	}
-	shell := h.userShell(r, "people", "People", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "People"})
+	shell := h.userShell(r, "people", t(r.Context(), "nav.people"), ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.people")})
 	h.renderUser(w, r, http.StatusOK, shell, peopleMain(state))
 }
 
@@ -238,10 +239,10 @@ func (h *handler) adminAccount(w http.ResponseWriter, r *http.Request) {
 				mine = append(mine, event)
 			}
 		}
-		state.Activity = groupByDay(mine, newEventNames(accounts, organizations), time.Now())
+		state.Activity = groupByDay(r.Context(), mine, newEventNames(accounts, organizations), time.Now())
 	}
 	name := accountName(account)
-	shell := h.userShell(r, "people", name, ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "People", Href: "/admin/accounts"}, ui.Crumb{Label: name})
+	shell := h.userShell(r, "people", name, ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.people"), Href: "/admin/accounts"}, ui.Crumb{Label: name})
 	h.renderUser(w, r, http.StatusOK, shell, personMain(state))
 }
 
@@ -313,12 +314,12 @@ type bulkResult struct {
 }
 
 // bulkActions are the actions the People selection bar offers; each maps to
-// one existing write per selected person.
+// one existing write per selected person. Labels are message keys.
 var bulkActions = map[string]string{
-	"suspend":     "Suspend",
-	"reactivate":  "Reactivate",
-	"make-owner":  "Make workspace owner",
-	"make-member": "Make workspace member",
+	"suspend":     "bulk.suspend",
+	"reactivate":  "bulk.reactivate",
+	"make-owner":  "bulk.make_owner",
+	"make-member": "bulk.make_member",
 }
 
 // adminBulkAccounts applies one action to every selected person through the
@@ -331,7 +332,7 @@ func (h *handler) adminBulkAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := r.PostFormValue("action")
-	label, ok := bulkActions[action]
+	labelKey, ok := bulkActions[action]
 	userIDs := r.PostForm["user_id"]
 	if !ok || len(userIDs) == 0 || len(userIDs) > 200 {
 		h.tenancyFailure(w, r, "validate bulk form", &tenantdomain.ValidationError{Field: "action", Message: "must name an action and at least one person"})
@@ -344,9 +345,10 @@ func (h *handler) adminBulkAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	names := newEventNames(accounts, nil)
+	label := t(r.Context(), labelKey)
 	var results []bulkResult
 	for _, userID := range userIDs {
-		result := bulkResult{Name: names.person(userID)}
+		result := bulkResult{Name: names.person(r.Context(), userID)}
 		switch action {
 		case "suspend":
 			_, err = h.tenancy.SetAccountStatus(r.Context(), actor, userID, tenantdomain.StatusSuspended)
@@ -357,34 +359,34 @@ func (h *handler) adminBulkAccounts(w http.ResponseWriter, r *http.Request) {
 		case "make-member":
 			_, err = h.tenancy.SetAccountTenantRole(r.Context(), actor, userID, tenantdomain.TenantRoleMember)
 		}
-		result.OK, result.Outcome = err == nil, writeOutcome(err)
+		result.OK, result.Outcome = err == nil, writeOutcome(r.Context(), err)
 		if err != nil && result.Outcome == "" {
 			h.logger.ErrorContext(r.Context(), "bulk account change", "error", err)
-			result.Outcome = "Not changed: an unexpected error occurred."
+			result.Outcome = t(r.Context(), "bulk.outcome.unexpected")
 		}
 		results = append(results, result)
 	}
-	shell := h.userShell(r, "people", "People", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "People", Href: "/admin/accounts"}, ui.Crumb{Label: label})
+	shell := h.userShell(r, "people", t(r.Context(), "nav.people"), ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.people"), Href: "/admin/accounts"}, ui.Crumb{Label: label})
 	h.renderUser(w, r, http.StatusOK, shell, bulkResultMain(label, results))
 }
 
 // writeOutcome explains a refused write per person; empty means an error the
 // caller must log.
-func writeOutcome(err error) string {
+func writeOutcome(ctx context.Context, err error) string {
 	var validation *tenantdomain.ValidationError
 	switch {
 	case err == nil:
-		return "Done"
+		return t(ctx, "bulk.done")
 	case errors.Is(err, tenantdomain.ErrLastOwner):
-		return "Not changed: this is the last owner."
+		return t(ctx, "bulk.outcome.last_owner")
 	case errors.Is(err, tenantdomain.ErrNotFound):
-		return "Not changed: this account no longer exists."
+		return t(ctx, "bulk.outcome.not_found")
 	case errors.Is(err, tenantdomain.ErrForbidden):
-		return "Not changed: your role does not allow it."
+		return t(ctx, "bulk.outcome.forbidden")
 	case errors.Is(err, tenantdomain.ErrConflict), errors.Is(err, tenantdomain.ErrDeleted):
-		return "Not changed: it conflicts with the current state."
+		return t(ctx, "bulk.outcome.conflict")
 	case errors.As(err, &validation):
-		return "Not changed: the value is not valid."
+		return t(ctx, "bulk.outcome.invalid")
 	}
 	return ""
 }
@@ -427,7 +429,7 @@ func (h *handler) adminAddPeopleForm(w http.ResponseWriter, r *http.Request) {
 		h.tenancyFailure(w, r, "list tenant organizations", err)
 		return
 	}
-	shell := h.userShell(r, "people", "Add people", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "People", Href: "/admin/accounts"}, ui.Crumb{Label: "Add people"})
+	shell := h.userShell(r, "people", t(r.Context(), "search.action.add_people"), ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.people"), Href: "/admin/accounts"}, ui.Crumb{Label: t(r.Context(), "search.action.add_people")})
 	h.renderUser(w, r, http.StatusOK, shell, addPeopleMain(state))
 }
 
@@ -484,7 +486,7 @@ func (h *handler) adminAddPeople(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[email] = true
 	}
-	shell := h.userShell(r, "people", "Add people", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "People", Href: "/admin/accounts"}, ui.Crumb{Label: "Add people"})
+	shell := h.userShell(r, "people", t(r.Context(), "search.action.add_people"), ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.people"), Href: "/admin/accounts"}, ui.Crumb{Label: t(r.Context(), "search.action.add_people")})
 	if r.PostFormValue("step") != "apply" || len(review.Invalid) > 0 || len(review.New)+len(review.Existing) == 0 || len(review.New)+len(review.Existing) > 100 {
 		state.Review = review
 		status := http.StatusOK
@@ -505,15 +507,15 @@ func (h *handler) adminAddPeople(w http.ResponseWriter, r *http.Request) {
 		account, existing := byEmail[email]
 		if !existing {
 			if creator == nil {
-				result.OK, result.Outcome = false, "Not added: account creation is unavailable."
+				result.OK, result.Outcome = false, t(r.Context(), "add_people.outcome.unavailable")
 				state.Results = append(state.Results, result)
 				continue
 			}
 			if account, err = creator.CreateAccount(r.Context(), actor, email, tenantdomain.TenantRole(state.Role)); err != nil {
-				result.OK, result.Outcome = false, writeOutcome(err)
+				result.OK, result.Outcome = false, writeOutcome(r.Context(), err)
 				if result.Outcome == "" {
 					h.logger.ErrorContext(r.Context(), "add people create account", "error", err)
-					result.Outcome = "Not added: an unexpected error occurred."
+					result.Outcome = t(r.Context(), "add_people.outcome.unexpected")
 				}
 				state.Results = append(state.Results, result)
 				continue
@@ -534,7 +536,7 @@ func (h *handler) adminAddPeople(w http.ResponseWriter, r *http.Request) {
 			}
 			added = append(added, organization.Name)
 		}
-		result.Outcome = addPeopleOutcome(existing, added, result.OK)
+		result.Outcome = addPeopleOutcome(r.Context(), existing, added, result.OK)
 		state.Results = append(state.Results, result)
 	}
 	h.renderUser(w, r, http.StatusOK, shell, addPeopleMain(state))
@@ -549,18 +551,18 @@ func hasActiveMembership(memberships []tenantdomain.OrganizationMembership, orga
 	return false
 }
 
-func addPeopleOutcome(existing bool, organizations []string, ok bool) string {
+func addPeopleOutcome(ctx context.Context, existing bool, organizations []string, ok bool) string {
 	var outcome string
 	if existing {
-		outcome = "Already had an account"
+		outcome = t(ctx, "add_people.outcome.existing")
 	} else {
-		outcome = "Account created, access email queued"
+		outcome = t(ctx, "add_people.outcome.created")
 	}
 	if len(organizations) > 0 {
-		outcome += "; added to " + strings.Join(organizations, ", ")
+		outcome += t(ctx, "add_people.outcome.added", strings.Join(organizations, ", "))
 	}
 	if !ok {
-		outcome += "; some organizations could not be joined"
+		outcome += t(ctx, "add_people.outcome.partial")
 	}
 	return outcome
 }
@@ -611,14 +613,14 @@ func (h *handler) adminOrganizations(w http.ResponseWriter, r *http.Request) {
 			card.Members++
 			switch membership.Role {
 			case tenantdomain.OrganizationRoleOwner:
-				card.Owners = append(card.Owners, names.person(membership.UserID))
+				card.Owners = append(card.Owners, names.person(r.Context(), membership.UserID))
 			case tenantdomain.OrganizationRoleAdmin:
 				card.Admins++
 			}
 		}
 		state.Cards = append(state.Cards, card)
 	}
-	shell := h.userShell(r, "organizations", "Organizations", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "Organizations"})
+	shell := h.userShell(r, "organizations", t(r.Context(), "nav.organizations"), ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.organizations")})
 	h.renderUser(w, r, http.StatusOK, shell, organizationsMain(state))
 }
 
@@ -672,7 +674,7 @@ func (h *handler) adminOrganizationMembers(w http.ResponseWriter, r *http.Reques
 			state.Joined = true
 		}
 	}
-	shell := h.userShell(r, "organizations", organization.Name, ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "Organizations", Href: "/admin/organizations"}, ui.Crumb{Label: organization.Name})
+	shell := h.userShell(r, "organizations", organization.Name, ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.organizations"), Href: "/admin/organizations"}, ui.Crumb{Label: organization.Name})
 	h.renderUser(w, r, http.StatusOK, shell, tenantOrganizationMain(state))
 }
 
@@ -749,7 +751,7 @@ func (h *handler) adminAccess(w http.ResponseWriter, r *http.Request) {
 			state.Rows = append(state.Rows, row)
 		}
 	}
-	shell := h.userShell(r, "access", "Access review", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "Access review"})
+	shell := h.userShell(r, "access", t(r.Context(), "nav.access_review"), ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.access_review")})
 	h.renderUser(w, r, http.StatusOK, shell, accessReviewMain(state))
 }
 
@@ -784,8 +786,8 @@ func (h *handler) adminAudit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	state := h.activityState(r, events, accounts, organizations, "/admin/audit")
-	shell := h.userShell(r, "activity", "Activity", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "Activity"})
-	h.renderUser(w, r, http.StatusOK, shell, activityMain(state, "Every change to people, organizations, and teams in this workspace. Records cannot be edited."))
+	shell := h.userShell(r, "activity", t(r.Context(), "nav.activity"), ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.activity")})
+	h.renderUser(w, r, http.StatusOK, shell, activityMain(state, t(r.Context(), "activity_page.lead")))
 }
 
 // activityState filters events by kind and actor from the query string.
@@ -807,7 +809,7 @@ func (h *handler) activityState(r *http.Request, events []tenantdomain.Event, ac
 			state.People = append(state.People, account)
 		}
 	}
-	state.Days = groupByDay(filtered, newEventNames(accounts, organizations), time.Now())
+	state.Days = groupByDay(r.Context(), filtered, newEventNames(accounts, organizations), time.Now())
 	return state
 }
 
@@ -860,7 +862,7 @@ func (h *handler) adminApplications(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	shell := h.userShell(r, "applications", "Applications", ui.Crumb{Label: "Workspace"}, ui.Crumb{Label: "Applications"})
+	shell := h.userShell(r, "applications", t(r.Context(), "nav.applications"), ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.applications")})
 	h.renderUser(w, r, http.StatusOK, shell, workspaceAppsMain(apps, h.applications != nil))
 }
 

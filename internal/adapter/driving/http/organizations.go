@@ -42,7 +42,7 @@ func (h *handler) home(w http.ResponseWriter, r *http.Request) {
 		h.tenancyFailure(w, r, "list organizations", err)
 		return
 	}
-	shell := h.userShell(r, "home", "Home")
+	shell := h.userShell(r, "home", t(r.Context(), "nav.home"))
 	// Supervising the tenant is a separate surface: a tenant owner without a
 	// membership still gets the home, anyone else without one gets nothing.
 	if len(accesses) == 0 && !shell.Can.Workspace() {
@@ -98,7 +98,7 @@ const homeSignalLimit = 3
 // workspace up. Each signal is read only with the permission of the page it
 // leads to.
 func (h *handler) workspaceSignals(r *http.Request, launches []appsyncdomain.Launch) []ui.Signal {
-	actor := actorFromRequest(r)
+	ctx, actor := r.Context(), actorFromRequest(r)
 	var signals []ui.Signal
 	if actor.TenantRole.Permits(tenantdomain.PermissionManageAccounts) {
 		if accounts, err := h.tenancy.ListTenantAccounts(r.Context(), actor); err != nil {
@@ -116,10 +116,10 @@ func (h *handler) workspaceSignals(r *http.Request, launches []appsyncdomain.Lau
 				}
 			}
 			if failed > 0 {
-				signals = append(signals, ui.Signal{Tone: "danger", Title: plural(failed, "access email", "access emails") + " could not be delivered", Detail: "These people cannot find their way in until the email is sent again.", Next: "nothing is retried until you resend.", Href: "/admin/accounts?status=email-failed", Action: "Review"})
+				signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "signal.email_failed.title", failed), Detail: t(ctx, "signal.email_failed.detail"), Next: t(ctx, "signal.email_failed.next"), Href: "/admin/accounts?status=email-failed", Action: t(ctx, "signal.action.review")})
 			}
 			if waiting > 0 {
-				signals = append(signals, ui.Signal{Tone: "info", Title: plural(waiting, "person has", "people have") + " not signed in yet", Detail: "Their access email was sent or is on its way.", Next: "they appear as accepted after their first sign-in.", Href: "/admin/accounts?status=invited", Action: "View"})
+				signals = append(signals, ui.Signal{Tone: "info", Title: t(ctx, "signal.waiting.title", waiting), Detail: t(ctx, "signal.waiting.detail"), Next: t(ctx, "signal.waiting.next"), Href: "/admin/accounts?status=invited", Action: t(ctx, "signal.action.view")})
 			}
 		}
 	}
@@ -130,7 +130,7 @@ func (h *handler) workspaceSignals(r *http.Request, launches []appsyncdomain.Lau
 			memberships, err = h.tenancy.ListTenantMemberships(r.Context(), actor)
 			for _, organization := range organizations {
 				if err == nil && organization.Status == tenantdomain.StatusActive && ownerCount(memberships, organization.ID) == 1 {
-					signals = append(signals, ui.Signal{Tone: "warning", Title: organization.Name + " has a single owner", Detail: "If that person leaves, nobody can manage its owners.", Next: "appoint a second owner.", Href: "/admin/organizations/" + organization.Slug + "/members", Action: "Open"})
+					signals = append(signals, ui.Signal{Tone: "warning", Title: t(ctx, "signal.single_owner.title", organization.Name), Detail: t(ctx, "signal.single_owner.detail"), Next: t(ctx, "signal.single_owner.next"), Href: "/admin/organizations/" + organization.Slug + "/members", Action: t(ctx, "signal.action.open")})
 				}
 			}
 		}
@@ -139,7 +139,7 @@ func (h *handler) workspaceSignals(r *http.Request, launches []appsyncdomain.Lau
 		}
 		for _, launch := range launches {
 			if launch.Status.State == appsyncdomain.SyncError {
-				signals = append(signals, ui.Signal{Tone: "danger", Title: launch.Name + " could not set up this workspace", Detail: "The platform administrators see the cause.", Next: "the console retries on its next pass.", Href: "/admin/applications", Action: "View"})
+				signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "signal.app_error.title", launch.Name), Detail: t(ctx, "signal.app_error.detail"), Next: t(ctx, "signal.app_error.next"), Href: "/admin/applications", Action: t(ctx, "signal.action.view")})
 			}
 		}
 	}
@@ -149,7 +149,7 @@ func (h *handler) workspaceSignals(r *http.Request, launches []appsyncdomain.Lau
 // organizationSignals is the queue of an organization manager: their
 // organizations with a single owner.
 func (h *handler) organizationSignals(r *http.Request, orgs []ui.Org) []ui.Signal {
-	tenant, identity, actor := tenantFromRequest(r), identityFromRequest(r), actorFromRequest(r)
+	ctx, tenant, identity, actor := r.Context(), tenantFromRequest(r), identityFromRequest(r), actorFromRequest(r)
 	var signals []ui.Signal
 	for _, org := range orgs {
 		access, err := h.tenancy.ResolveAccessibleOrganization(r.Context(), tenant.ID, identity.ID, org.Slug)
@@ -162,7 +162,7 @@ func (h *handler) organizationSignals(r *http.Request, orgs []ui.Org) []ui.Signa
 			continue
 		}
 		if len(owners) == 1 {
-			signals = append(signals, ui.Signal{Tone: "warning", Title: org.Name + " has a single owner", Detail: "If that person leaves, nobody can manage its owners.", Next: "ask an owner to appoint a second one.", Href: "/o/" + org.Slug + "/members", Action: "Open"})
+			signals = append(signals, ui.Signal{Tone: "warning", Title: t(ctx, "signal.single_owner.title", org.Name), Detail: t(ctx, "signal.single_owner.detail"), Next: t(ctx, "signal.single_owner.next_ask"), Href: "/o/" + org.Slug + "/members", Action: t(ctx, "signal.action.open")})
 		}
 	}
 	return signals

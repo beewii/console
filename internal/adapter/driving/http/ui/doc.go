@@ -9,6 +9,8 @@
 // the HTTP adapter. What the viewer may do arrives precomputed in Can; a
 // component never decides authorization, it only omits what is not permitted.
 //
-// Copy is English, in sentence case, with ASCII punctuation. A state is shown
-// as a word with its tint, never by color alone.
+// Copy comes from the internal/i18n catalogs through t(ctx, key), in the
+// request language; the English source is in sentence case with ASCII
+// punctuation. A state is shown as a translated word with its tint, never by
+// color alone.
 package ui

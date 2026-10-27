@@ -28,22 +28,22 @@ type applicationDirectory interface {
 
 // tenantAppLabel renders one tenant's status in one application, with the
 // sync time in UTC.
-func tenantAppLabel(status appsyncdomain.TenantAppStatus) string {
+func tenantAppLabel(ctx context.Context, status appsyncdomain.TenantAppStatus) string {
 	var label string
 	switch {
 	case status.State == appsyncdomain.SyncError:
-		label = "Error " + status.ErrorCode
+		label = t(ctx, "status.error_code", status.ErrorCode)
 	case status.Drift:
-		label = "Drift since the sync of " + utcTime(status.SyncedAt)
+		label = t(ctx, "applications.tenant_state.drift", utcTime(status.SyncedAt))
 	case status.Ready:
-		label = "Ready, synced " + utcTime(status.SyncedAt)
+		label = t(ctx, "applications.tenant_state.ready", utcTime(status.SyncedAt))
 	case status.State == appsyncdomain.SyncSynced:
-		label = "Synced " + utcTime(status.SyncedAt) + ", not observed yet"
+		label = t(ctx, "applications.tenant_state.synced", utcTime(status.SyncedAt))
 	default:
-		label = "Pending"
+		label = t(ctx, "status.pending")
 	}
 	if status.LastEventType != "" {
-		label += "; last event " + status.LastEventType + " at " + utcTime(status.LastEventAt)
+		label += t(ctx, "applications.tenant_state.last_event", status.LastEventType, utcTime(status.LastEventAt))
 	}
 	return label
 }
@@ -70,7 +70,7 @@ func (h *handler) freshOverview(r *http.Request) []appsyncdomain.AppState {
 
 func (h *handler) platformApplications(w http.ResponseWriter, r *http.Request) {
 	apps := h.freshOverview(r)
-	h.renderPlatform(w, r, http.StatusOK, h.platformShell(r, "applications", "Applications", ui.Crumb{Label: "Applications"}), applicationsMain(apps))
+	h.renderPlatform(w, r, http.StatusOK, h.platformShell(r, "applications", t(r.Context(), "nav.applications"), ui.Crumb{Label: t(r.Context(), "nav.applications")}), applicationsMain(apps))
 }
 
 type applicationPageState struct {
@@ -113,5 +113,5 @@ func (h *handler) platformApplication(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	name := state.State.App.Name
-	h.renderPlatform(w, r, http.StatusOK, h.platformShell(r, "applications", name, ui.Crumb{Label: "Applications", Href: "/platform/applications"}, ui.Crumb{Label: name}), applicationMain(state))
+	h.renderPlatform(w, r, http.StatusOK, h.platformShell(r, "applications", name, ui.Crumb{Label: t(r.Context(), "nav.applications"), Href: "/platform/applications"}, ui.Crumb{Label: name}), applicationMain(state))
 }

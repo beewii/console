@@ -1,6 +1,9 @@
 package ui
 
-import "strings"
+import (
+	"context"
+	"strings"
+)
 
 // statusTone maps a state word to its veil. Every state also carries the word
 // itself, so the color is never the only signal.
@@ -22,11 +25,14 @@ func statusTone(state string) string {
 	}
 }
 
-// statusLabel turns a stored state into sentence-case copy.
-func statusLabel(state string) string {
-	if state == "" {
-		return "Unknown"
+// statusLabel translates a state word. An application error carries its code,
+// which is shown as is.
+func statusLabel(ctx context.Context, state string) string {
+	if code, ok := strings.CutPrefix(state, "error "); ok {
+		return t(ctx, "status.error_code", code)
 	}
-	state = strings.ReplaceAll(state, "_", " ")
-	return strings.ToUpper(state[:1]) + state[1:]
+	if state == "" {
+		state = "unknown"
+	}
+	return t(ctx, "status."+state)
 }

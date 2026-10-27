@@ -164,7 +164,7 @@ func (h *handler) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "start sign-in", "error", err)
-		h.renderSignIn(w, r, http.StatusOK, "Sign-in is unavailable right now. Try again in a moment.")
+		h.renderSignIn(w, r, http.StatusOK, "sign_in.unavailable")
 		return
 	}
 	h.setCookie(w, h.authHandoffCookieName, binding, h.authRequestTTL)
@@ -179,12 +179,12 @@ func tenantHostname(r *http.Request) string {
 func (h *handler) continueSignIn(w http.ResponseWriter, r *http.Request) {
 	start := r.URL.Query().Get("start")
 	if start == "" || len(start) > callbackParamMaxLength {
-		http.Error(w, "This sign-in attempt is not valid. Start again from /sign-in.", http.StatusBadRequest)
+		http.Error(w, t(r.Context(), "auth.error.continue_invalid"), http.StatusBadRequest)
 		return
 	}
 	redirect, err := h.auth.ContinueSignIn(r.Context(), start)
 	if errors.Is(err, authservice.ErrInvalidState) {
-		http.Error(w, "This sign-in attempt expired. Start again from /sign-in.", http.StatusBadRequest)
+		http.Error(w, t(r.Context(), "auth.error.continue_expired"), http.StatusBadRequest)
 		return
 	}
 	if err != nil {
@@ -206,7 +206,7 @@ func (h *handler) providerCallback(providerID string) http.HandlerFunc {
 func (h *handler) providerCallbackFor(w http.ResponseWriter, r *http.Request, providerID string) {
 	state := r.URL.Query().Get("state")
 	if state == "" || len(state) > callbackParamMaxLength {
-		h.render(w, r, http.StatusBadRequest, authFailurePage("This sign-in attempt is not valid.", ""))
+		h.render(w, r, http.StatusBadRequest, authFailurePage("auth.error.invalid", ""))
 		return
 	}
 	binding := ""
@@ -221,15 +221,15 @@ func (h *handler) providerCallbackFor(w http.ResponseWriter, r *http.Request, pr
 				h.notFound(w, r)
 				return
 			}
-			h.render(w, r, http.StatusBadRequest, authFailurePage("This sign-in attempt expired. Start again from your tenant.", ""))
+			h.render(w, r, http.StatusBadRequest, authFailurePage("auth.error.expired", ""))
 			return
 		}
-		h.render(w, r, http.StatusOK, authFailurePage("The identity provider refused the sign-in.", h.trustedTenantURL(hostname, "/sign-in")))
+		h.render(w, r, http.StatusOK, authFailurePage("auth.error.refused", h.trustedTenantURL(hostname, "/sign-in")))
 		return
 	}
 	code := r.URL.Query().Get("code")
 	if code == "" || len(code) > callbackParamMaxLength {
-		h.render(w, r, http.StatusBadRequest, authFailurePage("This sign-in attempt is not valid.", ""))
+		h.render(w, r, http.StatusBadRequest, authFailurePage("auth.error.invalid", ""))
 		return
 	}
 	handoff, err := h.auth.CompleteProviderSignIn(r.Context(), authdomain.ProviderCallback{ProviderID: providerID, State: state, BrowserBinding: binding, Code: code})
@@ -252,12 +252,12 @@ func (h *handler) providerCallbackFor(w http.ResponseWriter, r *http.Request, pr
 }
 
 func (h *handler) renderProviderError(w http.ResponseWriter, r *http.Request, err error) {
-	status, message := http.StatusOK, "The sign-in could not be completed. Start again from your tenant."
+	status, message := http.StatusOK, "auth.error.failed"
 	if errors.Is(err, authservice.ErrInvalidState) {
-		status, message = http.StatusBadRequest, "This sign-in attempt expired. Start again from your tenant."
+		status, message = http.StatusBadRequest, "auth.error.expired"
 	}
 	if errors.Is(err, authservice.ErrAccountDisabled) {
-		status, message = http.StatusForbidden, "This account is suspended. Contact an administrator."
+		status, message = http.StatusForbidden, "auth.error.suspended"
 	}
 	if !errors.Is(err, authservice.ErrInvalidState) && !errors.Is(err, authservice.ErrAccountDisabled) && !errors.Is(err, authservice.ErrProvider) && !errors.Is(err, authservice.ErrEmailNotVerified) && !errors.Is(err, authservice.ErrAccountNotProvisioned) && !errors.Is(err, authservice.ErrUnusableClaims) {
 		h.logger.ErrorContext(r.Context(), "complete provider sign-in", "error", err)
@@ -291,7 +291,7 @@ func (h *handler) sessionHandoff(w http.ResponseWriter, r *http.Request) {
 		PreviousSession: previous,
 	})
 	if err != nil {
-		h.renderPageOrFragment(w, r, http.StatusBadRequest, authFailurePage("This sign-in attempt is invalid or expired.", "/sign-in"), authFailureMain("This sign-in attempt is invalid or expired.", "/sign-in"))
+		h.renderPageOrFragment(w, r, http.StatusBadRequest, authFailurePage("auth.error.handoff", "/sign-in"), authFailureMain("auth.error.handoff", "/sign-in"))
 		return
 	}
 	h.setCookie(w, h.sessionCookieName, token, h.sessionTTL)

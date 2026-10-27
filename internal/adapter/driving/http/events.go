@@ -1,6 +1,8 @@
 package httpadapter
 
 import (
+	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,68 +42,68 @@ func memberName(member tenantdomain.OrganizationMember) string {
 	return member.Email
 }
 
-func (n eventNames) person(userID string) string {
+func (n eventNames) person(ctx context.Context, userID string) string {
 	if name, ok := n.people[userID]; ok {
 		return name
 	}
-	return "a person"
+	return t(ctx, "activity.unknown_person")
 }
 
-func (n eventNames) organization(organizationID string) string {
+func (n eventNames) organization(ctx context.Context, organizationID string) string {
 	if name, ok := n.organizations[organizationID]; ok {
 		return name
 	}
-	return "an organization"
+	return t(ctx, "activity.unknown_organization")
 }
 
-func (n eventNames) actor(event tenantdomain.Event) string {
+func (n eventNames) actor(ctx context.Context, event tenantdomain.Event) string {
 	switch {
 	case event.ActorURI != "":
-		return "The control plane"
+		return t(ctx, "activity.actor_control_plane")
 	case event.ActorUserID != "":
 		if name, ok := n.people[event.ActorUserID]; ok {
 			return name
 		}
 	}
-	return "Someone"
+	return t(ctx, "activity.actor_someone")
 }
 
 // sentence writes one audit record as a sentence. Records carry no previous
 // or new value, so a change is named without its direction.
-func (n eventNames) sentence(event tenantdomain.Event) string {
-	actor := n.actor(event)
+func (n eventNames) sentence(ctx context.Context, event tenantdomain.Event) string {
+	actor := n.actor(ctx, event)
 	first, second, _ := strings.Cut(event.SubjectID, ":")
 	switch event.Action {
 	case tenantdomain.EventOrganizationCreated:
-		return actor + " created " + n.organization(event.SubjectID)
+		return t(ctx, "activity.organization_created", actor, n.organization(ctx, event.SubjectID))
 	case tenantdomain.EventOrganizationStatusChanged:
-		return actor + " changed the status of " + n.organization(event.SubjectID)
+		return t(ctx, "activity.organization_status_changed", actor, n.organization(ctx, event.SubjectID))
 	case tenantdomain.EventMembershipGranted:
-		return actor + " added " + n.person(second) + " to " + n.organization(first)
+		return t(ctx, "activity.membership_granted", actor, n.person(ctx, second), n.organization(ctx, first))
 	case tenantdomain.EventMembershipRoleChanged:
-		return actor + " changed the role of " + n.person(second) + " in " + n.organization(first)
+		return t(ctx, "activity.membership_role_changed", actor, n.person(ctx, second), n.organization(ctx, first))
 	case tenantdomain.EventMembershipStatusChanged:
-		return actor + " changed the access of " + n.person(second) + " to " + n.organization(first)
+		return t(ctx, "activity.membership_status_changed", actor, n.person(ctx, second), n.organization(ctx, first))
 	case tenantdomain.EventAccountCreated:
-		return actor + " created an account for " + n.person(event.SubjectID)
+		return t(ctx, "activity.account_created", actor, n.person(ctx, event.SubjectID))
 	case tenantdomain.EventAccountStatusChanged:
-		return actor + " changed the account status of " + n.person(event.SubjectID)
+		return t(ctx, "activity.account_status_changed", actor, n.person(ctx, event.SubjectID))
 	case tenantdomain.EventAccountTenantRoleChanged:
-		return actor + " changed the workspace role of " + n.person(event.SubjectID)
+		return t(ctx, "activity.account_role_changed", actor, n.person(ctx, event.SubjectID))
 	case tenantdomain.EventTeamCreated:
-		return actor + " created a team"
+		return t(ctx, "activity.team_created", actor)
 	case tenantdomain.EventTeamUpdated:
-		return actor + " renamed a team"
+		return t(ctx, "activity.team_updated", actor)
 	case tenantdomain.EventTeamStatusChanged:
-		return actor + " changed the status of a team"
+		return t(ctx, "activity.team_status_changed", actor)
 	case tenantdomain.EventTeamDeleted:
-		return actor + " deleted a team"
+		return t(ctx, "activity.team_deleted", actor)
 	case tenantdomain.EventTeamMembershipCreated, tenantdomain.EventTeamMembershipGranted:
-		return actor + " added " + n.person(second) + " to a team"
+		return t(ctx, "activity.team_membership_granted", actor, n.person(ctx, second))
 	case tenantdomain.EventTeamMembershipUpdated, tenantdomain.EventTeamMembershipStatusChanged:
-		return actor + " changed the team membership of " + n.person(second)
+		return t(ctx, "activity.team_membership_changed", actor, n.person(ctx, second))
 	}
-	return actor + " made a change"
+	return t(ctx, "activity.other", actor)
 }
 
 // concerns reports whether an event is about the person: their account,
@@ -117,12 +119,13 @@ func eventConcerns(event tenantdomain.Event, userID string) bool {
 }
 
 // eventKinds are the activity filters, keyed by the subject types they cover.
+// Label is a message key.
 var eventKinds = []struct{ Key, Label string }{
-	{"", "All"},
-	{"account", "Accounts"},
-	{"organization", "Organizations"},
-	{"organization_membership", "Memberships"},
-	{"team", "Teams"},
+	{"", "activity.kind.all"},
+	{"account", "activity.kind.accounts"},
+	{"organization", "activity.kind.organizations"},
+	{"organization_membership", "activity.kind.memberships"},
+	{"team", "activity.kind.teams"},
 }
 
 func eventMatchesKind(event tenantdomain.Event, kind string) bool {
@@ -149,27 +152,29 @@ type activityItem struct {
 }
 
 // groupByDay keeps the events' order and starts a group at each UTC day.
-func groupByDay(events []tenantdomain.Event, names eventNames, now time.Time) []activityDay {
+func groupByDay(ctx context.Context, events []tenantdomain.Event, names eventNames, now time.Time) []activityDay {
 	var days []activityDay
 	for _, event := range events {
-		label := dayLabel(event.OccurredAt, now)
+		label := dayLabel(ctx, event.OccurredAt, now)
 		if len(days) == 0 || days[len(days)-1].Label != label {
 			days = append(days, activityDay{Label: label})
 		}
-		days[len(days)-1].Items = append(days[len(days)-1].Items, activityItem{Sentence: names.sentence(event), Via: event.ActorURI, At: event.OccurredAt})
+		days[len(days)-1].Items = append(days[len(days)-1].Items, activityItem{Sentence: names.sentence(ctx, event), Via: event.ActorURI, At: event.OccurredAt})
 	}
 	return days
 }
 
-func dayLabel(at, now time.Time) string {
+// dayLabel names a day in the request language. Weekday and month names come
+// from the catalogs, since time.Format only writes English.
+func dayLabel(ctx context.Context, at, now time.Time) string {
 	at, now = at.UTC(), now.UTC()
 	day := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, time.UTC)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	switch today.Sub(day) {
 	case 0:
-		return "Today"
+		return t(ctx, "date.today")
 	case 24 * time.Hour:
-		return "Yesterday"
+		return t(ctx, "date.yesterday")
 	}
-	return at.Format("Mon 2 Jan 2006")
+	return t(ctx, "date.day", t(ctx, "date.weekday."+strconv.Itoa(int(at.Weekday()))), at.Day(), t(ctx, "date.month."+strconv.Itoa(int(at.Month()))), at.Year())
 }

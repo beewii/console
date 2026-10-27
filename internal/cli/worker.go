@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	mailservice "github.com/beewii/console/internal/core/accessmail/service"
 	appsyncservice "github.com/beewii/console/internal/core/appsync/service"
 	webhookcore "github.com/beewii/console/internal/core/webhook"
+	"github.com/beewii/console/internal/i18n"
 )
 
 func newWorkerCommand(options Options) *cobra.Command {
@@ -73,7 +75,15 @@ func accessEmailWorker(ctx context.Context, cfg config.Config, logger *slog.Logg
 		return err
 	}
 	defer pool.Close()
-	sender := smtpadapter.New(smtpadapter.Config{Address: cfg.SMTPAddress, From: cfg.SMTPFrom, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, StartTLS: cfg.SMTPStartTLS, BaseURL: cfg.BaseURL, Timeout: 15 * time.Second})
+	locales, err := i18n.Load()
+	if err != nil {
+		return err
+	}
+	locale, ok := locales.Lookup(cfg.DefaultLocale)
+	if !ok {
+		return fmt.Errorf("default locale %q is not supported", cfg.DefaultLocale)
+	}
+	sender := smtpadapter.New(smtpadapter.Config{Address: cfg.SMTPAddress, From: cfg.SMTPFrom, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, StartTLS: cfg.SMTPStartTLS, BaseURL: cfg.BaseURL, Timeout: 15 * time.Second, Printer: locales.Printer(locale)})
 	worker, err := mailservice.New(persistence.NewAccessEmailStore(pool), sender, logger, cfg.WorkerPollInterval, cfg.WorkerLease, cfg.WorkerMaxAttempts, cfg.AccessEmailRetention, cfg.OrphanPrincipalRetention)
 	if err != nil {
 		return err

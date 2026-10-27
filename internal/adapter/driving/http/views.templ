@@ -8,7 +8,7 @@ import (
 templ layout(title string) {
 	<!doctype html>
 	<html
-		lang="en"
+		lang={ lang(ctx) }
 		if dataTheme(ctx) != "" {
 			data-theme={ dataTheme(ctx) }
 		}
@@ -30,12 +30,13 @@ templ layout(title string) {
 	</html>
 }
 
-// noticeCard is the frame of a page that only explains something.
+// noticeCard is the frame of a page that only explains something. The notice
+// templates take message keys.
 templ noticeCard(heading, message string) {
 	<main id="main-content" class="flex min-h-svh items-center justify-center bg-surface px-4 py-10">
 		<div class="w-full max-w-md rounded-2xl border bg-card p-6 shadow-md">
-			<h1 class="text-xl font-semibold">{ heading }</h1>
-			<p class="mt-2 text-sm leading-6 text-muted-foreground">{ message }</p>
+			<h1 class="text-xl font-semibold">{ t(ctx, heading) }</h1>
+			<p class="mt-2 text-sm leading-6 text-muted-foreground">{ t(ctx, message) }</p>
 			<div class="mt-6 flex flex-wrap gap-2">
 				{ children... }
 			</div>
@@ -44,41 +45,41 @@ templ noticeCard(heading, message string) {
 }
 
 templ noticePage(title, heading, message string) {
-	@layout(title) {
+	@layout(t(ctx, title)) {
 		@noticeMain(title, heading, message)
 	}
 }
 templ noticeMain(title, heading, message string) {
-	<title>{ title }</title>
+	<title>{ t(ctx, title) }</title>
 	@noticeCard(heading, message) {
-		<a class="text-sm font-medium underline underline-offset-4" href="/">Return home</a>
+		<a class="text-sm font-medium underline underline-offset-4" href="/">{ t(ctx, "common.return_home") }</a>
 	}
 }
 
 templ forbiddenPage() {
-	@layout("Access unavailable") {
+	@layout(t(ctx, "notice.no_organization.title")) {
 		@forbiddenMain()
 	}
 }
 templ forbiddenMain() {
-	<title>Access unavailable</title>
-	@noticeCard("No organization access", "Your account is active, but it has no active organization membership. Ask a workspace owner to add you to an organization.") {
+	<title>{ t(ctx, "notice.no_organization.title") }</title>
+	@noticeCard("notice.no_organization.heading", "notice.no_organization.message") {
 		<form method="post" action="/sign-out" hx-boost="false">
 			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
-				Sign out
+				{ t(ctx, "common.sign_out") }
 			}
 		</form>
 	}
 }
 
 templ notFoundPage() {
-	@layout("Page not found") {
+	@layout(t(ctx, "notice.not_found.title")) {
 		@notFoundMain()
 	}
 }
 templ notFoundMain() {
-	<title>Page not found</title>
-	@noticeCard("Page not found", "The page does not exist, or your account cannot open it.") {
-		<a class="text-sm font-medium underline underline-offset-4" href="/">Return home</a>
+	<title>{ t(ctx, "notice.not_found.title") }</title>
+	@noticeCard("notice.not_found.title", "notice.not_found.message") {
+		<a class="text-sm font-medium underline underline-offset-4" href="/">{ t(ctx, "common.return_home") }</a>
 	}
 }

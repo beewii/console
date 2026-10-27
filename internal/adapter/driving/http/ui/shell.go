@@ -1,6 +1,11 @@
 package ui
 
-import "strings"
+import (
+	"context"
+	"strings"
+
+	"github.com/beewii/console/internal/i18n"
+)
 
 // Can is what the viewer may do, computed once per request by the handler
 // from the role permissions. Templates read it and never compare role names.
@@ -118,6 +123,8 @@ func tint(name string) string {
 	}
 	return tints[sum%len(tints)]
 }
+
+func t(ctx context.Context, key string, args ...any) string { return i18n.T(ctx, key, args...) }
 
 func displayName(name, email string) string {
 	if name != "" {

@@ -37,21 +37,21 @@ func (h *handler) yourAccess(w http.ResponseWriter, r *http.Request) {
 		h.tenancyFailure(w, r, "list own teams", err)
 		return
 	}
-	state := yourAccessState{WorkspaceRole: workspaceRole(actor.TenantRole), Apps: h.launches(r, "")}
+	state := yourAccessState{WorkspaceRole: workspaceRole(r.Context(), actor.TenantRole), Apps: h.launches(r, "")}
 	for _, access := range accesses {
 		owners, err := h.tenancy.ListOrganizationOwners(r.Context(), actor, access)
 		if err != nil {
 			h.tenancyFailure(w, r, "list organization owners", err)
 			return
 		}
-		state.Orgs = append(state.Orgs, yourOrg{Organization: access.Organization, Role: string(access.Role), Teams: teamsIn(teams, access.Organization.Slug), Owners: personNames(owners)})
+		state.Orgs = append(state.Orgs, yourOrg{Organization: access.Organization, Role: string(access.Role), Teams: teamsIn(teams, access.Organization.Slug), Owners: personNames(r.Context(), owners)})
 	}
-	h.renderUser(w, r, http.StatusOK, h.userShell(r, "your-access", "Your access", ui.Crumb{Label: "You"}, ui.Crumb{Label: "Your access"}), yourAccessMain(state))
+	h.renderUser(w, r, http.StatusOK, h.userShell(r, "your-access", t(r.Context(), "your_access.title"), ui.Crumb{Label: t(r.Context(), "nav.group.you")}, ui.Crumb{Label: t(r.Context(), "your_access.title")}), yourAccessMain(state))
 }
 
 func (h *handler) profile(w http.ResponseWriter, r *http.Request) {
 	identity := identityFromRequest(r)
-	h.renderUser(w, r, http.StatusOK, h.userShell(r, "account", "Profile and sign-in", ui.Crumb{Label: "You"}, ui.Crumb{Label: "Profile and sign-in"}), profileMain(identity.DisplayName, identity.Email, workspaceRole(actorFromRequest(r).TenantRole)))
+	h.renderUser(w, r, http.StatusOK, h.userShell(r, "account", t(r.Context(), "nav.profile"), ui.Crumb{Label: t(r.Context(), "nav.group.you")}, ui.Crumb{Label: t(r.Context(), "nav.profile")}), profileMain(identity.DisplayName, identity.Email, workspaceRole(r.Context(), actorFromRequest(r).TenantRole)))
 }
 
 // searchResultLimit keeps the search dialog a short list; typing more
@@ -68,7 +68,7 @@ func (h *handler) search(w http.ResponseWriter, r *http.Request) {
 	if len(query) >= 2 {
 		commands = h.searchPeople(r, query)
 	}
-	h.render(w, r, http.StatusOK, searchGroup("People", commands))
+	h.render(w, r, http.StatusOK, searchGroup(t(r.Context(), "nav.people"), commands))
 }
 
 func (h *handler) searchPeople(r *http.Request, query string) []ui.Command {
@@ -85,7 +85,7 @@ func (h *handler) searchPeople(r *http.Request, query string) []ui.Command {
 		}
 		for _, account := range accounts {
 			if account.Status != tenantdomain.StatusDeleted && matches(account.DisplayName, account.Email) && len(commands) < searchResultLimit {
-				commands = append(commands, ui.Command{Group: "People", Label: accountName(account), Href: "/admin/accounts/" + account.UserID})
+				commands = append(commands, ui.Command{Group: t(r.Context(), "nav.people"), Label: accountName(account), Href: "/admin/accounts/" + account.UserID})
 			}
 		}
 		return commands
@@ -108,7 +108,7 @@ func (h *handler) searchPeople(r *http.Request, query string) []ui.Command {
 		for _, member := range members {
 			if !seen[member.UserID] && member.Status != tenantdomain.StatusDeleted && matches(member.DisplayName, member.Email) && len(commands) < searchResultLimit {
 				seen[member.UserID] = true
-				commands = append(commands, ui.Command{Group: "People", Label: memberName(member) + " in " + access.Organization.Name, Href: "/o/" + access.Organization.Slug + "/members/" + member.UserID})
+				commands = append(commands, ui.Command{Group: t(r.Context(), "nav.people"), Label: t(r.Context(), "search.member_in", memberName(member), access.Organization.Name), Href: "/o/" + access.Organization.Slug + "/members/" + member.UserID})
 			}
 		}
 	}

@@ -3,6 +3,7 @@ package httpadapter
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
@@ -42,7 +43,7 @@ func (h *handler) teams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := teamsState{Organization: access.Organization, Teams: teams, Writable: h.localResource("team")}
-	h.renderUser(w, r, http.StatusOK, h.organizationShell(r, "org-teams", "Teams"), teamsMain(state))
+	h.renderUser(w, r, http.StatusOK, h.organizationShell(r, "org-teams", t(r.Context(), "nav.teams")), teamsMain(state))
 }
 
 func (h *handler) team(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +60,7 @@ func (h *handler) team(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	shell := h.userShell(r, "org-teams", team.Name, ui.Crumb{Label: access.Organization.Name, Href: "/o/" + access.Organization.Slug + "/overview"}, ui.Crumb{Label: "Teams", Href: "/o/" + access.Organization.Slug + "/teams"}, ui.Crumb{Label: team.Name})
+	shell := h.userShell(r, "org-teams", team.Name, ui.Crumb{Label: access.Organization.Name, Href: "/o/" + access.Organization.Slug + "/overview"}, ui.Crumb{Label: t(r.Context(), "nav.teams"), Href: "/o/" + access.Organization.Slug + "/teams"}, ui.Crumb{Label: team.Name})
 	h.renderUser(w, r, http.StatusOK, shell, teamMain(state))
 }
 
@@ -171,13 +172,13 @@ func teamPath(organization tenantdomain.Organization, teamSlug string) string {
 
 // candidateLabel names an organization member in the add-member list. A
 // suspended organization membership can still join a team, so it is marked.
-func candidateLabel(member tenantdomain.OrganizationMember) string {
+func candidateLabel(ctx context.Context, member tenantdomain.OrganizationMember) string {
 	label := member.Email
 	if member.DisplayName != "" {
 		label = member.DisplayName + " (" + member.Email + ")"
 	}
 	if member.Status != tenantdomain.StatusActive {
-		label += " - " + string(member.Status)
+		label += " - " + strings.ToLower(t(ctx, "status."+string(member.Status)))
 	}
 	return label
 }

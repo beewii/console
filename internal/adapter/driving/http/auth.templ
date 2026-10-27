@@ -19,6 +19,9 @@ templ entryCard() {
 			<div class="rounded-2xl border bg-card p-6 shadow-md">
 				{ children... }
 			</div>
+			<div class="mx-auto mt-4 max-w-56">
+				@ui.ThemeSwitch(themeFromContext(ctx), requestPath(ctx))
+			</div>
 		</div>
 	</main>
 }

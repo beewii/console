@@ -7,11 +7,16 @@ import (
 
 templ layout(title string) {
 	<!doctype html>
-	<html lang="en">
+	<html
+		lang="en"
+		if dataTheme(ctx) != "" {
+			data-theme={ dataTheme(ctx) }
+		}
+	>
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
-			<meta name="color-scheme" content="light dark"/>
+			<meta name="color-scheme" content={ colorScheme(ctx) }/>
 			<title>{ title }</title>
 			<link rel="stylesheet" href="/assets/css/output.css"/>
 			<script defer src="/assets/vendor/htmx.min.js"></script>

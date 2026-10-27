@@ -62,6 +62,9 @@ type Shell struct {
 	// session holds admin:platform in standalone mode.
 	PlatformHref   string
 	WorkspacesHref string
+	// Theme is the browser's choice (system, light, or dark) and Path the
+	// current page, where the theme switch returns.
+	Theme, Path string
 }
 
 // PlatformShell is the administrator shell chrome on the base host.
@@ -78,7 +81,8 @@ type PlatformShell struct {
 	Attention     int
 	// Create offers tenant creation, which needs every bootstrap family
 	// written locally.
-	Create bool
+	Create      bool
+	Theme, Path string
 }
 
 // Incident is an application that stopped answering, shown as a banner on

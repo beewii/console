@@ -71,7 +71,7 @@ templ UserShell(s Shell) {
 				}
 			}
 			@sidebar.Footer() {
-				@accountMenu(s.UserName, s.UserEmail, s.WorkspacesHref, s.PlatformHref, "")
+				@accountMenu(s.UserName, s.UserEmail, s.WorkspacesHref, s.PlatformHref, "", s.Theme, s.Path)
 			}
 			@sidebar.Rail()
 		}
@@ -130,7 +130,7 @@ templ PlatformLayout(p PlatformShell) {
 				}
 			}
 			@sidebar.Footer() {
-				@accountMenu(p.UserName, p.UserEmail, "", "", p.WorkspaceHref)
+				@accountMenu(p.UserName, p.UserEmail, "", "", p.WorkspaceHref, p.Theme, p.Path)
 			}
 			@sidebar.Rail()
 		}
@@ -336,7 +336,7 @@ templ orgGroup(s Shell) {
 
 // accountMenu offers the context switches. Each is an explicit full-page
 // navigation because sessions are bound to one hostname.
-templ accountMenu(name, email, workspacesHref, platformHref, returnHref string) {
+templ accountMenu(name, email, workspacesHref, platformHref, returnHref, theme, path string) {
 	@sidebar.Menu() {
 		@sidebar.MenuItem() {
 			@dropdownmenu.DropdownMenu() {
@@ -351,7 +351,7 @@ templ accountMenu(name, email, workspacesHref, platformHref, returnHref string) 
 					@icon.ChevronsUpDown(icon.Props{Class: "ml-auto"})
 				}
 				@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideTop, Class: "min-w-56"}) {
-					@accountMenuItems(workspacesHref, platformHref, returnHref)
+					@accountMenuItems(workspacesHref, platformHref, returnHref, theme, path)
 				}
 			}
 		}
@@ -382,12 +382,12 @@ templ homeAccountMenu(s Shell) {
 					Settings
 				}
 			}
-			@accountMenuItems(s.WorkspacesHref, s.PlatformHref, "")
+			@accountMenuItems(s.WorkspacesHref, s.PlatformHref, "", s.Theme, s.Path)
 		}
 	}
 }
 
-templ accountMenuItems(workspacesHref, platformHref, returnHref string) {
+templ accountMenuItems(workspacesHref, platformHref, returnHref, theme, path string) {
 	@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/account/access"}) {
 		@icon.KeyRound()
 		Your access
@@ -410,6 +410,8 @@ templ accountMenuItems(workspacesHref, platformHref, returnHref string) {
 			Return to my workspace
 		}
 	}
+	@dropdownmenu.Separator()
+	@ThemeSwitch(theme, path)
 	@dropdownmenu.Separator()
 	<form method="post" action="/sign-out" hx-boost="false">
 		<button type="submit" class="flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent focus-visible:bg-accent [&_svg]:size-4 [&_svg]:text-muted-foreground">

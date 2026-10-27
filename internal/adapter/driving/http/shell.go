@@ -34,6 +34,8 @@ func (h *handler) userShell(r *http.Request, section, title string, crumbs ...ui
 		Can:            canFor(actorFromRequest(r).TenantRole),
 		Collapsed:      sidebarCollapsed(r),
 		WorkspacesHref: h.sharedURL("/tenants", nil),
+		Theme:          themeFromRequest(r),
+		Path:           r.URL.RequestURI(),
 	}
 	if s.Workspace == "" {
 		s.Workspace = "Console"
@@ -92,6 +94,8 @@ func (h *handler) platformShell(r *http.Request, section, title string, crumbs .
 		Collapsed:     sidebarCollapsed(r),
 		WorkspaceHref: "/tenants",
 		Create:        h.localBootstrap(),
+		Theme:         themeFromRequest(r),
+		Path:          r.URL.RequestURI(),
 	}
 	for _, state := range h.applicationOverview(r.Context()) {
 		if state.Status == appsyncdomain.StatusUnreachable {

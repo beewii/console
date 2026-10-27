@@ -167,6 +167,7 @@ func NewHandler(options Options) http.Handler {
 	h.tenantMux.HandleFunc("/", h.notFound)
 
 	var result http.Handler = http.HandlerFunc(h.dispatch)
+	result = withTheme(result)
 	result = http.NewCrossOriginProtection().Handler(result)
 	result = maxBody(result, maxRequestBody)
 	result = requestLogging(logger, result)
@@ -182,6 +183,7 @@ func NewHandler(options Options) http.Handler {
 func (h *handler) registerApplicationRoutes(mux *http.ServeMux, authLimiter *authRateLimiter) {
 	mux.HandleFunc("GET /{$}", h.requireAuth(h.home))
 	mux.HandleFunc("GET /sign-in", h.signInForm)
+	mux.HandleFunc("POST /theme", h.setTheme)
 	mux.HandleFunc("POST /sign-in/{provider}", authLimiter.middleware(h.signIn))
 	mux.HandleFunc("GET /auth/complete", h.sessionHandoff)
 	mux.HandleFunc("POST /sign-out", h.requireAuth(h.signOut))

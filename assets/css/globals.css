@@ -7,7 +7,18 @@
 @source "./templui/components.txt";
 @source "../../internal/**/*.templ";
 
-@custom-variant dark (@media (prefers-color-scheme: dark));
+/* Same rule as the dark roles in beewii.css: the system setting unless the
+   viewer chose a theme. */
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]) *) {
+      @slot;
+    }
+  }
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+}
 
 @theme inline {
   --breakpoint-3xl: 1600px;

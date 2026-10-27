@@ -93,7 +93,11 @@
 // (@components.Scripts) and served from /assets/js/shadcn-templ-<hash>.js,
 // which make assets builds; console-owned behavior (Ctrl K and following a
 // search result) is in assets/app/console.js. Theme changes belong in
-// assets/css/globals.css and assets/css/beewii.css. The content security
+// assets/css/globals.css and assets/css/beewii.css. The color theme follows
+// the operating system unless the browser chose one: POST /theme, open on
+// every host without a session, stores light or dark in the console_theme
+// cookie and returns to the local page it came from; withTheme passes it to
+// the layout, which renders data-theme on the html element. The content security
 // policy refuses inline style attributes, so views use classes only.
 //
 // Presentation-only validation stays in this adapter. Product rules and use

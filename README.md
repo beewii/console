@@ -235,7 +235,11 @@ never raw `Host`.
 The interface follows the design "BeeWii Console - UX des deux shells" on the
 BeeWii design system (`assets/css/beewii.css`, self-hosted fonts in
 `assets/fonts/`). The theme follows the operating system's light or dark
-setting. The content security policy refuses inline style attributes, so the
+setting until the viewer chooses Light or Dark in the account menu or under
+the sign-in card. `POST /theme` stores the choice in the per-browser
+`console_theme` cookie (not account data, no session needed), and the layout
+renders it as `data-theme` on the html element, so the first paint already has
+the chosen colors. The content security policy refuses inline style attributes, so the
 pages use classes only.
 
 The user shell runs on tenant hosts and calls the tenant a workspace:

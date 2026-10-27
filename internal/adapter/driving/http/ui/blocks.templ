@@ -141,3 +141,40 @@ func signalWord(tone string) string {
 		return "Waiting"
 	}
 }
+
+// ThemeSwitch chooses the color theme for this browser. Each option is a
+// submit button of one form, so it works without script; the current option
+// is pressed. current is system, light, or dark; returnTo is the page to come
+// back to.
+templ ThemeSwitch(current, returnTo string) {
+	<form method="post" action="/theme" hx-boost="false" class="flex items-center justify-between gap-2 px-2 py-1.5">
+		<span id="theme-switch-label" class="text-sm text-muted-foreground">Theme</span>
+		<input type="hidden" name="return" value={ returnTo }/>
+		<span role="group" aria-labelledby="theme-switch-label" class="inline-flex rounded-lg border bg-background p-0.5">
+			@themeOption("system", "System", current, icon.Monitor)
+			@themeOption("light", "Light", current, icon.Sun)
+			@themeOption("dark", "Dark", current, icon.Moon)
+		</span>
+	</form>
+}
+
+templ themeOption(value, label, current string, glyph func(...icon.Props) templ.Component) {
+	<button
+		type="submit"
+		name="theme"
+		value={ value }
+		aria-pressed={ themePressed(value == current) }
+		title={ label }
+		class={ "inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", templ.KV("bg-selected text-selected-foreground", value == current) }
+	>
+		@glyph(icon.Props{Size: 14, Attributes: templ.Attributes{"aria-hidden": "true"}})
+		<span class="sr-only">{ label }</span>
+	</button>
+}
+
+func themePressed(pressed bool) string {
+	if pressed {
+		return "true"
+	}
+	return "false"
+}

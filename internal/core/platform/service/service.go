@@ -178,3 +178,20 @@ func (s *Service) RequeueInitialEmail(ctx context.Context, actor domain.Actor, t
 	}
 	return nil
 }
+
+// InitialEmail reports where the first owner's access email stands, with what
+// decides whether it may be sent again.
+func (s *Service) InitialEmail(ctx context.Context, actor domain.Actor, tenantID string) (domain.InitialEmail, error) {
+	if err := domain.Authorize(actor); err != nil {
+		return domain.InitialEmail{}, err
+	}
+	tenantID, err := domain.NormalizeID(tenantID)
+	if err != nil {
+		return domain.InitialEmail{}, err
+	}
+	email, err := s.store.InitialEmail(ctx, tenantID)
+	if err != nil {
+		return domain.InitialEmail{}, fmt.Errorf("read initial access email: %w", err)
+	}
+	return email, nil
+}

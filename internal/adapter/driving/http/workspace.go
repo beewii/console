@@ -522,8 +522,9 @@ func (h *handler) adminAddPeople(w http.ResponseWriter, r *http.Request) {
 		var added []string
 		for _, organization := range state.Organizations {
 			role, ok := state.Selected[organization.Slug]
-			// An existing membership keeps its role: Add people never demotes.
-			if !ok || hasMembership(memberships, organization.ID, account.UserID) {
+			// An active membership keeps its role: Add people never demotes.
+			// A suspended one is reactivated with the role chosen here.
+			if !ok || hasActiveMembership(memberships, organization.ID, account.UserID) {
 				continue
 			}
 			if _, err := h.tenancy.SetTenantOrganizationMembership(r.Context(), actor, organization.Slug, account.UserID, tenantdomain.OrganizationRole(role), tenantdomain.StatusActive); err != nil {
@@ -539,9 +540,9 @@ func (h *handler) adminAddPeople(w http.ResponseWriter, r *http.Request) {
 	h.renderUser(w, r, http.StatusOK, shell, addPeopleMain(state))
 }
 
-func hasMembership(memberships []tenantdomain.OrganizationMembership, organizationID, userID string) bool {
+func hasActiveMembership(memberships []tenantdomain.OrganizationMembership, organizationID, userID string) bool {
 	for _, membership := range memberships {
-		if membership.OrganizationID == organizationID && membership.UserID == userID {
+		if membership.OrganizationID == organizationID && membership.UserID == userID && membership.Status == tenantdomain.StatusActive {
 			return true
 		}
 	}

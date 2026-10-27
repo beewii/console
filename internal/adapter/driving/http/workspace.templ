@@ -355,7 +355,7 @@ templ addPeopleMain(state addPeopleState) {
 					<label class="flex items-center gap-2"><input type="radio" name="tenant_role" value="owner" checked?={ state.Role == "owner" } class="accent-brand"/> Workspace owner</label>
 				</div>
 				if state.MembershipsWritable && len(state.Organizations) > 0 {
-					<p class="mt-2 text-sm text-muted-foreground">Organizations to join. People who already belong to one keep their role there.</p>
+					<p class="mt-2 text-sm text-muted-foreground">Organizations to join. People who already belong to one keep their role there; a suspended membership is reactivated with the role chosen here.</p>
 					<ul class="grid gap-2">
 						for _, organization := range state.Organizations {
 							{{ role, selected := state.Selected[organization.Slug] }}

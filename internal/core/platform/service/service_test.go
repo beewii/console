@@ -50,6 +50,10 @@ func (s *platformStore) AddressTaken(_ context.Context, slug, hostname string) (
 	s.slug, s.hostname = slug, hostname
 	return s.taken, s.err
 }
+func (s *platformStore) InitialEmail(_ context.Context, tenantID string) (domain.InitialEmail, error) {
+	s.read = tenantID
+	return domain.InitialEmail{}, s.err
+}
 func (s *platformStore) RequeueInitialEmail(_ context.Context, _ domain.Actor, tenantID string) error {
 	s.read = tenantID
 	return s.err

@@ -29,6 +29,7 @@ type platformManager interface {
 	TenantDomains(context.Context, platformdomain.Actor, string) ([]platformdomain.Domain, error)
 	TenantEvents(context.Context, platformdomain.Actor, string) ([]platformdomain.Event, error)
 	AddressAvailable(context.Context, platformdomain.Actor, string) (bool, error)
+	InitialEmail(context.Context, platformdomain.Actor, string) (platformdomain.InitialEmail, error)
 	RequeueInitialEmail(context.Context, platformdomain.Actor, string) error
 }
 
@@ -281,8 +282,15 @@ func (h *handler) tenantPage(r *http.Request) (tenantPageState, error) {
 		DomainsWritable: h.localResource("tenant_domain"),
 		Apps:            map[string]appsyncdomain.App{},
 	}
-	email := platformdomain.InitialEmail{Status: tenant.InitialEmailStatus, AccountActive: tenant.Status == platformdomain.StatusActive}
-	state.CanResend = h.localBootstrap() && email.CanRequeue()
+	if h.localBootstrap() && tenant.Status == platformdomain.StatusActive {
+		email, err := h.platform.InitialEmail(r.Context(), actor, tenant.ID)
+		switch {
+		case err == nil:
+			state.CanResend = email.CanRequeue()
+		case !errors.Is(err, platformdomain.ErrNotFound):
+			return tenantPageState{}, err
+		}
+	}
 	if h.applications != nil {
 		statuses, err := h.applications.TenantStatuses(r.Context(), []string{tenant.ID})
 		if err != nil {

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
@@ -80,6 +82,20 @@ func TestDirectoryReadsAndAccessEmailRequeue(t *testing.T) {
 	if err := tenancy.RequeueAccessEmail(ctx, actor, ownerID); !errors.Is(err, tenantdomain.ErrConflict) {
 		t.Fatalf("requeue while pending err=%v", err)
 	}
+	// The reset itself checks the current row, so a caller that read a stale
+	// status cannot reset a message the worker has claimed.
+	if _, err := fixture.owner.Exec(`UPDATE access_email_outbox SET status = 'processing', lease_expires_at = now() + interval '1 minute' WHERE tenant_id = $1`, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := withTenant(ctx, fixture.store.pool, created.ID, func(tx pgx.Tx) error {
+		requeued, err := requeueAccessEmail(ctx, tx, created.ID, ownerID)
+		if err == nil && requeued {
+			t.Fatal("a claimed message was reset")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := fixture.owner.Exec(`UPDATE access_email_outbox SET status = 'failed', attempts = 5, last_error_code = 'smtp_550' WHERE tenant_id = $1`, created.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +134,9 @@ func TestDirectoryReadsAndAccessEmailRequeue(t *testing.T) {
 	}
 	if taken, _ := fixture.store.AddressTaken(ctx, "other", "directory.localhost"); !taken {
 		t.Fatal("hostname collision not detected")
+	}
+	if email, err := fixture.store.InitialEmail(ctx, created.ID); err != nil || email.UserID != ownerID || !email.AccountActive || email.SignedIn || email.Status != "pending" {
+		t.Fatalf("initial email=%+v err=%v", email, err)
 	}
 	if err := fixture.store.RequeueInitialEmail(ctx, platformActor, created.ID); !errors.Is(err, platformdomain.ErrConflict) {
 		t.Fatalf("platform requeue while pending err=%v", err)

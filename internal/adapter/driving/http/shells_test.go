@@ -186,6 +186,9 @@ func TestBulkActionReportsEachPerson(t *testing.T) {
 func TestAddPeopleReviewsThenApplies(t *testing.T) {
 	auth, tenancy := ownerFakes()
 	tenancy.organizations = []tenantdomain.Organization{tenancy.resolveOrganization}
+	// The existing owner's membership in Main is suspended: Add people
+	// reactivates it rather than skipping it.
+	tenancy.memberships = []tenantdomain.OrganizationMembership{{OrganizationID: tenancy.resolveOrganization.ID, UserID: httpUserID, Role: tenantdomain.OrganizationRoleMember, Status: tenantdomain.StatusSuspended}}
 	var created []string
 	creator := &accountCreatingResolver{tenancyResolver: tenancy, createAccount: func(_ context.Context, _ tenantdomain.Actor, email string, role tenantdomain.TenantRole) (tenantdomain.Account, error) {
 		created = append(created, email)
@@ -205,8 +208,15 @@ func TestAddPeopleReviewsThenApplies(t *testing.T) {
 	}
 	form.Set("step", "apply")
 	apply := formRequest(t, handler, "/admin/accounts/new", form.Encode())
-	if apply.Code != http.StatusOK || len(created) != 1 || created[0] != "new@example.com" || !strings.Contains(apply.Body.String(), "Account created, access email queued; added to Main") || !strings.Contains(apply.Body.String(), "Already had an account") {
-		t.Fatalf("apply status=%d created=%v", apply.Code, created)
+	if apply.Code != http.StatusOK || len(created) != 1 || created[0] != "new@example.com" || !strings.Contains(apply.Body.String(), "Account created, access email queued; added to Main") || !strings.Contains(apply.Body.String(), "Already had an account; added to Main") || tenancy.writes != 2 {
+		t.Fatalf("apply status=%d created=%v writes=%d", apply.Code, created, tenancy.writes)
+	}
+	// An active membership keeps its role and is not written again.
+	tenancy.writes = 0
+	tenancy.memberships[0].Status = tenantdomain.StatusActive
+	form.Set("emails", "owner@example.test")
+	if again := formRequest(t, handler, "/admin/accounts/new", form.Encode()); !strings.Contains(again.Body.String(), "Already had an account") || strings.Contains(again.Body.String(), "added to Main") || tenancy.writes != 0 {
+		t.Fatalf("active membership rewritten: writes=%d", tenancy.writes)
 	}
 }
 
@@ -229,7 +239,13 @@ func TestPlatformTenantPagesAndTypedConfirmation(t *testing.T) {
 	platform := &statusPlatform{}
 	handler := newStandaloneTestHandler(auth, tenancy, platform)
 	base := "http://app.localhost:8080/platform/tenants/" + httpTenantID
-	expectPage(t, handler, base, http.StatusOK, "Lifecycle", "Created", "Suspend Demo?", `name="confirm"`, "Members, organizations, quotas, and application content are not shown here.")
+	expectPage(t, handler, base, http.StatusOK, "Lifecycle", "Created", "Suspend Demo?", `name="confirm"`, "Members, organizations, quotas, and application content are not shown here.", `action="/platform/tenants/`+httpTenantID+`/access-email"`)
+	// The resend follows the first owner's account, not the tenant: once they
+	// have signed in it is not offered.
+	platform.signedIn = true
+	if body := get(t, handler, base, false).Body.String(); strings.Contains(body, "/access-email") {
+		t.Fatal("resend offered after the first owner signed in")
+	}
 	expectPage(t, handler, base+"?tab=domains", http.StatusOK, "demo.localhost", "Suspend domain")
 	expectPage(t, handler, base+"?tab=activity", http.StatusOK, "Tenant created")
 	// The provisioning section polls itself while it is not settled.
@@ -269,6 +285,11 @@ func TestPlatformRefusalNamesThePermission(t *testing.T) {
 type statusPlatform struct {
 	fakePlatform
 	statuses int
+	signedIn bool
+}
+
+func (p *statusPlatform) InitialEmail(context.Context, platformdomain.Actor, string) (platformdomain.InitialEmail, error) {
+	return platformdomain.InitialEmail{UserID: httpUserID, Status: "sent", AccountActive: true, SignedIn: p.signedIn}, nil
 }
 
 func (p *statusPlatform) SetTenantStatus(context.Context, platformdomain.Actor, string, platformdomain.Status) error {

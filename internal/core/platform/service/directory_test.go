@@ -18,6 +18,7 @@ func TestPlatformDirectoryRequiresThePlatformRole(t *testing.T) {
 		"events":  func() error { _, err := service.TenantEvents(ctx, actor, platformTenant); return err },
 		"address": func() error { _, err := service.AddressAvailable(ctx, actor, "acme"); return err },
 		"requeue": func() error { return service.RequeueInitialEmail(ctx, actor, platformTenant) },
+		"email":   func() error { _, err := service.InitialEmail(ctx, actor, platformTenant); return err },
 	} {
 		if err := call(); !errors.Is(err, domain.ErrForbidden) {
 			t.Errorf("%s: error=%v, want forbidden", name, err)

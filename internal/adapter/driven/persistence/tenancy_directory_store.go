@@ -163,6 +163,28 @@ func (s *TenancyStore) FindAccountByEmail(ctx context.Context, tenantID, email s
 	return item, nil
 }
 
+// requeueAccessEmailSQL resets or recreates an account's one outbox message.
+// The status condition is evaluated on the current row, not on the snapshot
+// the caller read it from: a message queued or claimed by the worker since
+// that read is left alone, so a delivery under way is never reset and sent
+// twice.
+const requeueAccessEmailSQL = `
+	INSERT INTO access_email_outbox (message_type, tenant_id, user_id) VALUES ('access_email.send.v1', $1, $2)
+	ON CONFLICT (message_type, tenant_id, user_id) DO UPDATE SET
+		status = 'pending', attempts = 0, available_at = now(), lease_expires_at = NULL,
+		last_error_code = NULL, sent_at = NULL, updated_at = now()
+	WHERE access_email_outbox.status NOT IN ('pending', 'processing')`
+
+// requeueAccessEmail runs requeueAccessEmailSQL and reports false when the
+// current message was already pending or processing.
+func requeueAccessEmail(ctx context.Context, tx pgx.Tx, tenantID, userID string) (bool, error) {
+	tag, err := tx.Exec(ctx, requeueAccessEmailSQL, tenantID, userID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // RequeueAccessEmail locks the account so a concurrent sign-in or status
 // change cannot interleave with the check, then resets or recreates its one
 // outbox message.
@@ -175,11 +197,10 @@ func (s *TenancyStore) RequeueAccessEmail(ctx context.Context, actor domain.Acto
 		if !domain.CanRequeueAccessEmail(account) {
 			return domain.ErrConflict
 		}
-		_, err = tx.Exec(ctx, `
-			INSERT INTO access_email_outbox (message_type, tenant_id, user_id) VALUES ('access_email.send.v1', $1, $2)
-			ON CONFLICT (message_type, tenant_id, user_id) DO UPDATE SET
-				status = 'pending', attempts = 0, available_at = now(), lease_expires_at = NULL,
-				last_error_code = NULL, sent_at = NULL, updated_at = now()`, actor.TenantID, userID)
+		requeued, err := requeueAccessEmail(ctx, tx, actor.TenantID, userID)
+		if err == nil && !requeued {
+			return domain.ErrConflict
+		}
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

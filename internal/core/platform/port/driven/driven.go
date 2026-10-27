@@ -21,6 +21,8 @@ type Store interface {
 	// AddressTaken reports whether a tenant already uses the slug or a tenant
 	// domain the hostname.
 	AddressTaken(ctx context.Context, slug, hostname string) (bool, error)
+	// InitialEmail reads the first owner's account and access email state.
+	InitialEmail(ctx context.Context, tenantID string) (domain.InitialEmail, error)
 	// RequeueInitialEmail queues the first owner's access email again when
 	// domain.InitialEmail.CanRequeue allows it, else returns ErrConflict.
 	RequeueInitialEmail(ctx context.Context, actor domain.Actor, tenantID string) error

@@ -61,6 +61,9 @@ func (fakePlatform) AddressAvailable(_ context.Context, _ platformdomain.Actor, 
 	}
 	return slug != "demo", nil
 }
+func (fakePlatform) InitialEmail(context.Context, platformdomain.Actor, string) (platformdomain.InitialEmail, error) {
+	return platformdomain.InitialEmail{UserID: httpUserID, Status: "failed", AccountActive: true}, nil
+}
 func (fakePlatform) RequeueInitialEmail(context.Context, platformdomain.Actor, string) error {
 	return nil
 }

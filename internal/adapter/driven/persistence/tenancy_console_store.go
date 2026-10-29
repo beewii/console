@@ -375,6 +375,39 @@ func (s *TenancyStore) SetAccountTenantRole(ctx context.Context, actor domain.Ac
 	return finishAccountMutation(account, err, "update account tenant role")
 }
 
+// SetAccountLocale records the person, or the application the locale was
+// adopted from, as the actor of the account.updated record.
+func (s *TenancyStore) SetAccountLocale(ctx context.Context, change domain.LocaleChange) (bool, error) {
+	var changed bool
+	err := withTenant(ctx, s.pool, change.TenantID, func(tx pgx.Tx) error {
+		if err := RequireLiveResource(ctx, tx, "member", change.TenantID, change.UserID); err != nil {
+			return err
+		}
+		var current string
+		if err := tx.QueryRow(ctx, `SELECT locale FROM users WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, change.TenantID, change.UserID).Scan(&current); err != nil {
+			return err
+		}
+		if current == change.Locale {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE users SET locale = $3, updated_at = now() WHERE tenant_id = $1 AND id = $2`, change.TenantID, change.UserID, change.Locale); err != nil {
+			return err
+		}
+		changed = true
+		return RecordResourceEvent(ctx, tx, ResourceEvent{TenantID: change.TenantID, ActorUserID: change.ActorUserID, ActorURI: change.ActorURI, RequestID: change.RequestID,
+			Action: string(domain.EventAccountUpdated), ResourceType: string(domain.SubjectAccount), SubjectID: change.UserID})
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return false, domain.ErrNotFound
+	case errors.Is(err, domain.ErrDeleted), errors.Is(err, domain.ErrNotFound):
+		return false, err
+	case err != nil:
+		return false, fmt.Errorf("update account locale: %w", err)
+	}
+	return changed, nil
+}
+
 func finishAccountMutation(account domain.Account, err error, operation string) (domain.Account, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Account{}, domain.ErrNotFound

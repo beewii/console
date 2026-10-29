@@ -131,14 +131,63 @@ func (c *Client) Ownership(ctx context.Context, app domain.App) (map[string]stri
 	return ownership, nil
 }
 
-// Put sends one idempotent write. The application's response body is read and
-// discarded.
-func (c *Client) Put(ctx context.Context, app domain.App, write domain.Write) error {
+// Put sends one idempotent write, with If-Match when the write carries a
+// condition, and returns the ETag of the result. The application's response
+// body is read and discarded.
+func (c *Client) Put(ctx context.Context, app domain.App, write domain.Write) (string, error) {
 	body, err := json.Marshal(write.Body)
 	if err != nil {
-		return &domain.RequestError{Code: "invalid_request"}
+		return "", &domain.RequestError{Code: "invalid_request"}
 	}
-	return c.do(ctx, http.MethodPut, app, write.Path, write.RequestID, body, nil)
+	header, err := c.do(ctx, http.MethodPut, app, write.Path, write.RequestID, write.IfMatch, body, nil)
+	if err != nil {
+		return "", err
+	}
+	return entityTag(header), nil
+}
+
+// memberFields are the string fields of the contract's member
+// representation; an extension such as the console's identity is not read.
+var memberFields = []string{"email", "display_name", "locale", "tenant_role", "status"}
+
+// Member reads one member and its ETag. A field of another type, or a member
+// without an ETag, is invalid_response; a missing member is not found.
+func (c *Client) Member(ctx context.Context, app domain.App, tenantID, memberID string) (domain.RemoteMember, bool, error) {
+	var body map[string]any
+	header, err := c.do(ctx, http.MethodGet, app, domain.MemberPath(url.PathEscape(tenantID), url.PathEscape(memberID)), "", "", nil, &body)
+	var requestErr *domain.RequestError
+	if errors.As(err, &requestErr) && requestErr.Status == http.StatusNotFound {
+		return domain.RemoteMember{}, false, nil
+	}
+	if err != nil {
+		return domain.RemoteMember{}, false, err
+	}
+	member := domain.RemoteMember{Representation: map[string]string{}, ETag: entityTag(header)}
+	for _, field := range memberFields {
+		raw, present := body[field]
+		if !present {
+			continue
+		}
+		value, ok := raw.(string)
+		if !ok {
+			return domain.RemoteMember{}, false, &domain.RequestError{Code: "invalid_response"}
+		}
+		member.Representation[field] = value
+	}
+	if member.ETag == "" || member.Representation["status"] == "" {
+		return domain.RemoteMember{}, false, &domain.RequestError{Code: "invalid_response"}
+	}
+	return member, true, nil
+}
+
+// entityTag returns a response's ETag when it is a bounded printable value,
+// as the console stores it; anything else counts as none.
+func entityTag(header http.Header) string {
+	etag := header.Get("ETag")
+	if len(etag) > 256 || !validCursor(etag) {
+		return ""
+	}
+	return etag
 }
 
 // EventCursor captures the current end of the application's event feed.
@@ -156,8 +205,9 @@ func (c *Client) EventCursor(ctx context.Context, app domain.App) (string, error
 }
 
 // Events reads one page of the event feed after cursor at the contract's
-// default size. It keeps each event's type, time, request ID and tenant, and
-// drops the rest of the key, the ETag and the source. Each event is decoded on
+// default size. It keeps each event's type, time, request ID and tenant, and,
+// for a member event, its member key and ETag; it drops the rest of the key
+// and the source. Each event is decoded on
 // its own: one that cannot be decoded, or has no time, is skipped rather than
 // holding back the whole feed, and one whose tenant is not a canonical UUID
 // keeps no tenant. A page with more to read that does not move the cursor is
@@ -190,7 +240,9 @@ func (c *Client) Events(ctx context.Context, app domain.App, cursor string) (dom
 			Time      time.Time `json:"time"`
 			RequestID string    `json:"requestid"`
 			Data      struct {
-				Key map[string]any `json:"key"`
+				ResourceType string         `json:"resource_type"`
+				Key          map[string]any `json:"key"`
+				ETag         string         `json:"etag"`
 			} `json:"data"`
 		}
 		if json.Unmarshal(raw, &item) != nil || item.Time.IsZero() {
@@ -200,6 +252,12 @@ func (c *Client) Events(ctx context.Context, app domain.App, cursor string) (dom
 		event := domain.Event{Type: item.Type, Time: item.Time, RequestID: item.RequestID}
 		if tenantID, _ := item.Data.Key["tenant_id"].(string); canonicalUUID.MatchString(tenantID) {
 			event.TenantID = tenantID
+		}
+		if memberID, _ := item.Data.Key["member_id"].(string); item.Data.ResourceType == "member" && canonicalUUID.MatchString(memberID) && event.TenantID != "" {
+			event.MemberID = memberID
+			if len(item.Data.ETag) <= 256 && validCursor(item.Data.ETag) {
+				event.ETag = item.Data.ETag
+			}
 		}
 		page.Events = append(page.Events, event)
 	}
@@ -408,15 +466,20 @@ func (c *Client) ListPage(ctx context.Context, app domain.App, collection domain
 }
 
 func (c *Client) get(ctx context.Context, app domain.App, path string, out any) error {
-	return c.do(ctx, http.MethodGet, app, path, "", nil, out)
+	_, err := c.do(ctx, http.MethodGet, app, path, "", "", nil, out)
+	return err
 }
 
-// do sends a request below the application's provisioning origin and decodes
-// the response into out, or discards it when out is nil.
-func (c *Client) do(ctx context.Context, method string, app domain.App, path, id string, payload []byte, out any) error {
+// do sends a request below the application's provisioning origin, with
+// If-Match when ifMatch is set, decodes the response into out, or discards it
+// when out is nil, and returns the response headers.
+func (c *Client) do(ctx context.Context, method string, app domain.App, path, id, ifMatch string, payload []byte, out any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(app.ProvisioningURL, "/")+path, bytes.NewReader(payload))
 	if err != nil || req.URL.Scheme != "https" {
-		return &domain.RequestError{Code: "invalid_destination"}
+		return nil, &domain.RequestError{Code: "invalid_destination"}
+	}
+	if ifMatch != "" {
+		req.Header.Set("If-Match", ifMatch)
 	}
 	req.Header.Set("Accept", "application/json")
 	// A caller's ID that does not have the contract's syntax is replaced.
@@ -431,23 +494,23 @@ func (c *Client) do(ctx context.Context, method string, app domain.App, path, id
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return &domain.RequestError{Code: transportCode(err)}
+		return nil, &domain.RequestError{Code: transportCode(err)}
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if err != nil {
-		return &domain.RequestError{Code: transportCode(err)}
+		return nil, &domain.RequestError{Code: transportCode(err)}
 	}
 	if len(body) > maxResponseBytes {
-		return &domain.RequestError{Code: "response_too_large"}
+		return nil, &domain.RequestError{Code: "response_too_large"}
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return &domain.RequestError{Code: statusCode(res.StatusCode, body), Status: res.StatusCode, RetryAfter: retryAfter(res.Header.Get("Retry-After"))}
+		return nil, &domain.RequestError{Code: statusCode(res.StatusCode, body), Status: res.StatusCode, RetryAfter: retryAfter(res.Header.Get("Retry-After"))}
 	}
 	if out != nil && json.Unmarshal(body, out) != nil {
-		return &domain.RequestError{Code: "invalid_response"}
+		return nil, &domain.RequestError{Code: "invalid_response"}
 	}
-	return nil
+	return res.Header, nil
 }
 
 // statusCode prefers the application's error code when it is a plain

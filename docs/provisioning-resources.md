@@ -3,7 +3,7 @@
 ## Manifest profiles
 
 `GET /v1/manifest` keeps the exact three-field App Covenant
-`0.1.0-draft.2` response. That draft disallows additional fields. A `Link` header
+`0.1.0-draft.3` response. That draft disallows additional fields. A `Link` header
 points to `GET /v1/manifest?profile=console-v1`, the application's full discovery
 profile. Both use the same mTLS allowlist, URI rate budget, request IDs and
 `Cache-Control: no-store`. Unknown, duplicate or malformed query parameters

@@ -32,7 +32,12 @@ type AppReader interface {
 // child lists that only the application can still show.
 type AppWriter interface {
 	Manifest(context.Context, domain.App) (domain.Manifest, error)
-	Put(context.Context, domain.App, domain.Write) error
+	// Put returns the ETag of the resulting representation, empty when the
+	// application sent none. A refused If-Match is a 412 RequestError.
+	Put(context.Context, domain.App, domain.Write) (etag string, err error)
+	// Member reads one member back; found is false when the application does
+	// not hold it.
+	Member(ctx context.Context, app domain.App, tenantID, memberID string) (member domain.RemoteMember, found bool, err error)
 	// ListPage reads one page of a collection, the first when cursor is
 	// empty, so that a rate-limited page can be retried on its own.
 	ListPage(ctx context.Context, app domain.App, collection domain.Collection, cursor string) (domain.ListPage, error)
@@ -50,6 +55,16 @@ type DesiredState interface {
 	TenantIDs(context.Context) ([]string, error)
 	// Snapshot returns domain.ErrTenantNotFound for a purged tenant.
 	Snapshot(ctx context.Context, tenantID string) (domain.TenantSnapshot, error)
+	// Member reads one member's desired state; found is false when the
+	// console does not have it.
+	Member(ctx context.Context, tenantID, memberID string) (member domain.Member, found bool, err error)
+}
+
+// LocaleAdopter records the language a person chose in an application as
+// their account's locale, audited under that application. It returns
+// domain.ErrLocaleRefused when the console cannot adopt it.
+type LocaleAdopter interface {
+	AdoptMemberLocale(ctx context.Context, appID, tenantID, memberID, locale string) error
 }
 
 // ChangeFeed reads the console's change publication.
@@ -86,6 +101,14 @@ type SyncStore interface {
 	// RecordTenant stores an attempt. A SyncedAt other than zero marks it
 	// synced as of that snapshot time and is kept across later failures.
 	RecordTenant(context.Context, domain.TenantSync) error
+	// MemberETag reads the ETag recorded for the console's last write of a
+	// member to the application, or of a read-back equal to its desired
+	// representation.
+	MemberETag(ctx context.Context, appID, tenantID, memberID string) (etag string, found bool, err error)
+	// SaveMemberETag records it. A member the console no longer has records
+	// nothing.
+	SaveMemberETag(ctx context.Context, appID, tenantID, memberID, etag string) error
+	ForgetMemberETag(ctx context.Context, appID, tenantID, memberID string) error
 }
 
 // ObservationStore keeps each application's event cursor and the

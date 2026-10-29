@@ -15,6 +15,10 @@
 // To add a language, copy locales/en.json to locales/<tag>.json and translate
 // it. Loading discovers the file; no code changes.
 //
+// Match negotiates an Accept-Language header; Closest serves a stored tag,
+// such as an account's locale, in the nearest supported language or a
+// fallback.
+//
 // The HTTP adapter resolves one language per request and stores it with
 // Bundle.WithLanguage; templates and their components then format copy with
 // T(ctx, key, args...) and list the selector entries with Options, so a

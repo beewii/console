@@ -31,6 +31,15 @@ func (f fakeDesired) TenantIDs(context.Context) ([]string, error) {
 	return ids, nil
 }
 
+func (f fakeDesired) Member(_ context.Context, tenantID, memberID string) (domain.Member, bool, error) {
+	for _, member := range f.snapshots[tenantID].Members {
+		if member.ID == memberID {
+			return member, true, nil
+		}
+	}
+	return domain.Member{}, false, nil
+}
+
 func (f fakeDesired) Snapshot(_ context.Context, id string) (domain.TenantSnapshot, error) {
 	if f.calls != nil {
 		*f.calls = append(*f.calls, "snapshot:"+id)
@@ -43,6 +52,32 @@ func (f fakeDesired) Snapshot(_ context.Context, id string) (domain.TenantSnapsh
 		return domain.TenantSnapshot{}, domain.ErrTenantNotFound
 	}
 	return snapshot, nil
+}
+
+// fakeAdopter records the locales adopted, and refuses those in refuse.
+type fakeAdopter struct {
+	mu      sync.Mutex
+	adopted []string
+	refuse  map[string]bool
+	desired *map[string]domain.TenantSnapshot
+}
+
+func (f *fakeAdopter) AdoptMemberLocale(_ context.Context, appID, tenantID, memberID, locale string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.refuse[locale] {
+		return domain.ErrLocaleRefused
+	}
+	f.adopted = append(f.adopted, appID+":"+memberID+":"+locale)
+	if f.desired != nil {
+		snapshot := (*f.desired)[tenantID]
+		for i := range snapshot.Members {
+			if snapshot.Members[i].ID == memberID {
+				snapshot.Members[i].Locale = locale
+			}
+		}
+	}
+	return nil
 }
 
 type fakeFeed struct {
@@ -84,6 +119,7 @@ type fakeStore struct {
 	restarts     int
 	leases       int
 	lost         int
+	etags        map[string]string
 }
 
 type fakeLease struct{ store *fakeStore }
@@ -174,6 +210,30 @@ func (f *fakeStore) SaveCursor(_ context.Context, _ string, position int64) erro
 	return nil
 }
 
+func (f *fakeStore) MemberETag(_ context.Context, appID, tenantID, memberID string) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	etag, ok := f.etags[appID+"/"+tenantID+"/"+memberID]
+	return etag, ok, nil
+}
+
+func (f *fakeStore) SaveMemberETag(_ context.Context, appID, tenantID, memberID, etag string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.etags == nil {
+		f.etags = map[string]string{}
+	}
+	f.etags[appID+"/"+tenantID+"/"+memberID] = etag
+	return nil
+}
+
+func (f *fakeStore) ForgetMemberETag(_ context.Context, appID, tenantID, memberID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.etags, appID+"/"+tenantID+"/"+memberID)
+	return nil
+}
+
 func (f *fakeStore) RecordTenant(_ context.Context, outcome domain.TenantSync) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -201,7 +261,7 @@ func (f *fakeWriter) Manifest(context.Context, domain.App) (domain.Manifest, err
 	return domain.Manifest{Name: "x", ContractVersion: f.contract}, nil
 }
 
-func (f *fakeWriter) Put(_ context.Context, _ domain.App, write domain.Write) error {
+func (f *fakeWriter) Put(_ context.Context, _ domain.App, write domain.Write) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.puts = append(f.puts, write.Path)
@@ -212,10 +272,14 @@ func (f *fakeWriter) Put(_ context.Context, _ domain.App, write domain.Write) er
 	f.bodies[write.Path] = write.Body
 	for suffix, err := range f.fail {
 		if strings.HasSuffix(write.Path, suffix) {
-			return err
+			return "", err
 		}
 	}
-	return nil
+	return "", nil
+}
+
+func (f *fakeWriter) Member(context.Context, domain.App, string, string) (domain.RemoteMember, bool, error) {
+	return domain.RemoteMember{}, false, nil
 }
 
 func (f *fakeWriter) EventCursor(context.Context, domain.App) (string, error) {
@@ -259,7 +323,7 @@ func newTestSyncer(t *testing.T, desired fakeDesired, feed *fakeFeed, store *fak
 
 func newTestAppSyncer(t *testing.T, app domain.App, desired fakeDesired, feed *fakeFeed, store *fakeStore, writer driven.AppWriter) *Syncer {
 	t.Helper()
-	syncer, err := NewSyncer(app, desired, feed, store, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour, time.Second)
+	syncer, err := NewSyncer(app, desired, feed, store, writer, &fakeAdopter{}, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +509,7 @@ func TestRunStartsWithFullPassAndStopsOnCancel(t *testing.T) {
 }
 
 func TestNewSyncerValidatesIntervals(t *testing.T) {
-	if _, err := NewSyncer(domain.App{}, fakeDesired{}, &fakeFeed{}, &fakeStore{}, &fakeWriter{}, nil, time.Minute, time.Minute, time.Second); err == nil {
+	if _, err := NewSyncer(domain.App{}, fakeDesired{}, &fakeFeed{}, &fakeStore{}, &fakeWriter{}, &fakeAdopter{}, nil, time.Minute, time.Minute, time.Second); err == nil {
 		t.Fatal("full interval equal to poll accepted")
 	}
 }
@@ -491,7 +555,7 @@ func (f *failingRecords) RecordTenant(context.Context, domain.TenantSync) error 
 
 func TestRecordFailureKeepsTheOriginalCode(t *testing.T) {
 	writer := &fakeWriter{contract: "0.1.0-draft.2", fail: map[string]error{"/v1/tenants/a": &domain.RequestError{Code: "conflict", Status: http.StatusConflict}}}
-	syncer, err := NewSyncer(domain.App{ID: "chat", PublicURL: "https://chat.example.com"}, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, &failingRecords{}, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour, time.Second)
+	syncer, err := NewSyncer(domain.App{ID: "chat", PublicURL: "https://chat.example.com"}, fakeDesired{snapshots: map[string]domain.TenantSnapshot{"a": tenant("a")}}, &fakeFeed{}, &failingRecords{}, writer, &fakeAdopter{}, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, time.Hour, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -615,12 +679,12 @@ type rateLimitedWriter struct {
 	limited bool
 }
 
-func (r *rateLimitedWriter) Put(ctx context.Context, app domain.App, write domain.Write) error {
+func (r *rateLimitedWriter) Put(ctx context.Context, app domain.App, write domain.Write) (string, error) {
 	r.mu.Lock()
 	if write.Path == r.limitOn && !r.limited {
 		r.limited = true
 		r.mu.Unlock()
-		return &domain.RequestError{Code: "rate_limited", Status: http.StatusTooManyRequests}
+		return "", &domain.RequestError{Code: "rate_limited", Status: http.StatusTooManyRequests}
 	}
 	r.mu.Unlock()
 	return r.fakeWriter.Put(ctx, app, write)
@@ -646,13 +710,13 @@ type failOnceWriter struct {
 	failures map[string]error
 }
 
-func (f *failOnceWriter) Put(ctx context.Context, app domain.App, write domain.Write) error {
+func (f *failOnceWriter) Put(ctx context.Context, app domain.App, write domain.Write) (string, error) {
 	f.mu.Lock()
 	err, ok := f.failures[write.Path]
 	delete(f.failures, write.Path)
 	f.mu.Unlock()
 	if ok {
-		return err
+		return "", err
 	}
 	return f.fakeWriter.Put(ctx, app, write)
 }
@@ -715,13 +779,13 @@ type emailWriter struct {
 	holder map[string]string
 }
 
-func (e *emailWriter) Put(ctx context.Context, app domain.App, write domain.Write) error {
+func (e *emailWriter) Put(ctx context.Context, app domain.App, write domain.Write) (string, error) {
 	e.mu.Lock()
 	email := write.Body["email"]
 	if email != "" {
 		if owner, held := e.holder[email]; held && owner != write.Path {
 			e.mu.Unlock()
-			return &domain.RequestError{Code: "conflict", Status: http.StatusConflict}
+			return "", &domain.RequestError{Code: "conflict", Status: http.StatusConflict}
 		}
 		for held, owner := range e.holder {
 			if owner == write.Path {
@@ -756,10 +820,10 @@ type blockingWriter struct {
 	cancelled chan struct{}
 }
 
-func (b *blockingWriter) Put(ctx context.Context, _ domain.App, _ domain.Write) error {
+func (b *blockingWriter) Put(ctx context.Context, _ domain.App, _ domain.Write) (string, error) {
 	<-ctx.Done()
 	close(b.cancelled)
-	return &domain.RequestError{Code: "timeout"}
+	return "", &domain.RequestError{Code: "timeout"}
 }
 
 func TestLosingTheLeaseInterruptsAWriteInFlight(t *testing.T) {
@@ -1080,12 +1144,12 @@ type releasingWriter struct {
 
 // Put refuses a membership while its member is not stored, as an application
 // refuses a child whose parent write failed.
-func (r *releasingWriter) Put(ctx context.Context, app domain.App, write domain.Write) error {
+func (r *releasingWriter) Put(ctx context.Context, app domain.App, write domain.Write) (string, error) {
 	r.mu.Lock()
 	_, memberStored := r.bodies["/v1/tenants/a/members/newcomer"]
 	r.mu.Unlock()
 	if strings.HasSuffix(write.Path, "/members/newcomer") && strings.Contains(write.Path, "/organizations/") && !memberStored {
-		return &domain.RequestError{Code: "parent_not_found", Status: http.StatusNotFound}
+		return "", &domain.RequestError{Code: "parent_not_found", Status: http.StatusNotFound}
 	}
 	return r.emailWriter.Put(ctx, app, write)
 }

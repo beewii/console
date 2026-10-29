@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -300,17 +301,74 @@ func TestPutSendsJSONAndReportsStatus(t *testing.T) {
 		}
 		_, _ = w.Write([]byte(`{"slug":"acme"}`))
 	}), authority{})
-	if err := client.Put(context.Background(), app, domain.Write{Path: "/v1/tenants/t1", Body: map[string]string{"slug": "acme", "status": "active"}}); err != nil {
+	if _, err := client.Put(context.Background(), app, domain.Write{Path: "/v1/tenants/t1", Body: map[string]string{"slug": "acme", "status": "active"}}); err != nil {
 		t.Fatalf("Put() error = %v", err)
 	}
 	got := <-requests
 	if got.method != http.MethodPut || got.path != "/v1/tenants/t1" || got.contentType != "application/json" || got.body != `{"slug":"acme","status":"active"}` {
 		t.Fatalf("request = %+v", got)
 	}
-	err := client.Put(context.Background(), app, domain.Write{Path: "/v1/busy", Body: map[string]string{}})
+	_, err := client.Put(context.Background(), app, domain.Write{Path: "/v1/busy", Body: map[string]string{}})
 	var requestErr *domain.RequestError
 	if !errors.As(err, &requestErr) || requestErr.Code != "rate_limited" || requestErr.Status != http.StatusTooManyRequests || requestErr.RetryAfter != 7*time.Second {
 		t.Fatalf("error = %#v", err)
+	}
+}
+
+func TestPutSendsTheConditionAndReturnsTheETag(t *testing.T) {
+	conditions := make(chan string, 2)
+	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conditions <- r.Header.Get("If-Match")
+		if r.Header.Get("If-Match") == `W/"stale"` {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			_, _ = w.Write([]byte(`{"error":{"code":"precondition_failed"}}`))
+			return
+		}
+		w.Header().Set("ETag", `W/"u-2"`)
+		_, _ = w.Write([]byte(`{}`))
+	}), authority{})
+	etag, err := client.Put(context.Background(), app, domain.Write{Path: "/v1/tenants/t/members/m", Body: map[string]string{}, IfMatch: `W/"u-1"`})
+	if err != nil || etag != `W/"u-2"` || <-conditions != `W/"u-1"` {
+		t.Fatalf("etag=%q err=%v", etag, err)
+	}
+	_, err = client.Put(context.Background(), app, domain.Write{Path: "/v1/tenants/t/members/m", Body: map[string]string{}, IfMatch: `W/"stale"`})
+	var requestErr *domain.RequestError
+	if <-conditions != `W/"stale"` || !errors.As(err, &requestErr) || requestErr.Status != http.StatusPreconditionFailed || requestErr.Code != "precondition_failed" {
+		t.Fatalf("error = %#v", err)
+	}
+}
+
+func TestMemberReadsTheContractFieldsAndETag(t *testing.T) {
+	bodies := map[string]string{
+		"/v1/tenants/t/members/ok":      `{"email":"ada@example.test","locale":"fr","tenant_role":"owner","status":"active","identity":{"issuer":"https://idp","subject":"s"}}`,
+		"/v1/tenants/t/members/bad":     `{"email":"ada@example.test","locale":7,"tenant_role":"owner","status":"active"}`,
+		"/v1/tenants/t/members/no-etag": `{"email":"ada@example.test","tenant_role":"owner","status":"active"}`,
+	}
+	client, app := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := bodies[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found"}}`))
+			return
+		}
+		if !strings.HasSuffix(r.URL.Path, "no-etag") {
+			w.Header().Set("ETag", `W/"u-7"`)
+		}
+		_, _ = w.Write([]byte(body))
+	}), authority{})
+	member, found, err := client.Member(context.Background(), app, "t", "ok")
+	want := map[string]string{"email": "ada@example.test", "locale": "fr", "tenant_role": "owner", "status": "active"}
+	if err != nil || !found || member.ETag != `W/"u-7"` || fmt.Sprint(member.Representation) != fmt.Sprint(want) {
+		t.Fatalf("member=%+v found=%t err=%v", member, found, err)
+	}
+	if _, found, err := client.Member(context.Background(), app, "t", "missing"); found || err != nil {
+		t.Fatalf("missing: found=%t err=%v", found, err)
+	}
+	for _, id := range []string{"bad", "no-etag"} {
+		var requestErr *domain.RequestError
+		if _, _, err := client.Member(context.Background(), app, "t", id); !errors.As(err, &requestErr) || requestErr.Code != "invalid_response" {
+			t.Fatalf("%s: %v", id, err)
+		}
 	}
 }
 
@@ -431,7 +489,7 @@ func TestPutSendsTheCallersRequestID(t *testing.T) {
 	}), authority{})
 	const ours = "0123456789abcdef0123456789abcdef"
 	for _, id := range []string{ours, "Not-Hex"} {
-		if err := client.Put(context.Background(), app, domain.Write{Path: "/v1/tenants/t", Body: map[string]string{}, RequestID: id}); err != nil {
+		if _, err := client.Put(context.Background(), app, domain.Write{Path: "/v1/tenants/t", Body: map[string]string{}, RequestID: id}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -471,10 +529,10 @@ func TestEventCursorAndPages(t *testing.T) {
 		t.Fatalf("query = %q", query)
 	}
 	first := page.Events[0]
-	if first.Type != "member.updated.v1" || first.TenantID != memberA || first.RequestID != "0123456789abcdef0123456789abcdef" || !first.Time.Equal(time.Date(2026, 10, 20, 10, 0, 0, 123456000, time.UTC)) {
+	if first.Type != "member.updated.v1" || first.TenantID != memberA || first.MemberID != memberB || first.ETag != `W/"1"` || first.RequestID != "0123456789abcdef0123456789abcdef" || !first.Time.Equal(time.Date(2026, 10, 20, 10, 0, 0, 123456000, time.UTC)) {
 		t.Fatalf("first event = %+v", first)
 	}
-	if page.Events[1].TenantID != "" {
+	if page.Events[1].TenantID != "" || page.Events[1].MemberID != "" || page.Events[1].ETag != "" {
 		t.Fatalf("an invalid tenant key was kept: %+v", page.Events[1])
 	}
 }

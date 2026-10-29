@@ -3,6 +3,9 @@ package httpadapter
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -293,5 +296,89 @@ func TestDatesKeepTheYearWhole(t *testing.T) {
 		if got := lifecycle(ctx, tenantRow{Tenant: platformdomain.Tenant{CreatedAt: at}})[0].Detail; got != want[1] {
 			t.Errorf("%s created=%q, want %q", tag, got, want[1])
 		}
+	}
+}
+
+// The signed-in account's locale wins over the cookie and the header, on the
+// full document and the HTMX fragment; a tag the console does not offer is
+// served in the closest supported language, or falls back to the cookie.
+func TestAccountLocaleWinsOverCookieAndHeader(t *testing.T) {
+	for _, test := range []struct {
+		name, account, lang, admin string
+	}{
+		{name: "account", account: "es", lang: "es", admin: "Resumen"},
+		{name: "regional account tag", account: "es-MX", lang: "es", admin: "Resumen"},
+		{name: "british account tag", account: "en-GB", lang: "en", admin: "What needs you in this workspace"},
+		{name: "latin american account tag", account: "es-419", lang: "es", admin: "Resumen"},
+		{name: "unsupported account tag serves the default", account: "pt-BR", lang: "en", admin: "What needs you in this workspace"},
+		{name: "no account choice", lang: "fr", admin: "Vue d'ensemble"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			auth, tenancy := ownerFakes()
+			tenancy.organizations = []tenantdomain.Organization{tenancy.resolveOrganization}
+			auth.identity.Locale = test.account
+			handler := newTestHandler(auth, tenancy, true)
+			cookies := []*http.Cookie{session(), {Name: localeCookieName, Value: "fr"}}
+			admin := strings.ReplaceAll(test.admin, "'", "&#39;")
+			full := localizedRequest(t, handler, "http://demo.localhost/admin", "en", false, cookies...)
+			if body := full.Body.String(); full.Code != http.StatusOK || !strings.HasPrefix(body, `<!doctype html><html lang="`+test.lang+`">`) || !strings.Contains(body, admin) {
+				t.Fatalf("admin status=%d body=%s", full.Code, body)
+			}
+			if got := full.Header().Get("Content-Language"); got != test.lang {
+				t.Fatalf("Content-Language=%q", got)
+			}
+			fragment := localizedRequest(t, handler, "http://demo.localhost/admin", "en", true, cookies...)
+			if body := fragment.Body.String(); strings.Contains(body, "<!doctype html>") || !strings.Contains(body, admin) || fragment.Header().Get("Content-Language") != test.lang {
+				t.Fatalf("fragment=%s", body)
+			}
+		})
+	}
+}
+
+func TestSignedInLocaleChoiceIsStoredOnTheAccount(t *testing.T) {
+	auth, tenancy := defaultFakes()
+	handler := newTestHandler(auth, tenancy, true)
+	req := httptest.NewRequest(http.MethodPost, "http://demo.localhost/locale", strings.NewReader("locale=es&return=%2Fadmin"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(session())
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	cookies := rec.Result().Cookies()
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/admin" || len(cookies) != 1 || cookies[0].Value != "es" {
+		t.Fatalf("status=%d location=%q cookies=%v", rec.Code, rec.Header().Get("Location"), cookies)
+	}
+	if !slices.Equal(tenancy.locales, []string{"es"}) || tenancy.gotActor.TenantID != httpTenantID || tenancy.gotActor.UserID != httpUserID || tenancy.gotActor.RequestID == "" {
+		t.Fatalf("locales=%v actor=%+v", tenancy.locales, tenancy.gotActor)
+	}
+
+	tenancy.localeErr = errors.New("database down")
+	req = httptest.NewRequest(http.MethodPost, "http://demo.localhost/locale", strings.NewReader("locale=fr"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(session())
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError || len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("failed write: status=%d cookies=%v", rec.Code, rec.Result().Cookies())
+	}
+}
+
+func TestSignedOutLocaleChoiceStaysInTheCookie(t *testing.T) {
+	auth, tenancy := defaultFakes()
+	rec := localeRequest(t, newTestHandler(auth, tenancy, true), "locale=fr", "")
+	if rec.Code != http.StatusSeeOther || len(rec.Result().Cookies()) != 1 || tenancy.writes != 0 {
+		t.Fatalf("status=%d cookies=%v writes=%d", rec.Code, rec.Result().Cookies(), tenancy.writes)
+	}
+}
+
+// An account tag with no close supported language is served in the
+// configured default, never in the cookie's or the header's language.
+func TestUnsupportedAccountLocaleServesTheConfiguredDefault(t *testing.T) {
+	auth, tenancy := ownerFakes()
+	tenancy.organizations = []tenantdomain.Organization{tenancy.resolveOrganization}
+	auth.identity.Locale = "pt-BR"
+	handler := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Development: true, DefaultLocale: "es"})
+	rec := localizedRequest(t, handler, "http://demo.localhost/admin", "fr", false, session(), &http.Cookie{Name: localeCookieName, Value: "fr"})
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Language") != "es" || !strings.Contains(rec.Body.String(), "Resumen") {
+		t.Fatalf("status=%d Content-Language=%q", rec.Code, rec.Header().Get("Content-Language"))
 	}
 }

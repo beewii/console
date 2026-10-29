@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/beewii/console/internal/core/appsync/domain"
@@ -64,6 +65,14 @@ type Syncer struct {
 	// resync carries the observer's request for a full pass after it missed
 	// events.
 	resync chan struct{}
+	// locales adopts a language chosen in the application. memberLocale
+	// reports that the manifest last read declares a contract carrying
+	// member locale; the observer reads it concurrently.
+	locales      driven.LocaleAdopter
+	memberLocale atomic.Bool
+	// members holds the member steps of an application that carries member
+	// locale; see member.go.
+	members memberSteps
 }
 
 type tenantRetry struct {
@@ -79,8 +88,8 @@ type fullPassState struct {
 // NewSyncer takes the client's request timeout. A new lease holder waits that
 // timeout plus LeaseLossDetection and one second before writing, so that a
 // request the previous holder sent before losing the lease has landed.
-func NewSyncer(app domain.App, desired driven.DesiredState, changes driven.ChangeFeed, store driven.SyncStore, client driven.AppWriter, logger *slog.Logger, poll, full, requestTimeout time.Duration) (*Syncer, error) {
-	if desired == nil || changes == nil || store == nil || client == nil || poll <= 0 || full <= poll || requestTimeout <= 0 {
+func NewSyncer(app domain.App, desired driven.DesiredState, changes driven.ChangeFeed, store driven.SyncStore, client driven.AppWriter, locales driven.LocaleAdopter, logger *slog.Logger, poll, full, requestTimeout time.Duration) (*Syncer, error) {
+	if desired == nil || changes == nil || store == nil || client == nil || locales == nil || poll <= 0 || full <= poll || requestTimeout <= 0 {
 		return nil, errors.New("application syncer dependencies and intervals must be valid")
 	}
 	grace := requestTimeout + LeaseLossDetection + time.Second
@@ -88,7 +97,7 @@ func NewSyncer(app domain.App, desired driven.DesiredState, changes driven.Chang
 		logger = slog.Default()
 	}
 	return &Syncer{app: app, desired: desired, changes: changes, store: store, client: client, logger: logger.With("app", app.ID), poll: poll, full: full, grace: grace, now: time.Now, retries: map[string]tenantRetry{},
-		sent: newSentRequests(), external: make(chan string, externalBuffer), resync: make(chan struct{}, 1)}, nil
+		sent: newSentRequests(), external: make(chan string, externalBuffer), resync: make(chan struct{}, 1), locales: locales, members: newMemberSteps()}, nil
 }
 
 // Run returns only when ctx is cancelled. It first waits for the
@@ -166,8 +175,9 @@ func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error 
 		return context.Cause(ctx)
 	}
 	// Another worker may have synced since this one last held the lease, so
-	// the first pass of a new lease is a whole one.
+	// the first pass of a new lease is a whole one, and writes nothing less.
 	s.pass = nil
+	s.members.forgetAdopted()
 	// The feed's end is captured before the first write, so the observer
 	// reads every event this lease's writes cause. Nothing is written until
 	// it is: events are part of the contract.
@@ -349,7 +359,16 @@ func (s *Syncer) checkManifest(ctx context.Context) error {
 	if !domain.CompatibleContract(manifest.ContractVersion) {
 		return domain.ErrIncompatible
 	}
+	s.memberLocale.Store(domain.SupportsMemberLocale(manifest.ContractVersion))
 	return nil
+}
+
+// target is the application as the plan addresses it, with the member
+// locale its manifest declares.
+func (s *Syncer) target() domain.App {
+	app := s.app
+	app.MemberLocale = s.memberLocale.Load()
+	return app
 }
 
 // reconcile sends a whole tenant, then suspends what the application still
@@ -378,18 +397,19 @@ func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 	if err != nil {
 		return s.consoleFailure(ctx, tenantID, fmt.Errorf("read tenant snapshot: %w", err))
 	}
-	host := domain.TenantHostname(snapshot.Slug, s.app)
+	app := s.target()
+	host := domain.TenantHostname(snapshot.Slug, app)
 	if found, err = s.store.AddHostname(ctx, s.app.ID, tenantID, host); err != nil {
 		return s.consoleFailure(ctx, tenantID, fmt.Errorf("record tenant hostname: %w", err))
 	}
 	if !found {
 		return nil
 	}
-	err = s.put(ctx, domain.Plan(snapshot, s.app, domain.Hosts{Previous: sent}))
+	err = s.put(ctx, domain.Plan(snapshot, app, domain.Hosts{Previous: sent}))
 	if err == nil || !domain.Transient(err) {
 		held, staleErr := s.held(ctx, snapshot)
 		if staleErr == nil {
-			staleErr = s.put(ctx, domain.Stale(snapshot, s.app, held))
+			staleErr = s.put(ctx, domain.Stale(snapshot, app, held))
 		}
 		if staleErr != nil && (err == nil || domain.Transient(staleErr)) {
 			err = staleErr
@@ -446,8 +466,16 @@ func (s *Syncer) put(ctx context.Context, writes []domain.Write) error {
 	var deferred, orphans []domain.Write
 	conflicts := map[string]error{}
 	send := func(write domain.Write) error {
-		write.RequestID = s.sent.issue()
-		err := s.retry(ctx, func() error { return s.client.Put(ctx, s.app, write) })
+		var err error
+		if tenantID, memberID, member := domain.ParseMemberPath(write.Path); member && s.memberLocale.Load() {
+			err = s.putMember(ctx, tenantID, memberID, write)
+		} else {
+			write.RequestID = s.sent.issue()
+			err = s.retry(ctx, func() error {
+				_, putErr := s.client.Put(ctx, s.app, write)
+				return putErr
+			})
+		}
 		switch {
 		case err == nil:
 			delete(conflicts, write.Path)

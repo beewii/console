@@ -173,6 +173,8 @@ type fakeTenancy struct {
 	gotSlug             string
 	gotActor            tenantdomain.Actor
 	writes              int
+	locales             []string
+	localeErr           error
 }
 
 func (f *fakeTenancy) ResolveActiveTenantByHostname(_ context.Context, hostname string) (tenantdomain.Tenant, error) {
@@ -311,6 +313,12 @@ func (f *fakeTenancy) RequeueAccessEmail(_ context.Context, actor tenantdomain.A
 	f.gotActor, f.writes = actor, f.writes+1
 	f.requeued = append(f.requeued, userID)
 	return f.resolveErr
+}
+
+func (f *fakeTenancy) SetOwnLocale(_ context.Context, actor tenantdomain.Actor, locale string) error {
+	f.gotActor, f.writes = actor, f.writes+1
+	f.locales = append(f.locales, locale)
+	return f.localeErr
 }
 
 func newTestHandler(auth *fakeAuth, tenancy *fakeTenancy, development bool) http.Handler {

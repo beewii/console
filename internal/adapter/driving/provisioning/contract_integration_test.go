@@ -269,7 +269,7 @@ func TestManagedContract(t *testing.T) {
 		var manifest map[string]string
 		decodeErr := json.NewDecoder(res.Body).Decode(&manifest)
 		res.Body.Close()
-		want := map[string]string{"name": "console", "version": "contract-fixture", "contract_version": "0.1.0-draft.2"}
+		want := map[string]string{"name": "console", "version": "contract-fixture", "contract_version": "0.1.0-draft.3"}
 		if decodeErr != nil || res.StatusCode != 200 || !reflect.DeepEqual(manifest, want) {
 			t.Fatal("unexpected manifest or build version")
 		}
@@ -313,7 +313,7 @@ func TestManagedContract(t *testing.T) {
 			Exit    int                                                               `json:"exit_code"`
 			Results []struct{ Scenario, Assertion, Expected, Observed, State string } `json:"results"`
 		}
-		if json.Unmarshal(data, &report) != nil || report.Version != "0.1.0-draft.2" || report.Profile != "provisioning" || report.Writes == 0 || report.Exit != exitCode {
+		if json.Unmarshal(data, &report) != nil || report.Version != "0.1.0-draft.3" || report.Profile != "provisioning" || report.Writes == 0 || report.Exit != exitCode {
 			t.Fatal("invalid conformance report")
 		}
 		covered := map[string]bool{}

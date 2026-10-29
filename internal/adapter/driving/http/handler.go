@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
+	"golang.org/x/text/language"
 
 	"github.com/beewii/console/assets"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
@@ -82,6 +83,7 @@ type handler struct {
 	authRequestCookieName string
 	authHandoffCookieName string
 	locales               *i18n.Bundle
+	defaultLocale         language.Tag
 	globalMux             *http.ServeMux
 	baseMux               *http.ServeMux
 	tenantMux             *http.ServeMux
@@ -131,6 +133,7 @@ func NewHandler(options Options) http.Handler {
 		authRequestCookieName: authRequestCookieName(options.Development),
 		authHandoffCookieName: authHandoffCookieName(options.Development),
 		locales:               locales,
+		defaultLocale:         defaultLocale,
 	}
 	perClientLimit, globalLimit := options.AuthRateLimitPerClient, options.AuthRateLimitGlobal
 	if perClientLimit <= 0 {

@@ -30,7 +30,7 @@ func TestManifestReturnsBuildAndContractVersionsWithoutStores(t *testing.T) {
 			if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}
-			want := map[string]string{"name": "console", "version": tt.want, "contract_version": "0.1.0-draft.2"}
+			want := map[string]string{"name": "console", "version": tt.want, "contract_version": "0.1.0-draft.3"}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("manifest=%v want=%v", got, want)
 			}

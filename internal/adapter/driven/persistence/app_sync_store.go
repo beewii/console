@@ -87,11 +87,7 @@ func (s *AppSyncStore) Snapshot(ctx context.Context, tenantID string) (appsyncdo
 			}); err != nil {
 			return fmt.Errorf("read organizations: %w", err)
 		}
-		if snapshot.Members, err = collect(ctx, tx, `SELECT id::text, email, COALESCE(display_name, ''), tenant_role, `+lifecycleStatusExpression+` FROM users WHERE tenant_id = $1 ORDER BY id`, tenantID,
-			func(row pgx.CollectableRow) (appsyncdomain.Member, error) {
-				var item appsyncdomain.Member
-				return item, row.Scan(&item.ID, &item.Email, &item.DisplayName, &item.TenantRole, &item.Status)
-			}); err != nil {
+		if snapshot.Members, err = collect(ctx, tx, memberSelect+` WHERE tenant_id = $1 ORDER BY id`, tenantID, scanMember); err != nil {
 			return fmt.Errorf("read members: %w", err)
 		}
 		if snapshot.Memberships, err = collect(ctx, tx, `SELECT organization_id::text, user_id::text, role, `+statusExpression+` FROM organization_memberships WHERE tenant_id = $1 ORDER BY organization_id, user_id`, tenantID,
@@ -124,6 +120,65 @@ func (s *AppSyncStore) Snapshot(ctx context.Context, tenantID string) (appsyncdo
 		return appsyncdomain.TenantSnapshot{}, fmt.Errorf("read tenant snapshot: %w", err)
 	}
 	return snapshot, nil
+}
+
+// memberSelect reads the members as Plan sends them.
+const memberSelect = `SELECT id::text, email, COALESCE(display_name, ''), locale, tenant_role, ` + lifecycleStatusExpression + ` FROM users`
+
+func scanMember(row pgx.CollectableRow) (appsyncdomain.Member, error) {
+	var item appsyncdomain.Member
+	return item, row.Scan(&item.ID, &item.Email, &item.DisplayName, &item.Locale, &item.TenantRole, &item.Status)
+}
+
+// Member reads one member under the tenant's RLS context, for comparison
+// with what an application returned.
+func (s *AppSyncStore) Member(ctx context.Context, tenantID, memberID string) (appsyncdomain.Member, bool, error) {
+	var members []appsyncdomain.Member
+	err := withTenantReadOnly(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, memberSelect+` WHERE tenant_id = $1 AND id = $2`, tenantID, memberID)
+		if err != nil {
+			return err
+		}
+		members, err = pgx.CollectRows(rows, scanMember)
+		return err
+	})
+	if err != nil {
+		return appsyncdomain.Member{}, false, fmt.Errorf("read member: %w", err)
+	}
+	if len(members) == 0 {
+		return appsyncdomain.Member{}, false, nil
+	}
+	return members[0], true, nil
+}
+
+func (s *AppSyncStore) MemberETag(ctx context.Context, appID, tenantID, memberID string) (string, bool, error) {
+	var etag string
+	err := s.pool.QueryRow(ctx, `SELECT etag FROM app_member_sync WHERE app_id = $1 AND tenant_id = $2 AND member_id = $3`, appID, tenantID, memberID).Scan(&etag)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read member etag: %w", err)
+	}
+	return etag, true, nil
+}
+
+// SaveMemberETag drops the ETag of a member the console no longer has: the
+// foreign key to users refuses it.
+func (s *AppSyncStore) SaveMemberETag(ctx context.Context, appID, tenantID, memberID, etag string) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO app_member_sync (app_id, tenant_id, member_id, etag, updated_at) VALUES ($1, $2, $3, $4, now())
+		ON CONFLICT (app_id, tenant_id, member_id) DO UPDATE SET etag = EXCLUDED.etag, updated_at = EXCLUDED.updated_at`, appID, tenantID, memberID, etag)
+	if err != nil && !isForeignKey(err) {
+		return fmt.Errorf("record member etag: %w", err)
+	}
+	return nil
+}
+
+func (s *AppSyncStore) ForgetMemberETag(ctx context.Context, appID, tenantID, memberID string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM app_member_sync WHERE app_id = $1 AND tenant_id = $2 AND member_id = $3`, appID, tenantID, memberID); err != nil {
+		return fmt.Errorf("forget member etag: %w", err)
+	}
+	return nil
 }
 
 func (s *AppSyncStore) lifecycleBarrier(ctx context.Context) (time.Time, error) {

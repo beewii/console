@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -204,19 +205,30 @@ type OrganizationAccess struct {
 // It carries identity metadata only; organization contents are never part of
 // it.
 type Account struct {
-	IdentityIssuer      string
-	IdentitySubject     string
-	UpdatedAt           time.Time
-	TenantID            string
-	UserID              string
-	Email               string
-	DisplayName         string
+	IdentityIssuer  string
+	IdentitySubject string
+	UpdatedAt       time.Time
+	TenantID        string
+	UserID          string
+	Email           string
+	DisplayName     string
+	// Locale is the person's interface language, a canonical tag or empty.
+	Locale              string
 	TenantRole          TenantRole
 	Status              Status
 	FirstLoginCompleted bool
 	// AccessEmail is the state of the account's access email: not_queued,
 	// pending, processing, sent, or failed. Only console reads fill it in.
 	AccessEmail string
+}
+
+// LocaleChange writes one account's locale. Exactly one actor is set: the
+// person choosing it (ActorUserID) or the application it was adopted from
+// (ActorURI, with its RequestID).
+type LocaleChange struct {
+	TenantID, UserID, Locale string
+	ActorUserID, ActorURI    string
+	RequestID                string
 }
 
 type AccountCreation struct {
@@ -248,6 +260,10 @@ const (
 	EventAccountStatusChanged      EventAction = "account.status_changed"
 	EventAccountTenantRoleChanged  EventAction = "account.tenant_role_changed"
 	EventAccountCreated            EventAction = "account.created"
+	// EventAccountUpdated is published as member.updated.v1. The console
+	// records it for a language choice, its own or adopted from an
+	// application.
+	EventAccountUpdated EventAction = "account.updated"
 )
 
 type EventSubject string
@@ -332,6 +348,22 @@ func NormalizeHostname(value string) (string, error) {
 			}
 			return "", &ValidationError{Field: "hostname", Message: "must be a valid DNS hostname"}
 		}
+	}
+	return value, nil
+}
+
+// localePattern is the App Covenant draft.3 canonical language tag: 2-3
+// lowercase letters, an optional script with only its first letter uppercase,
+// and an optional 2-letter uppercase or 3-digit region.
+var localePattern = regexp.MustCompile(`^[a-z]{2,3}(-[A-Z][a-z]{3})?(-([A-Z]{2}|[0-9]{3}))?$`)
+
+// NormalizeLocale trims a language tag and checks its canonical syntax. Case
+// is significant and never rewritten. Empty means no choice. A valid tag is
+// kept whether or not the console offers that language.
+func NormalizeLocale(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value != "" && (len(value) > 12 || !localePattern.MatchString(value)) {
+		return "", &ValidationError{Field: "locale", Message: "must be empty or a canonical language tag"}
 	}
 	return value, nil
 }

@@ -282,7 +282,7 @@ func (e *endlessFeed) Events(_ context.Context, _ domain.App, cursor string) (do
 func TestCatchUpIsBoundedPerPollInterval(t *testing.T) {
 	store := &fakeStore{eventCursor: "c"}
 	writer := &endlessFeed{fakeWriter: fakeWriter{contract: "0.1.0-draft.2"}}
-	syncer, err := NewSyncer(domain.App{ID: "chat"}, fakeDesired{}, &fakeFeed{}, store, writer, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Hour, 2*time.Hour, time.Second)
+	syncer, err := NewSyncer(domain.App{ID: "chat"}, fakeDesired{}, &fakeFeed{}, store, writer, &fakeAdopter{}, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Hour, 2*time.Hour, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}

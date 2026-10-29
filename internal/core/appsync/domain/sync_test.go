@@ -267,7 +267,7 @@ func TestCollections(t *testing.T) {
 		{MembershipCollection("t1", "o1"), Collection{Path: "/v1/tenants/t1/organizations/o1/members", KeyField: "member_id", Fields: []string{"role", "status"}}},
 		{TeamCollection("t1", "o1"), Collection{Path: "/v1/tenants/t1/organizations/o1/teams", KeyField: "team_id", Fields: []string{"slug", "name", "status"}}},
 		{OrganizationCollection("t1"), Collection{Path: "/v1/tenants/t1/organizations", KeyField: "organization_id", Fields: []string{"slug", "name", "status"}}},
-		{MemberCollection("t1"), Collection{Path: "/v1/tenants/t1/members", KeyField: "member_id", Fields: []string{"email", "tenant_role", "status"}, Optional: []string{"display_name"}}},
+		{MemberCollection("t1"), Collection{Path: "/v1/tenants/t1/members", KeyField: "member_id", Fields: []string{"email", "tenant_role", "status"}, Optional: []string{"display_name", "locale"}}},
 		{TeamMembershipCollection("t1", "o1", "team1"), Collection{Path: "/v1/tenants/t1/organizations/o1/teams/team1/members", KeyField: "member_id", Fields: []string{"status"}}},
 		{BindingCollection("t1"), Collection{Path: "/v1/tenants/t1/service-bindings", KeyField: "service_id", NamedKey: true, Fields: []string{"endpoint", "audience", "status"}}},
 	} {
@@ -400,5 +400,23 @@ func TestNoDriftBeforeTheFirstSuccessfulSync(t *testing.T) {
 	observation := TenantObservation{LastEventType: "member.updated.v1", LastEventAt: at, ObservedAt: at, ExternalAt: at}
 	if s := StatusOf(App{ID: "chat"}, TenantSync{}, false, observation, ObservationProgress{}); s.Drift {
 		t.Fatalf("status = %+v", s)
+	}
+}
+
+func TestPlanSendsMemberLocaleOnlyToApplicationsThatCarryIt(t *testing.T) {
+	snapshot := TenantSnapshot{ID: "t1", Slug: "acme", Name: "Acme", Status: "active",
+		Members: []Member{{ID: "m1", Email: "ada@acme.test", Locale: "fr", TenantRole: "owner", Status: "active"}, {ID: "m2", Email: "bob@acme.test", TenantRole: "member", Status: "active"}}}
+	draft2 := Plan(snapshot, testApp, Hosts{})
+	if _, sent := draft2[2].Body["locale"]; sent || draft2[2].Path != "/v1/tenants/t1/members/m1" {
+		t.Fatalf("draft.2 member = %+v", draft2[2])
+	}
+	app := testApp
+	app.MemberLocale = true
+	draft3 := Plan(snapshot, app, Hosts{})
+	if draft3[2].Body["locale"] != "fr" {
+		t.Fatalf("draft.3 member = %+v", draft3[2])
+	}
+	if _, sent := draft3[3].Body["locale"]; sent {
+		t.Fatalf("empty locale sent: %+v", draft3[3])
 	}
 }

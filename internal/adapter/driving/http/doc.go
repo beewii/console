@@ -103,9 +103,14 @@
 // The localize middleware sits in the common chain and resolves each request
 // language once: the console_locale cookie written by POST /locale, then
 // Accept-Language, then the configured default. It sets Content-Language and
-// Vary on every page. POST /locale, open on every host without a session like
-// POST /theme, accepts only a supported canonical tag and returns to a local
-// path. Templates and handlers render copy only through t(ctx, key) with keys
+// Vary on every page. requireAuth then renders the request in the closest
+// supported language to the signed-in account's locale (i18n.Bundle.Closest),
+// or in the configured default when none is close, such as pt-BR; only an
+// account without a stored locale keeps the language localize resolved. POST /locale, open on every host without a session like POST
+// /theme, accepts only a supported canonical tag and returns to a local path;
+// while signed in it also calls SetOwnLocale, which is never gated by
+// requireConsoleWrites because a person's own language is not a member write
+// of the control plane. Templates and handlers render copy only through t(ctx, key) with keys
 // from internal/i18n; state words, roles and date parts are translated through
 // the status., role., role_label., role_help. and date. key prefixes, and the
 // notice and sign-in failure templates take keys rather than text. Logs, the

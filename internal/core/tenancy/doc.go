@@ -69,6 +69,15 @@
 // export acknowledgement through a consumer-owned port. Deleted state is readable
 // but not a PUT input. Persistence freezes subtrees, preserves last owners and
 // runs retention/acknowledgement-gated purge with product cleanup atomically.
+// SetOwnLocale stores the signed-in person's interface language on their
+// account and needs no permission: a person always chooses their own, even
+// while the control plane owns the member family, as App Covenant draft.3
+// allows. AdoptMemberLocale writes the same field from an application's
+// choice, audited under that application's URI; it is the only path an
+// application takes into an account. Both validate the contract's canonical
+// tag, keep a valid tag the console does not offer, and record one
+// account.updated fact, published as member.updated.v1, in the same
+// transaction; the same value writes nothing.
 // Teams group members of one organization. They are flat and carry no roles;
 // the manage_teams organization permission governs the console. A team
 // membership requires the member's organization membership in the same

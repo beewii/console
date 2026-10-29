@@ -15,7 +15,9 @@
 // With applications declared, in either mode, the worker also runs one appsync
 // loop per application, with its event observer under the same lease, using
 // the provisioner identity and the outbound App Covenant client; serve gives the directory the application identity to read
-// the recorded outcomes.
+// the recorded outcomes. The same provisioner identity adopts a member's locale
+// chosen in an application through the tenancy service (localeAdopter), under
+// the reserved urn:console:app:<id> actor.
 // provision export captures a feed cursor before a consistent resource snapshot,
 // writing personal data only to a new 0600 NDJSON file with a completion digest.
 // provision detach requires explicit webhook discard and owner credentials;
@@ -42,5 +44,7 @@
 // logged as deferred, not as a failure.
 // One scope per transaction bounds failure; cancellation stops all loops.
 // An integration test runs the application sync worker against a controlled
-// App Covenant server across a stop and a restart.
+// App Covenant server across a stop and a restart; another runs it against two
+// draft.3 servers and carries a language chosen in one to the console and the
+// other, and one chosen in the console to both.
 package cli

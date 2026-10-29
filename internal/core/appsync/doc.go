@@ -112,7 +112,11 @@
 // that got no response is kept in memory and sent again with the same body,
 // condition and request ID before anything else for that member, and that
 // member's events wait: the page is not applied, so the cursor never passes
-// them. Each application has its own lease and worker, so steps of one member
+// them. Once it succeeds, the desired member is written after it when it has
+// moved on since. A reconciliation that no longer sends a member, such as
+// after a purge, drops its unanswered write, so its events stop waiting. The
+// manifest is read before observation starts, so the observer handles member
+// events this way from its first page. Each application has its own lease and worker, so steps of one member
 // are serialized within an application; across applications the desired
 // value lives in the console and every adoption is a change-feed entry each
 // application's Syncer reconciles after it, so all of them end on the last

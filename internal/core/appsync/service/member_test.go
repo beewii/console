@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/beewii/console/internal/core/appsync/domain"
 )
@@ -27,6 +28,7 @@ type memberApp struct {
 	bodies     []map[string]string
 	ids        []string
 	lose       int
+	drop       int
 	refuse     map[string]error
 	reads      int
 }
@@ -62,6 +64,10 @@ func (m *memberApp) Put(ctx context.Context, app domain.App, write domain.Write)
 	m.puts = append(m.puts, write.Path)
 	if err := m.refuse[write.Path]; err != nil {
 		return "", err
+	}
+	if m.drop > 0 {
+		m.drop--
+		return "", &domain.RequestError{Code: "timeout"}
 	}
 	held, exists := m.members[write.Path]
 	if write.IfMatch != "" && (!exists || write.IfMatch != etagOf(m.etags[write.Path])) {
@@ -297,6 +303,91 @@ func TestEventWaitsWhileAMemberWriteIsUnanswered(t *testing.T) {
 	}
 	if _, err := syncer.observeOnce(context.Background()); err != nil || store.eventCursor != "c2" {
 		t.Fatalf("cursor=%q err=%v", store.eventCursor, err)
+	}
+}
+
+func TestReplayedMemberWriteIsFollowedByTheNewerDesiredValue(t *testing.T) {
+	syncer, app, _, _, snapshots := memberFixture(t)
+	snapshot := snapshots["a"]
+	snapshot.Members[0].DisplayName = "Ada"
+	snapshots["a"] = snapshot
+	app.drop = 1
+	if err := syncer.reconcile(context.Background(), "a"); !domain.NoResponse(err) {
+		t.Fatalf("reconcile = %v", err)
+	}
+	lost := len(app.bodies) - 1
+	// The write never reached the application, and the desired value moves
+	// on before it is sent again.
+	snapshot.Members[0].Locale = "es"
+	snapshots["a"] = snapshot
+	if err := syncer.reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(app.bodies[lost+1], app.bodies[lost]) || app.ids[lost+1] != app.ids[lost] {
+		t.Fatalf("retry differs: %v %q / %v %q", app.bodies[lost], app.ids[lost], app.bodies[lost+1], app.ids[lost+1])
+	}
+	if len(app.bodies) != lost+3 || app.bodies[lost+2]["locale"] != "es" || app.conditions[lost+2] != etagOf(2) {
+		t.Fatalf("newer write = %v if-match %q", app.bodies[lost+2], app.conditions[lost+2])
+	}
+	if held := app.members[memberPath]; held["locale"] != "es" || held["display_name"] != "Ada" {
+		t.Fatalf("held=%v", held)
+	}
+}
+
+func TestUnansweredWriteOfAPurgedTenantNoLongerHoldsTheFeed(t *testing.T) {
+	syncer, app, store, _, snapshots := memberFixture(t)
+	snapshot := snapshots["a"]
+	snapshot.Members[0].DisplayName = "Ada"
+	snapshots["a"] = snapshot
+	app.lose = 1
+	if err := syncer.reconcile(context.Background(), "a"); !domain.NoResponse(err) {
+		t.Fatalf("reconcile = %v", err)
+	}
+	app.feed = map[string]domain.EventPage{"c1": {Next: "c2", Events: []domain.Event{
+		{Type: "member.updated.v1", TenantID: "a", MemberID: "a-owner", ETag: etagOf(2), RequestID: domain.NewRequestID()},
+	}}}
+	// The tenant is purged before the write is answered: nothing will send
+	// it again, so its event no longer waits.
+	store.purged = map[string]bool{"a": true}
+	if err := syncer.reconcile(context.Background(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := syncer.observeOnce(context.Background()); err != nil || store.eventCursor != "c2" {
+		t.Fatalf("cursor=%q err=%v", store.eventCursor, err)
+	}
+}
+
+// cursorProbe runs probe when the observation captures the feed's end.
+type cursorProbe struct {
+	*memberApp
+	probe func()
+}
+
+func (c cursorProbe) EventCursor(ctx context.Context, app domain.App) (string, error) {
+	c.probe()
+	return c.memberApp.EventCursor(ctx, app)
+}
+
+func TestManifestIsReadBeforeObservationStarts(t *testing.T) {
+	known := make(chan bool, 1)
+	var syncer *Syncer
+	writer := cursorProbe{memberApp: newMemberApp(draft3), probe: func() {
+		select {
+		case known <- syncer.memberLocale.Load():
+		default:
+		}
+	}}
+	syncer = newTestSyncer(t, fakeDesired{}, &fakeFeed{}, &fakeStore{}, writer)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = syncer.Run(ctx) }()
+	select {
+	case locale := <-known:
+		if !locale {
+			t.Fatal("observation started before the manifest was read")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the event cursor was never captured")
 	}
 }
 

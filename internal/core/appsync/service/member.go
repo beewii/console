@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/beewii/console/internal/core/appsync/domain"
@@ -46,6 +47,20 @@ func (m *memberSteps) forgetAdopted() {
 	clear(m.adopted)
 }
 
+// settleUnanswered drops the unanswered writes of a tenant that its
+// reconciliation no longer sends, such as those of a member or a tenant purged
+// since: nothing would answer them, and the member's events would wait, and
+// with them the application's whole feed, forever.
+func (m *memberSteps) settleUnanswered(tenantID string, writes []domain.Write) {
+	m.Lock()
+	defer m.Unlock()
+	for path := range m.unanswered {
+		if owner, _, _ := domain.ParseMemberPath(path); owner == tenantID && !slices.ContainsFunc(writes, func(write domain.Write) bool { return write.Path == path }) {
+			delete(m.unanswered, path)
+		}
+	}
+}
+
 func preconditionFailed(err error) bool {
 	var requestErr *domain.RequestError
 	return errors.As(err, &requestErr) && requestErr.Status == http.StatusPreconditionFailed
@@ -57,11 +72,15 @@ func preconditionFailed(err error) bool {
 // changed there meanwhile: it is read back and the adoption rule applied
 // before writing again, so a language chosen there concurrently is adopted
 // instead of overwritten. A write is skipped while the application holds the
-// representation whose locale was just adopted from it.
+// representation whose locale was just adopted from it. An unanswered write
+// is sent again first; once it succeeds, the caller's write follows when the
+// desired representation has moved on since.
 func (s *Syncer) putMember(ctx context.Context, tenantID, memberID string, write domain.Write) error {
 	s.members.Lock()
 	defer s.members.Unlock()
+	var desired map[string]string
 	if pending, ok := s.members.unanswered[write.Path]; ok {
+		desired = write.Body
 		write = pending
 	} else {
 		if held, ok := s.members.adopted[write.Path]; ok && domain.CompareMember(held, write.Body) == domain.MemberEqual {
@@ -89,7 +108,15 @@ func (s *Syncer) putMember(ctx context.Context, tenantID, memberID string, write
 		delete(s.members.unanswered, write.Path)
 		if err == nil {
 			delete(s.members.adopted, write.Path)
-			return s.recordMemberETag(ctx, tenantID, memberID, etag)
+			if err := s.recordMemberETag(ctx, tenantID, memberID, etag); err != nil {
+				return err
+			}
+			if desired == nil || domain.CompareMember(write.Body, desired) == domain.MemberEqual {
+				return nil
+			}
+			write = domain.Write{Path: write.Path, Body: desired, IfMatch: etag, RequestID: s.sent.issue()}
+			desired = nil
+			continue
 		}
 		if !preconditionFailed(err) || round == maxPreconditionRounds {
 			return err
@@ -98,8 +125,9 @@ func (s *Syncer) putMember(ctx context.Context, tenantID, memberID string, write
 		if err != nil || done {
 			return err
 		}
+		// The read-back built next from the desired representation as it is now.
 		next.RequestID = s.sent.issue()
-		write = next
+		write, desired = next, nil
 	}
 }
 

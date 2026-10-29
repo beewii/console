@@ -180,16 +180,20 @@ func (s *Syncer) runLeased(parent context.Context, lease driven.AppLease) error 
 	s.members.forgetAdopted()
 	// The feed's end is captured before the first write, so the observer
 	// reads every event this lease's writes cause. Nothing is written until
-	// it is: events are part of the contract.
+	// it is: events are part of the contract. The manifest is read first, so
+	// the observer knows from its first page whether members carry a locale.
 	for backoff := minBackoff; ; backoff = min(2*backoff, maxBackoff) {
-		err := s.startObservation(ctx)
+		err := s.checkManifest(ctx)
+		if err == nil {
+			err = s.startObservation(ctx)
+		}
 		if err == nil {
 			break
 		}
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
 		}
-		s.logger.WarnContext(ctx, "capture application event cursor failed; writes wait for it", "code", domain.CodeOf(err), "retry_in", backoff)
+		s.logger.WarnContext(ctx, "prepare application observation failed; writes wait for it", "code", domain.CodeOf(err), "retry_in", backoff)
 		if !sleep(ctx, backoff) {
 			return context.Cause(ctx)
 		}
@@ -388,10 +392,12 @@ func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 		return fmt.Errorf("begin tenant sync: %w", err)
 	}
 	if !found {
+		s.members.settleUnanswered(tenantID, nil)
 		return nil
 	}
 	snapshot, err := s.desired.Snapshot(ctx, tenantID)
 	if errors.Is(err, domain.ErrTenantNotFound) {
+		s.members.settleUnanswered(tenantID, nil)
 		return nil
 	}
 	if err != nil {
@@ -405,11 +411,14 @@ func (s *Syncer) reconcile(ctx context.Context, tenantID string) error {
 	if !found {
 		return nil
 	}
-	err = s.put(ctx, domain.Plan(snapshot, app, domain.Hosts{Previous: sent}))
+	plan := domain.Plan(snapshot, app, domain.Hosts{Previous: sent})
+	err = s.put(ctx, plan)
 	if err == nil || !domain.Transient(err) {
 		held, staleErr := s.held(ctx, snapshot)
 		if staleErr == nil {
-			staleErr = s.put(ctx, domain.Stale(snapshot, app, held))
+			stale := domain.Stale(snapshot, app, held)
+			s.members.settleUnanswered(tenantID, slices.Concat(plan, stale))
+			staleErr = s.put(ctx, stale)
 		}
 		if staleErr != nil && (err == nil || domain.Transient(staleErr)) {
 			err = staleErr

@@ -91,6 +91,39 @@
 // an event held behind one of its unsettled lower sequences may arrive after a
 // tenant is ready.
 //
+// An application whose manifest declares a contract carrying member locale
+// (domain.SupportsMemberLocale: 0.1.0-draft.3 or later) is sent each
+// member's locale, omitted when empty; one on draft.2 is never sent nor read
+// for one. For such an application every member step is serialized under one
+// lock (member.go): a PUT carries If-Match with the ETag recorded for the
+// console's last write of that member there (SyncStore.MemberETag) and records
+// the ETag it gets back in the same step. The observer handles each member
+// event on its own: one with the console's request ID or the recorded ETag is
+// its own; any other is read back (AppWriter.Member) and compared with the
+// desired member read then (DesiredState.Member). Equal records the ETag as
+// the console's own; a difference by locale only is the person's choice and
+// is adopted through the LocaleAdopter, which publishes a member change: every
+// other application then receives it through the change feed, and the
+// application that made the choice is not written back while it still holds
+// the adopted representation. Any other difference, including a locale the
+// console refuses (domain.ErrLocaleRefused), is drift. A 412 on a member PUT
+// is read back and the same rule applied before writing again; a read-back
+// equal to the refused body is the console's own earlier write. A member PUT
+// that got no response is kept in memory and sent again with the same body,
+// condition and request ID before anything else for that member, and that
+// member's events wait: the page is not applied, so the cursor never passes
+// them. Once it succeeds, the desired member is written after it when it has
+// moved on since. A reconciliation that no longer sends a member, such as
+// after a purge, drops its unanswered write, so its events stop waiting. The
+// manifest is read before observation starts, so the observer handles member
+// events this way from its first page. Each application has its own lease and worker, so steps of one member
+// are serialized within an application; across applications the desired
+// value lives in the console and every adoption is a change-feed entry each
+// application's Syncer reconciles after it, so all of them end on the last
+// adopted value. The adopted representations are forgotten whenever events
+// may have been missed or a new lease starts, so the next pass writes every
+// member.
+//
 // Support reads one tenant's state in every application: reachability, the
 // tenant's representation reduced to slug, name and status, its member count
 // by status, and the support reads an application is declared with, each

@@ -241,3 +241,22 @@ func TestContextCarriesTheLanguage(t *testing.T) {
 		t.Fatalf("options=%v language=%v", got, Language(ctx))
 	}
 }
+
+func TestClosestServesAStoredTagInTheNearestLanguage(t *testing.T) {
+	bundle, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for stored, want := range map[string]language.Tag{
+		"en-GB":      language.English,
+		"es-419":     language.Spanish,
+		"fr-CA":      language.French,
+		"pt-BR":      language.German,
+		"zh-Hant-TW": language.German,
+		"not a tag!": language.German,
+	} {
+		if got := bundle.Closest(stored, language.German); got != want {
+			t.Errorf("Closest(%q)=%v, want %v", stored, got, want)
+		}
+	}
+}

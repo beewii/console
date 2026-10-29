@@ -84,7 +84,7 @@ func (h *handler) registerReads(mux *http.ServeMux) {
 			return h.reads.ListProvisioningMembers(r.Context(), r.PathValue("tenantID"), page)
 		},
 		func(item domain.Account) (listItem, string) {
-			return listItem{Key: map[string]string{"tenant_id": item.TenantID, "member_id": item.UserID}, Representation: memberRepresentation{Identity: representIdentity(item.IdentityIssuer, item.IdentitySubject), Email: item.Email, DisplayName: item.DisplayName, TenantRole: item.TenantRole, Status: authdomain.AccountStatus(item.Status)}, ETag: resourceETag(item.UpdatedAt)}, item.UserID
+			return listItem{Key: map[string]string{"tenant_id": item.TenantID, "member_id": item.UserID}, Representation: memberRepresentation{Identity: representIdentity(item.IdentityIssuer, item.IdentitySubject), Email: item.Email, DisplayName: item.DisplayName, Locale: item.Locale, TenantRole: item.TenantRole, Status: authdomain.AccountStatus(item.Status)}, ETag: resourceETag(item.UpdatedAt)}, item.UserID
 		},
 	)
 	registerWritableResource(h, mux, "/v1/tenants/{tenantID}/organizations/{organizationID}/members/{memberID}", "/v1/tenants/{tenantID}/organizations/{organizationID}/members",

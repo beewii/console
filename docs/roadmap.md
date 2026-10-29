@@ -292,6 +292,7 @@ Outcome: proof of the out-of-band argument without a demo stack.
 | 5 Support view | 1 | 1.5 |
 | 6 Resilience | 2 | 0.5 |
 | 7 Console shells | 0-6 | - |
+| 8 Interface language across applications | 2, 4 | - |
 
 ## Slice 7: console shells
 
@@ -317,6 +318,21 @@ Outcome: the two shells of the design "BeeWii Console - UX des deux shells"
   person's teams, organization owners by name, organization activity, the
   exact address lookup, tenant creation time, domains, platform activity, and
   the address check. No migration.
+
+## Slice 8: interface language across applications
+
+Status: implemented on branch `feat/member-locale`. The plan and its
+synchronization model are in [Interface language](locale.md) (its slice 3).
+
+- `users.locale` (migration `000020_user_locale`) is the person's choice,
+  chosen in the console (`POST /locale` while signed in) or adopted from an
+  application, and renders the console for that account.
+- The console speaks App Covenant `0.1.0-draft.3`: member `locale` on the
+  provisioning API, and outbound to the applications that declare draft.3.
+- Per application and member, the ETag of the console's last write
+  (migration `000021_member_sync_etags`) tells its own events from a
+  person's; a language chosen in an application is adopted and written to the
+  other draft.3 applications with `If-Match`, never back to its origin.
 
 ## Deviations from repository rules (to document when implemented)
 

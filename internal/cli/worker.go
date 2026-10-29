@@ -19,6 +19,7 @@ import (
 	"github.com/beewii/console/internal/config"
 	mailservice "github.com/beewii/console/internal/core/accessmail/service"
 	appsyncservice "github.com/beewii/console/internal/core/appsync/service"
+	tenancyservice "github.com/beewii/console/internal/core/tenancy/service"
 	webhookcore "github.com/beewii/console/internal/core/webhook"
 	"github.com/beewii/console/internal/i18n"
 )
@@ -92,7 +93,8 @@ func accessEmailWorker(ctx context.Context, cfg config.Config, logger *slog.Logg
 }
 
 // appSyncWorker reconciles the console's tenants into every declared
-// application with the provisioner role, one loop per application.
+// application with the provisioner role, one loop per application. The same
+// role adopts the language a person chose in an application.
 func appSyncWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	pool, err := persistence.Open(ctx, cfg.ProvisioningDatabaseURL, cfg.DatabaseMaxConns)
 	if err != nil {
@@ -105,10 +107,11 @@ func appSyncWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) 
 	}
 	defer client.Close()
 	store := persistence.NewAppSyncStore(pool)
+	locales := localeAdopter{tenancy: tenancyservice.New(persistence.NewTenancyStore(pool))}
 	warnUndeclaredApps(ctx, store, cfg.Applications, logger)
 	syncers := make([]*appsyncservice.Syncer, 0, len(cfg.Applications))
 	for _, app := range declaredApps(cfg.Applications) {
-		syncer, err := appsyncservice.NewSyncer(app, store, store, store, client, logger, cfg.AppSyncPollInterval, cfg.AppSyncFullInterval, cfg.AppSyncTimeout)
+		syncer, err := appsyncservice.NewSyncer(app, store, store, store, client, locales, logger, cfg.AppSyncPollInterval, cfg.AppSyncFullInterval, cfg.AppSyncTimeout)
 		if err != nil {
 			return err
 		}

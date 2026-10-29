@@ -64,6 +64,14 @@
 // horizon with it. A page that caught up moves observed_until, the horizon,
 // to the database time taken before its request, never back; RestartEvents
 // stamps restarted_at, before which no sync counts as observed.
+// The member ETags of migration 000021 (app_member_sync) are RLS-free sync
+// bookkeeping too, holding identifiers and opaque versions only; a foreign key
+// to users drops them with a purged member, and SaveMemberETag records nothing
+// for a member the console does not have. Member reads the desired member
+// under the tenant's RLS context. users.locale (migration 000020) carries the
+// draft.3 tag check, and resolve_active_principal_account returns it for the
+// session. SetAccountLocale writes it with one account.updated record, as the
+// person or as an application URI, and nothing on the same value.
 // ObservationProgress reads both, and the application role may read them
 // without the opaque cursor. Like 000018, these tables hold identifiers, times
 // and event types only and carry no row-level security.

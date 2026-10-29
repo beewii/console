@@ -28,6 +28,10 @@ type App struct {
 	// Bindings are the other applications this one calls; Plan writes it an
 	// App Covenant service binding to each.
 	Bindings []Binding
+	// MemberLocale reports that the application's contract carries member
+	// locale (SupportsMemberLocale). It is not configured: the Syncer sets it
+	// from the manifest it last read.
+	MemberLocale bool
 }
 
 // Binding is a provider application another one calls. ServiceID is the
@@ -94,6 +98,28 @@ func CompatibleContract(version string) bool {
 		}
 	}
 	return parts[0]+"."+parts[1] == SupportedContract
+}
+
+// SupportsMemberLocale reports whether a compatible contract version carries
+// member locale, written by the console and adopted from the application:
+// 0.1.0-draft.3, a later draft of 0.1.0, or a release of the contract line.
+func SupportsMemberLocale(version string) bool {
+	if !CompatibleContract(version) {
+		return false
+	}
+	core, prerelease, found := strings.Cut(version, "-")
+	if core != "0.1.0" {
+		return true
+	}
+	if !found {
+		return true
+	}
+	draft, ok := strings.CutPrefix(prerelease, "draft.")
+	if !ok {
+		return false
+	}
+	number, err := strconv.ParseUint(draft, 10, 32)
+	return err == nil && number >= 3
 }
 
 // CodeOf returns the fixed code of a RequestError, "unsupported_contract" for

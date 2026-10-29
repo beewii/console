@@ -140,12 +140,12 @@ func (s *ProvisioningReadStore) ListProvisioningOrganizations(ctx context.Contex
 
 func scanProvisioningMember(rows pgx.Rows) (domain.Account, error) {
 	var item domain.Account
-	err := rows.Scan(&item.TenantID, &item.UserID, &item.Email, &item.DisplayName, &item.TenantRole, &item.Status, &item.UpdatedAt, &item.IdentityIssuer, &item.IdentitySubject)
+	err := rows.Scan(&item.TenantID, &item.UserID, &item.Email, &item.DisplayName, &item.Locale, &item.TenantRole, &item.Status, &item.UpdatedAt, &item.IdentityIssuer, &item.IdentitySubject)
 	return item, err
 }
 
 func (s *ProvisioningReadStore) ReadMember(ctx context.Context, tenantID, memberID string) (domain.Account, error) {
-	items, err := provisioningRows(ctx, s.pool, tenantID, "", false, `SELECT tenant_id, id, email, COALESCE(display_name, ''), tenant_role, CASE WHEN deleted_at IS NOT NULL THEN 'deleted' WHEN disabled_at IS NULL THEN 'active' ELSE 'suspended' END, updated_at, COALESCE(identity_issuer, ''), COALESCE(identity_subject, '') FROM users WHERE tenant_id=$1 AND id=$2`, []any{tenantID, memberID}, scanProvisioningMember)
+	items, err := provisioningRows(ctx, s.pool, tenantID, "", false, `SELECT tenant_id, id, email, COALESCE(display_name, ''), locale, tenant_role, CASE WHEN deleted_at IS NOT NULL THEN 'deleted' WHEN disabled_at IS NULL THEN 'active' ELSE 'suspended' END, updated_at, COALESCE(identity_issuer, ''), COALESCE(identity_subject, '') FROM users WHERE tenant_id=$1 AND id=$2`, []any{tenantID, memberID}, scanProvisioningMember)
 	if err != nil {
 		return domain.Account{}, err
 	}
@@ -156,7 +156,7 @@ func (s *ProvisioningReadStore) ReadMember(ctx context.Context, tenantID, member
 }
 
 func (s *ProvisioningReadStore) ListProvisioningMembers(ctx context.Context, tenantID string, page domain.ReadPage) ([]domain.Account, error) {
-	return provisioningRows(ctx, s.pool, tenantID, "", true, `SELECT tenant_id, id, email, COALESCE(display_name, ''), tenant_role, CASE WHEN deleted_at IS NOT NULL THEN 'deleted' WHEN disabled_at IS NULL THEN 'active' ELSE 'suspended' END, updated_at, COALESCE(identity_issuer, ''), COALESCE(identity_subject, '') FROM users WHERE tenant_id=$1 AND ($2::text = '' OR id > NULLIF($2, '')::uuid) ORDER BY id LIMIT $3`, []any{tenantID, page.After, page.Limit + 1}, scanProvisioningMember)
+	return provisioningRows(ctx, s.pool, tenantID, "", true, `SELECT tenant_id, id, email, COALESCE(display_name, ''), locale, tenant_role, CASE WHEN deleted_at IS NOT NULL THEN 'deleted' WHEN disabled_at IS NULL THEN 'active' ELSE 'suspended' END, updated_at, COALESCE(identity_issuer, ''), COALESCE(identity_subject, '') FROM users WHERE tenant_id=$1 AND ($2::text = '' OR id > NULLIF($2, '')::uuid) ORDER BY id LIMIT $3`, []any{tenantID, page.After, page.Limit + 1}, scanProvisioningMember)
 }
 
 func scanProvisioningMembership(rows pgx.Rows) (domain.OrganizationMembership, error) {

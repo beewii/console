@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -33,11 +34,18 @@ func ValidRequestID(id string) bool { return requestIDPattern.MatchString(id) }
 
 // Event is what the console keeps of one application event: its type, the
 // tenant it concerns, the application's time for it and the request ID of
-// the write that caused it. The event's key beyond the tenant, its ETag and
-// its source are not kept, and events carry no content.
+// the write that caused it. A member event also keeps its member key and its
+// ETag, which tell the console's own writes from the person's. The rest of
+// the key and the source are not kept, and events carry no content.
 type Event struct {
 	Type, TenantID, RequestID string
+	MemberID, ETag            string
 	Time                      time.Time
+}
+
+// MemberEvent reports whether an event concerns one member resource.
+func (e Event) MemberEvent() bool {
+	return e.TenantID != "" && e.MemberID != "" && strings.HasPrefix(e.Type, "member.") && eventTypePattern.MatchString(e.Type)
 }
 
 // EventPage is one page of an application's event feed, its events in the
@@ -61,16 +69,17 @@ type Observation struct {
 }
 
 // Observe reduces a page to one observation per tenant, in first-seen order,
-// keeping each tenant's last event. sent reports whether the console issued a
-// request ID. Events without a tenant or with an unexpected type are skipped.
-func Observe(page EventPage, sent func(requestID string) bool) []Observation {
+// keeping each tenant's last event. isExternal reports whether the event at an
+// index was not caused by the console. Events without a tenant or with an
+// unexpected type are skipped.
+func Observe(page EventPage, isExternal func(index int) bool) []Observation {
 	byTenant := map[string]int{}
 	var observations []Observation
-	for _, event := range page.Events {
+	for i, event := range page.Events {
 		if event.TenantID == "" || !eventTypePattern.MatchString(event.Type) {
 			continue
 		}
-		external := !sent(event.RequestID)
+		external := isExternal(i)
 		index, seen := byTenant[event.TenantID]
 		if !seen {
 			byTenant[event.TenantID] = len(observations)

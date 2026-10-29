@@ -30,6 +30,7 @@ type recordingStore struct {
 	accounts     []domain.Account
 	listOrg      string
 	email        string
+	locale       domain.LocaleChange
 	calls        int
 	err          error
 }
@@ -130,6 +131,11 @@ func (s *recordingStore) SetAccountStatus(_ context.Context, actor domain.Actor,
 func (s *recordingStore) SetAccountTenantRole(_ context.Context, actor domain.Actor, userID string, role domain.TenantRole) (domain.Account, error) {
 	s.calls, s.actor, s.listUser = s.calls+1, actor, userID
 	return domain.Account{UserID: userID, TenantRole: role}, s.err
+}
+
+func (s *recordingStore) SetAccountLocale(_ context.Context, change domain.LocaleChange) (bool, error) {
+	s.calls, s.locale = s.calls+1, change
+	return true, s.err
 }
 
 func TestEnsureNormalizesRepresentationsBeforeStoring(t *testing.T) {

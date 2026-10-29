@@ -244,9 +244,20 @@ the chosen colors. The content security policy refuses inline style attributes, 
 pages use classes only.
 
 The interface and the access email are available in English, French, and
-Spanish. Each request resolves its language once, in this order: the
-`console_locale` cookie set by the language switch next to the theme switch
-(`POST /locale`), the `Accept-Language` header, then `CONSOLE_DEFAULT_LOCALE`.
+Spanish. Each request resolves its language once, in this order: on a page
+that requires a session, the signed-in account's locale (`users.locale`); then
+the `console_locale` cookie set by the language switch next to the theme
+switch (`POST /locale`), the `Accept-Language` header, then
+`CONSOLE_DEFAULT_LOCALE`. A stored account tag the console does not offer,
+such as `pt-BR`, is kept and served in the closest supported language (`en-GB`
+renders English, `es-419` Spanish), or in `CONSOLE_DEFAULT_LOCALE` when none
+is close; the cookie and `Accept-Language` apply only to an account without a
+stored locale. `POST /locale` always sets the cookie;
+while signed in it also stores the choice on the account
+(`SetOwnLocale`: an `account.updated` audit record and a `member.updated.v1`
+event in the same transaction, nothing on the same value), whatever the
+ownership of the member family, so every App Covenant `0.1.0-draft.3`
+application follows it. Signed out, it stays cookie only.
 Responses carry `Content-Language` and `Vary: Accept-Language, Cookie`. The
 access email uses `CONSOLE_DEFAULT_LOCALE`. Logs, the CLI, and the
 provisioning API stay in English. Templates and handlers reference stable
@@ -387,6 +398,31 @@ captured, so their events are always read.
 An expired cursor resumes from the current end of the feed and triggers a
 full pass, which reconciles whatever changed while it was not observed.
 
+An application whose manifest declares `0.1.0-draft.3` (or a later draft or
+release of `0.1`) also receives each member's `locale`, omitted when empty;
+one on draft.2 is neither written a locale nor read for one. For those
+applications the worker follows App Covenant's instance-written locale:
+
+- Every member PUT carries `If-Match` with the ETag recorded for the
+  console's last write of that member to that application (migration
+  `000021_member_sync_etags`, identifiers and opaque ETags only), and the
+  returned ETag is recorded in the same step.
+- A member event with the console's request ID or that recorded ETag is its
+  own write. Any other member event is read back: equal to the desired
+  member, its ETag is recorded as the console's; different only by `locale`,
+  the person chose a language there, and the console adopts it
+  (`AdoptMemberLocale`, audited under `urn:console:app:<id>`), which
+  publishes a member change that every other draft.3 application then
+  receives through the change feed, never back to the one that made the
+  choice. Any other difference is drift, reconciled as above.
+- A `412 precondition_failed` is read back and the same rule applied before
+  writing again, so a concurrent choice in the application is adopted rather
+  than overwritten. A member PUT that got no response is sent again with the
+  same body, condition and request ID before anything else for that member,
+  and that member's events wait meanwhile: the event cursor does not move
+  past them. Any other refusal, such as `409`, is recorded on the tenant like
+  any rejected write and leaves the adopted value in place.
+
 Applications keep a suspended resource's slug or email reserved, as App
 Covenant requires. Reusing, in the console, the slug of a deleted team, or the
 slug or email of a purged tenant, organization or member, or a tenant slug
@@ -477,7 +513,7 @@ requires `CONSOLE_SMTP_STARTTLS=true` when SMTP credentials are set.
 The common provisioning contract and independent harness now live in
 [App Covenant](https://github.com/beewii/app-covenant), a private repository in
 the Beewii organization. The local sibling directory is `../app-covenant`.
-Its `0.1.0-draft.2` contract remains a draft; supported capabilities are verified
+Its `0.1.0-draft.3` contract remains a draft; supported capabilities are verified
 by the applicable conformance profile.
 
 `make test-contract COVENANT_DIR=../app-covenant` builds that directory's harness
@@ -646,7 +682,7 @@ rejected header values are never logged.
 behind the same certificate authorization and request middleware as the PUTs.
 It returns exactly `name` (`console`), `version` (the build's application version,
 `dev` for local builds, `unknown` if unavailable), and `contract_version`
-(`0.1.0-draft.2`), with `Cache-Control: no-store`. It has no database reads or
+(`0.1.0-draft.3`), with `Cache-Control: no-store`. It has no database reads or
 writes. The contract version identifies the target wire draft and permits the
 harness to run; the manifest alone does not certify conformance.
 
@@ -655,7 +691,7 @@ harness to run; the manifest alone does not certify conformance.
 | `PUT /v1/tenants/{tenantID}` | `slug`, `name`, `status` |
 | `PUT /v1/tenants/{tenantID}/domains/{hostname}` | `status` |
 | `PUT /v1/tenants/{tenantID}/organizations/{organizationID}` | `slug`, `name`, `status` |
-| `PUT /v1/tenants/{tenantID}/members/{memberID}` | `email`, optional `display_name`, `tenant_role`, `status` |
+| `PUT /v1/tenants/{tenantID}/members/{memberID}` | `email`, optional `display_name`, optional `locale`, `tenant_role`, `status` |
 | `PUT /v1/tenants/{tenantID}/organizations/{organizationID}/members/{memberID}` | `role`, `status` |
 | `PUT /v1/tenants/{tenantID}/organizations/{organizationID}/teams/{teamID}` | `slug`, `name`, `status` |
 | `PUT /v1/tenants/{tenantID}/organizations/{organizationID}/teams/{teamID}/members/{memberID}` | `status` |
@@ -783,7 +819,12 @@ an owner. JSON must use `application/json`, contain
 one value, use no unknown fields, and stay below 1 MiB. An omitted or empty
 `display_name` clears it and is omitted from the returned representation;
 explicit `display_name: null` returns `400 invalid_representation` without a
-write. Incorrect JSON field types return `400 invalid_json`. Create, update, and
+write. `locale` follows the same rules: trimmed, kept as given when it is a
+canonical draft.3 tag (2-3 lowercase letters, optional script, optional
+region, at most 12 bytes; case is significant), even for a language the
+console does not offer, and `400 invalid_representation` otherwise. A later
+control-plane PUT replaces a locale the person chose in the console: the last
+write wins. Incorrect JSON field types return `400 invalid_json`. Create, update, and
 no-op requests all return `200 OK` with the normalized representation. Stable
 error envelopes use 400, 404, 409, 410, 412, 415, or 500 without database details.
 

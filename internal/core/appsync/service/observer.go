@@ -65,7 +65,10 @@ func (r *sentRequests) has(id string) bool {
 
 // observe reads the application's event feed while the lease holds: it
 // records the last event of each tenant, checkpoints after applying each page,
-// and hands tenants changed outside the console to the sync loop. An expired
+// and hands tenants changed outside the console to the sync loop. In an
+// application that carries member locale, each member event is handled on its
+// own first (observeMember), so a language chosen there is adopted rather
+// than reconciled away. An expired
 // cursor resumes from the current end of the feed; the events in between are
 // lost to observation only, since full passes still reconcile every tenant.
 func (s *Syncer) observe(ctx context.Context) {
@@ -131,11 +134,32 @@ func (s *Syncer) observeOnce(ctx context.Context) (time.Duration, error) {
 	if page.Skipped > 0 {
 		s.logger.WarnContext(ctx, "application events could not be decoded and were skipped", "count", page.Skipped)
 	}
+	external := make([]bool, len(page.Events))
+	for i, event := range page.Events {
+		external[i] = !s.sent.has(event.RequestID)
+	}
+	if s.memberLocale.Load() {
+		for i, event := range page.Events {
+			if !event.MemberEvent() {
+				continue
+			}
+			own, deferred, err := s.observeMember(ctx, event)
+			if err != nil {
+				return 0, err
+			}
+			if deferred {
+				// Nothing of the page is applied, so the cursor stays before
+				// the event until the member's write is answered.
+				return minBackoff, nil
+			}
+			external[i] = !own
+		}
+	}
 	caughtUpAt := requestedAt
 	if page.HasMore {
 		caughtUpAt = time.Time{}
 	}
-	observations := domain.Observe(page, s.sent.has)
+	observations := domain.Observe(page, func(i int) bool { return external[i] })
 	if err := s.store.ApplyEvents(ctx, s.app.ID, observations, page.Next, caughtUpAt); err != nil {
 		return 0, fmt.Errorf("apply application events: %w", err)
 	}
@@ -186,6 +210,7 @@ func (s *Syncer) startObservation(ctx context.Context) error {
 // completed after it, such as that of the full pass it asks for, counts as
 // observed.
 func (s *Syncer) restartObservation(ctx context.Context) error {
+	s.members.forgetAdopted()
 	var cursor string
 	err := s.retry(ctx, func() (callErr error) {
 		cursor, callErr = s.client.EventCursor(ctx, s.app)

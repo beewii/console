@@ -276,6 +276,7 @@ type memberRepresentation struct {
 	Identity    *identityRepresentation  `json:"identity,omitempty"`
 	Email       string                   `json:"email"`
 	DisplayName string                   `json:"display_name,omitempty"`
+	Locale      string                   `json:"locale,omitempty"`
 	TenantRole  tenantdomain.TenantRole  `json:"tenant_role"`
 	Status      authdomain.AccountStatus `json:"status"`
 }
@@ -322,18 +323,20 @@ func (h *handler) domain(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) member(w http.ResponseWriter, r *http.Request) {
 	tenantID, memberID := r.PathValue("tenantID"), r.PathValue("memberID")
-	// An omitted display name clears it; an explicit null must be rejected.
+	// An omitted display name or locale clears it; an explicit null must be
+	// rejected.
 	body := struct {
 		Identity    **identityRepresentation `json:"identity"`
 		Email       string                   `json:"email"`
 		DisplayName *string                  `json:"display_name"`
+		Locale      *string                  `json:"locale"`
 		TenantRole  tenantdomain.TenantRole  `json:"tenant_role"`
 		Status      authdomain.AccountStatus `json:"status"`
-	}{DisplayName: new(string), Identity: new(*identityRepresentation)}
+	}{DisplayName: new(string), Locale: new(string), Identity: new(*identityRepresentation)}
 	if !decode(w, r, &body) {
 		return
 	}
-	if body.DisplayName == nil || body.Identity == nil {
+	if body.DisplayName == nil || body.Locale == nil || body.Identity == nil {
 		writeError(w, http.StatusBadRequest, "invalid_representation", "The resource representation is invalid.")
 		return
 	}
@@ -341,6 +344,11 @@ func (h *handler) member(w http.ResponseWriter, r *http.Request) {
 	// on the account, so it is validated here rather than inside the auth
 	// context, which carries it verbatim.
 	tenantRole, err := tenantdomain.ParseTenantRole(string(body.TenantRole))
+	if !h.handleError(w, r, "ensure_member", tenantID, memberID, err) {
+		return
+	}
+	// The locale syntax is the tenancy vocabulary's too; auth stores it as is.
+	locale, err := tenantdomain.NormalizeLocale(*body.Locale)
 	if !h.handleError(w, r, "ensure_member", tenantID, memberID, err) {
 		return
 	}
@@ -358,6 +366,7 @@ func (h *handler) member(w http.ResponseWriter, r *http.Request) {
 		UserID:      memberID,
 		Email:       body.Email,
 		DisplayName: *body.DisplayName,
+		Locale:      locale,
 		TenantRole:  string(tenantRole),
 		Status:      body.Status,
 	}, (*authdomain.WriteCondition)(condition))
@@ -373,7 +382,7 @@ func (h *handler) member(w http.ResponseWriter, r *http.Request) {
 	if result.ProvisionedIdentity != nil {
 		responseIdentity = representIdentity(result.ProvisionedIdentity.Issuer, result.ProvisionedIdentity.Subject)
 	}
-	writeJSON(w, http.StatusOK, memberRepresentation{Identity: responseIdentity, Email: result.Email, DisplayName: result.DisplayName, TenantRole: tenantdomain.TenantRole(result.TenantRole), Status: status})
+	writeJSON(w, http.StatusOK, memberRepresentation{Identity: responseIdentity, Email: result.Email, DisplayName: result.DisplayName, Locale: result.Locale, TenantRole: tenantdomain.TenantRole(result.TenantRole), Status: status})
 }
 
 func (h *handler) live(w http.ResponseWriter, r *http.Request) {

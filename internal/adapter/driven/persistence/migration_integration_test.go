@@ -236,6 +236,11 @@ func TestGlobalPrincipalMigrationConsolidatesIdentitiesAndInvalidatesFlows(t *te
 	if principal.ID != principalID || len(accesses) != 2 || principal.PlatformRole != "admin:platform" {
 		t.Fatalf("principal=%+v accesses=%d", principal, len(accesses))
 	}
+	// The session store reads the current schema, such as the account
+	// locale of 000020.
+	if err := engine.Up(); err != nil {
+		t.Fatal(err)
+	}
 	sessionsStore := NewSessionStore(appPool)
 	tokenHash := []byte("hostname-bound-token-hash")
 	if err := sessionsStore.RotateForHost(ctx, principalID, "app.localhost", tenantA, "oidc", tokenHash, nil, time.Now(), time.Now().Add(time.Hour)); err != nil {
@@ -254,9 +259,6 @@ func TestGlobalPrincipalMigrationConsolidatesIdentitiesAndInvalidatesFlows(t *te
 	selected, err := sessionsStore.SelectTenant(ctx, "app.localhost", tokenHash, tenantB, time.Now())
 	if err != nil || selected.TenantID != tenantB {
 		t.Fatalf("selected=%+v error=%v", selected, err)
-	}
-	if err := engine.Up(); err != nil {
-		t.Fatal(err)
 	}
 	created, err := NewPlatformStore(appPool).CreateTenant(ctx, platformdomain.Actor{PrincipalID: principalID, PlatformRole: "admin:platform"}, platformdomain.CreateTenant{Slug: "created", Name: "Created tenant", Domain: "created.localhost", OwnerEmail: "owner@example.com"})
 	if err != nil {

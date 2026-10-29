@@ -173,6 +173,21 @@ func (b *Bundle) Match(acceptLanguage string, fallback language.Tag) language.Ta
 	return b.tags[index]
 }
 
+// Closest returns the supported language closest to a stored language tag,
+// such as an account's choice, or fallback when none is close. A tag the
+// interface does not offer is kept by its owner and served this way.
+func (b *Bundle) Closest(value string, fallback language.Tag) language.Tag {
+	tag, err := language.Parse(value)
+	if err != nil {
+		return fallback
+	}
+	_, index, confidence := b.matcher.Match(tag)
+	if confidence == language.No {
+		return fallback
+	}
+	return b.tags[index]
+}
+
 // Printer formats messages in tag.
 func (b *Bundle) Printer(tag language.Tag) *message.Printer {
 	return message.NewPrinter(tag, message.Catalog(b.catalog))

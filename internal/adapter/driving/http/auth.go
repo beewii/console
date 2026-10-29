@@ -87,6 +87,7 @@ type tenancyResolver interface {
 	ListOrganizationEvents(context.Context, tenantdomain.Actor, tenantdomain.OrganizationAccess, int) ([]tenantdomain.Event, error)
 	FindOrganizationCandidate(context.Context, tenantdomain.Actor, tenantdomain.OrganizationAccess, string) (tenantdomain.Account, error)
 	RequeueAccessEmail(context.Context, tenantdomain.Actor, string) error
+	SetOwnLocale(context.Context, tenantdomain.Actor, string) error
 }
 
 type tenantAccountCreator interface {
@@ -113,6 +114,7 @@ func (h *handler) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			identity, err := h.resolveRequestSession(r, cookie.Value)
 			switch {
 			case err == nil:
+				r = h.withAccountLanguage(w, r, identity)
 				next(w, r.WithContext(context.WithValue(r.Context(), identityKey, identity)))
 				return
 			case errors.Is(err, authservice.ErrSessionNotFound):

@@ -11,7 +11,7 @@ import (
 const ManifestProfile = "console-v1"
 
 // ContractVersion is the exact App Covenant draft this adapter implements.
-const ContractVersion = "0.1.0-draft.2"
+const ContractVersion = "0.1.0-draft.3"
 
 type manifestIdentity struct {
 	Name            string `json:"name"`

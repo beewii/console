@@ -49,7 +49,10 @@ type TenantSnapshot struct {
 
 type Organization struct{ ID, Slug, Name, Status string }
 
-type Member struct{ ID, Email, DisplayName, TenantRole, Status string }
+// Member is one tenant account. Locale is the person's interface language, a
+// canonical tag or empty, sent only to an application whose contract carries
+// it (App.MemberLocale).
+type Member struct{ ID, Email, DisplayName, Locale, TenantRole, Status string }
 
 type Membership struct{ OrganizationID, MemberID, Role, Status string }
 
@@ -59,11 +62,13 @@ type TeamMembership struct{ OrganizationID, TeamID, MemberID, Status string }
 
 // Write is one idempotent PUT below the application's provisioning origin.
 // RequestID, when set, is sent as X-Request-ID, so the event the write causes
-// can be told apart from changes the console did not make.
+// can be told apart from changes the console did not make. IfMatch, when set,
+// is sent as If-Match, so a write never overwrites a change it has not read.
 type Write struct {
 	Path      string
 	Body      map[string]string
 	RequestID string
+	IfMatch   string
 }
 
 // TenantHostname is the tenant's host in an application: the tenant slug as a
@@ -77,6 +82,35 @@ func TenantHostname(slug string, app App) string {
 }
 
 func tenantPath(tenantID string) string { return "/v1/tenants/" + tenantID }
+
+// MemberPath is the unit path of one member.
+func MemberPath(tenantID, memberID string) string {
+	return tenantPath(tenantID) + "/members/" + memberID
+}
+
+// ParseMemberPath returns the keys of a member unit path; ok is false for any
+// other path.
+func ParseMemberPath(path string) (tenantID, memberID string, ok bool) {
+	parts := strings.Split(path, "/")
+	if len(parts) != 6 || parts[0] != "" || parts[1] != "v1" || parts[2] != "tenants" || parts[4] != "members" || parts[3] == "" || parts[5] == "" {
+		return "", "", false
+	}
+	return parts[3], parts[5], true
+}
+
+// MemberBody is the PUT representation of a member. The locale is sent only
+// when locale is set, for an application whose contract carries it, and is
+// omitted when empty, which clears it there.
+func MemberBody(member Member, locale bool) map[string]string {
+	body := map[string]string{"email": member.Email, "tenant_role": member.TenantRole, "status": sent(member.Status)}
+	if member.DisplayName != "" {
+		body["display_name"] = member.DisplayName
+	}
+	if locale && member.Locale != "" {
+		body["locale"] = member.Locale
+	}
+	return body
+}
 
 func organizationPath(tenantID, organizationID string) string {
 	return tenantPath(tenantID) + "/organizations/" + organizationID
@@ -139,7 +173,8 @@ type Hosts struct {
 // tenant's host is suspended before its purge can erase the hostnames sent,
 // so a purged UUID provisioned again under another slug finds its old host
 // suspended. Every previous hostname is suspended. Identities are never sent: members are
-// linked by verified email (decision D5).
+// linked by verified email (decision D5). A member's locale is sent only to an
+// application whose contract carries it (App.MemberLocale).
 //
 // After the domains comes one service binding per provider app calls, keyed by
 // the provider's ID: its endpoint on the tenant's host in the provider, its
@@ -182,11 +217,7 @@ func Plan(snapshot TenantSnapshot, app App, hosts Hosts) []Write {
 		return activeOwner(members[i].TenantRole, members[i].Status) && !activeOwner(members[j].TenantRole, members[j].Status)
 	})
 	for _, member := range members {
-		body := map[string]string{"email": member.Email, "tenant_role": member.TenantRole, "status": sent(member.Status)}
-		if member.DisplayName != "" {
-			body["display_name"] = member.DisplayName
-		}
-		writes = append(writes, Write{Path: tenant + "/members/" + member.ID, Body: body})
+		writes = append(writes, Write{Path: MemberPath(snapshot.ID, member.ID), Body: MemberBody(member, app.MemberLocale)})
 	}
 
 	memberships := slices.Clone(snapshot.Memberships)
@@ -237,7 +268,7 @@ func OrganizationCollection(tenantID string) Collection {
 
 // MemberCollection lists the members of one tenant.
 func MemberCollection(tenantID string) Collection {
-	return Collection{Path: tenantPath(tenantID) + "/members", KeyField: "member_id", Fields: []string{"email", "tenant_role", "status"}, Optional: []string{"display_name"}}
+	return Collection{Path: tenantPath(tenantID) + "/members", KeyField: "member_id", Fields: []string{"email", "tenant_role", "status"}, Optional: []string{"display_name", "locale"}}
 }
 
 // MembershipCollection lists the memberships of one organization.
@@ -317,6 +348,13 @@ func Stale(snapshot TenantSnapshot, app App, held []Resource) []Write {
 // sent (invalid_request, invalid_destination) has no status either, but
 // retrying it unchanged cannot help.
 var transportCodes = []string{"connection_failed", "timeout", "tls_failed"}
+
+// NoResponse reports a call that got no answer at all: whether the
+// application applied it is unknown.
+func NoResponse(err error) bool {
+	var requestErr *RequestError
+	return errors.As(err, &requestErr) && requestErr.Status == 0 && slices.Contains(transportCodes, requestErr.Code)
+}
 
 // AppWide reports whether a failure concerns the whole application rather
 // than one tenant: no response, rate limiting or an incompatible contract. A

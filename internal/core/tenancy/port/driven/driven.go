@@ -44,6 +44,10 @@ type Store interface {
 	SetOrganizationMembership(context.Context, domain.Actor, domain.MembershipChange) (domain.OrganizationMembership, error)
 	SetAccountStatus(context.Context, domain.Actor, string, domain.Status) (domain.Account, error)
 	SetAccountTenantRole(context.Context, domain.Actor, string, domain.TenantRole) (domain.Account, error)
+	// SetAccountLocale writes the locale and its account.updated record in one
+	// transaction, which publishes member.updated. An unchanged value writes
+	// and records nothing; changed reports which happened.
+	SetAccountLocale(context.Context, domain.LocaleChange) (changed bool, err error)
 	// RequeueAccessEmail queues the account's access email again when
 	// domain.CanRequeueAccessEmail allows it, else returns ErrConflict. It is
 	// not audited, unlike the mutations above.

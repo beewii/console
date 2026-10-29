@@ -202,6 +202,7 @@
   "activity.account_created": "%s created an account for %s",
   "activity.account_status_changed": "%s changed the account status of %s",
   "activity.account_role_changed": "%s changed the workspace role of %s",
+  "activity.account_updated": "%s updated the account of %s",
   "activity.team_created": "%s created a team",
   "activity.team_updated": "%s renamed a team",
   "activity.team_status_changed": "%s changed the status of a team",

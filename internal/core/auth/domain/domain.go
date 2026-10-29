@@ -36,6 +36,7 @@ type User struct {
 	TenantID            string
 	Email               string
 	DisplayName         string
+	Locale              string
 	TenantRole          string
 	Disabled            bool
 }
@@ -58,11 +59,13 @@ type TenantAccess struct {
 }
 
 type Identity struct {
-	PrincipalID  string
-	ID           string
-	TenantID     string
-	Email        string
-	DisplayName  string
+	PrincipalID string
+	ID          string
+	TenantID    string
+	Email       string
+	DisplayName string
+	// Locale is the account's interface language, a canonical tag or empty.
+	Locale       string
 	TenantRole   string
 	PlatformRole string
 }
@@ -145,8 +148,11 @@ type AccountProvisioning struct {
 	UserID      string
 	Email       string
 	DisplayName string
-	TenantRole  string
-	Status      AccountStatus
+	// Locale is carried verbatim once the driving adapter has checked its
+	// canonical syntax; a database check constraint guards the stored value.
+	Locale     string
+	TenantRole string
+	Status     AccountStatus
 }
 
 // ExternalIdentity is an exact provider key asserted by the control plane.

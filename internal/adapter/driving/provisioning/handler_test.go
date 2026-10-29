@@ -99,6 +99,9 @@ func (f *fakeTenancyStore) ListOrganizationEvents(context.Context, string, strin
 func (f *fakeTenancyStore) FindAccountByEmail(context.Context, string, string) (tenantdomain.Account, error) {
 	return tenantdomain.Account{}, tenantdomain.ErrNotFound
 }
+func (f *fakeTenancyStore) SetAccountLocale(context.Context, tenantdomain.LocaleChange) (bool, error) {
+	return false, f.err
+}
 func (f *fakeTenancyStore) RequeueAccessEmail(context.Context, tenantdomain.Actor, string) error {
 	return nil
 }
@@ -132,6 +135,7 @@ func (f *fakeMembers) EnsureUser(_ context.Context, actor authdomain.Provisionin
 		TenantID:            account.TenantID,
 		Email:               strings.ToLower(strings.TrimSpace(account.Email)),
 		DisplayName:         strings.TrimSpace(account.DisplayName),
+		Locale:              account.Locale,
 		TenantRole:          account.TenantRole,
 		Disabled:            account.Status == authdomain.AccountSuspended,
 	}
@@ -292,5 +296,38 @@ func TestProvisioningCertificateCannotImpersonateCLI(t *testing.T) {
 	uri, _ := url.Parse(tenantdomain.ProvisioningCLIActor)
 	if err := cfg.VerifyConnection(tls.ConnectionState{PeerCertificates: []*x509.Certificate{{URIs: []*url.URL{uri}}}}); err == nil {
 		t.Fatal("TLS accepted reserved CLI actor")
+	}
+}
+
+// draft.3 member locale: trimmed, kept even when the console does not offer
+// the language, omitted when empty, never null, and case-significant.
+func TestMemberLocaleIsNormalizedAndOmittedWhenEmpty(t *testing.T) {
+	path := "/v1/tenants/" + provisionTenant + "/members/" + provisionMember
+	base := `{"email":"ada@example.com","tenant_role":"owner","status":"active"`
+	for _, tt := range []struct{ name, field, stored, want string }{
+		{name: "set", field: `,"locale":"pt-BR"`, stored: "pt-BR", want: `"locale":"pt-BR"`},
+		{name: "trimmed", field: `,"locale":" fr "`, stored: "fr", want: `"locale":"fr"`},
+		{name: "script and region", field: `,"locale":"zh-Hant-TW"`, stored: "zh-Hant-TW", want: `"locale":"zh-Hant-TW"`},
+		{name: "omitted", stored: ""},
+		{name: "empty", field: `,"locale":" "`, stored: ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			members := &fakeMembers{}
+			response := authorizedRequest(t, provisioningHandler(&fakeTenancyStore{}, members), http.MethodPut, path, base+tt.field+"}", "application/json", allowedURI)
+			body := response.Body.String()
+			if response.Code != http.StatusOK || members.user.Locale != tt.stored {
+				t.Fatalf("status=%d stored=%q body=%s", response.Code, members.user.Locale, body)
+			}
+			if (tt.want == "" && strings.Contains(body, `"locale"`)) || !strings.Contains(body, tt.want) {
+				t.Fatalf("body=%s", body)
+			}
+		})
+	}
+	for _, field := range []string{`,"locale":null`, `,"locale":"fr-fr"`, `,"locale":"FR"`, `,"locale":"en-US-x-test"`, `,"locale":7`} {
+		members := &fakeMembers{}
+		response := authorizedRequest(t, provisioningHandler(&fakeTenancyStore{}, members), http.MethodPut, path, base+field+"}", "application/json", allowedURI)
+		if response.Code != http.StatusBadRequest || members.actor.URI != "" {
+			t.Fatalf("%s: status=%d body=%s", field, response.Code, response.Body)
+		}
 	}
 }

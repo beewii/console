@@ -44,8 +44,8 @@ func (s *SessionStore) IdentityByHostTokenHash(ctx context.Context, hostname, te
 	if tenantID == "" {
 		return identity, nil
 	}
-	err = s.pool.QueryRow(ctx, `SELECT tenant_id, user_id, email, display_name, tenant_role FROM resolve_active_principal_account($1, $2)`, identity.PrincipalID, tenantID).
-		Scan(&identity.TenantID, &identity.ID, &identity.Email, &identity.DisplayName, &identity.TenantRole)
+	err = s.pool.QueryRow(ctx, `SELECT tenant_id, user_id, email, display_name, tenant_role, locale FROM resolve_active_principal_account($1, $2)`, identity.PrincipalID, tenantID).
+		Scan(&identity.TenantID, &identity.ID, &identity.Email, &identity.DisplayName, &identity.TenantRole, &identity.Locale)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if !requestedTenant && selectedTenant == tenantID {
 			return identity, nil
@@ -65,8 +65,8 @@ func (s *SessionStore) SelectTenant(ctx context.Context, hostname string, tokenH
 	}
 	var selected domain.Identity
 	selected.PrincipalID, selected.PlatformRole = identity.PrincipalID, identity.PlatformRole
-	err = s.pool.QueryRow(ctx, `SELECT tenant_id, user_id, email, display_name, tenant_role FROM resolve_active_principal_account($1, $2)`, identity.PrincipalID, tenantID).
-		Scan(&selected.TenantID, &selected.ID, &selected.Email, &selected.DisplayName, &selected.TenantRole)
+	err = s.pool.QueryRow(ctx, `SELECT tenant_id, user_id, email, display_name, tenant_role, locale FROM resolve_active_principal_account($1, $2)`, identity.PrincipalID, tenantID).
+		Scan(&selected.TenantID, &selected.ID, &selected.Email, &selected.DisplayName, &selected.TenantRole, &selected.Locale)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Identity{}, domain.ErrNotFound
 	}

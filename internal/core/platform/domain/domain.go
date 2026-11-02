@@ -31,11 +31,35 @@ const (
 	StatusSuspended Status = "suspended"
 )
 
+// OwnerState says whether a tenant's owners can reach it. It is a state, never
+// an identity or a count: the administrator shell shows no member.
+type OwnerState string
+
+const (
+	OwnerActive        OwnerState = "active"
+	OwnerNeverSignedIn OwnerState = "never_signed_in"
+	OwnerMissing       OwnerState = "no_active_owner"
+)
+
 type Tenant struct {
 	ID, Slug, Name, Domain string
 	Status                 Status
 	InitialEmailStatus     string
+	OwnerState             OwnerState
 	CreatedAt              time.Time
+}
+
+// OwnerNeedsAttention reports a tenant nobody can administer and nothing is
+// about to fix: no active owner, or an owner who never signed in with no access
+// email on its way. A sent email leaves the owner time to come.
+func (t Tenant) OwnerNeedsAttention() bool {
+	switch t.OwnerState {
+	case OwnerMissing:
+		return true
+	case OwnerNeverSignedIn:
+		return t.InitialEmailStatus == "failed" || t.InitialEmailStatus == "not_queued"
+	}
+	return false
 }
 
 // Domain is one console hostname of a tenant.
@@ -58,12 +82,20 @@ type InitialEmail struct {
 	Status        string
 	AccountActive bool
 	SignedIn      bool
+	Owner         bool
 }
 
 // CanRequeue mirrors the tenant console rule: an active owner who has never
 // signed in and whose message is not being delivered.
 func (e InitialEmail) CanRequeue() bool {
 	return e.AccountActive && !e.SignedIn && e.Status != "pending" && e.Status != "processing"
+}
+
+// CanCorrect allows replacing the address of an active owner who has never
+// signed in. A delivery under way refuses it, since it may still reach the old
+// address; a pending message simply goes to the new one.
+func (e InitialEmail) CanCorrect() bool {
+	return e.Owner && e.AccountActive && !e.SignedIn && e.Status != "processing"
 }
 
 const (
@@ -123,18 +155,34 @@ func NormalizeSlug(value string) (string, error) {
 	return value, nil
 }
 
+// NormalizeName returns a tenant name as stored.
+func NormalizeName(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 200 || !utf8.ValidString(value) || hasControl(value) {
+		return "", &ValidationError{Field: "name", Message: "must contain 1 to 200 printable UTF-8 bytes"}
+	}
+	return value, nil
+}
+
+// NormalizeOwnerEmail returns an owner's address as stored.
+func NormalizeOwnerEmail(value string) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" || len(value) > 320 || !strings.Contains(value, "@") || hasControl(value) {
+		return "", &ValidationError{Field: "owner_email", Message: "must be a normalized email address"}
+	}
+	return value, nil
+}
+
 func NormalizeCreate(input CreateTenant) (CreateTenant, error) {
 	var err error
 	if input.Slug, err = NormalizeSlug(input.Slug); err != nil {
 		return CreateTenant{}, err
 	}
-	input.Name = strings.TrimSpace(input.Name)
-	if input.Name == "" || len(input.Name) > 200 || !utf8.ValidString(input.Name) || hasControl(input.Name) {
-		return CreateTenant{}, &ValidationError{Field: "name", Message: "must contain 1 to 200 printable UTF-8 bytes"}
+	if input.Name, err = NormalizeName(input.Name); err != nil {
+		return CreateTenant{}, err
 	}
-	input.OwnerEmail = strings.ToLower(strings.TrimSpace(input.OwnerEmail))
-	if input.OwnerEmail == "" || len(input.OwnerEmail) > 320 || !strings.Contains(input.OwnerEmail, "@") || hasControl(input.OwnerEmail) {
-		return CreateTenant{}, &ValidationError{Field: "owner_email", Message: "must be a normalized email address"}
+	if input.OwnerEmail, err = NormalizeOwnerEmail(input.OwnerEmail); err != nil {
+		return CreateTenant{}, err
 	}
 	input.Domain = strings.ToLower(strings.TrimSpace(input.Domain))
 	if input.Domain != "" {

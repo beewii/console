@@ -26,6 +26,8 @@ type platformManager interface {
 	Tenant(context.Context, platformdomain.Actor, string) (platformdomain.Tenant, error)
 	CreateTenant(context.Context, platformdomain.Actor, platformdomain.CreateTenant) (platformdomain.Tenant, error)
 	SetTenantStatus(context.Context, platformdomain.Actor, string, platformdomain.Status) error
+	RenameTenant(context.Context, platformdomain.Actor, string, string) error
+	CorrectInitialOwner(context.Context, platformdomain.Actor, string, string) error
 	SetDomainStatus(context.Context, platformdomain.Actor, string, string, platformdomain.Status) error
 	TenantDomains(context.Context, platformdomain.Actor, string) ([]platformdomain.Domain, error)
 	TenantEvents(context.Context, platformdomain.Actor, string) ([]platformdomain.Event, error)
@@ -58,8 +60,8 @@ type tenantRow struct {
 }
 
 // Readiness classifies a tenant for the views and counts: deleted and
-// suspended first, then attention when an application failed, drifted, or the
-// first owner's email bounced, then provisioning until every application has
+// suspended first, then attention when an application failed, drifted, or no
+// owner can reach the tenant, then provisioning until every application has
 // observed it, else ready.
 func (row tenantRow) Readiness() string {
 	switch row.Tenant.Status {
@@ -68,7 +70,7 @@ func (row tenantRow) Readiness() string {
 	case platformdomain.StatusSuspended:
 		return "suspended"
 	}
-	if row.Tenant.InitialEmailStatus == "failed" {
+	if row.Tenant.OwnerNeedsAttention() {
 		return "attention"
 	}
 	ready := true
@@ -159,8 +161,13 @@ func (h *handler) platformOperations(w http.ResponseWriter, r *http.Request) {
 func tenantSignals(ctx context.Context, row tenantRow) []ui.Signal {
 	href := "/platform/tenants/" + row.Tenant.ID
 	var signals []ui.Signal
-	if row.Tenant.InitialEmailStatus == "failed" {
+	switch {
+	case row.Tenant.OwnerState == platformdomain.OwnerMissing:
+		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.owner_missing.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.owner_missing.detail"), Next: t(ctx, "platform.signal.owner_missing.next"), Href: href, Action: t(ctx, "platform.signal.open")})
+	case row.Tenant.OwnerNeedsAttention() && row.Tenant.InitialEmailStatus == "failed":
 		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.email_failed.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.email_failed.detail"), Next: t(ctx, "platform.signal.email_failed.next"), Href: href, Action: t(ctx, "platform.signal.open")})
+	case row.Tenant.OwnerNeedsAttention():
+		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.owner_inactive.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.owner_inactive.detail"), Next: t(ctx, "platform.signal.owner_inactive.next"), Href: href, Action: t(ctx, "platform.signal.open")})
 	}
 	for _, status := range row.Apps {
 		switch {
@@ -237,6 +244,7 @@ type tenantPageState struct {
 	TenantsWritable bool
 	DomainsWritable bool
 	CanResend       bool
+	CanCorrectOwner bool
 }
 
 // tenantTabs are the tabs of a tenant page; Label is a message key.
@@ -288,7 +296,7 @@ func (h *handler) tenantPage(r *http.Request) (tenantPageState, error) {
 		email, err := h.platform.InitialEmail(r.Context(), actor, tenant.ID)
 		switch {
 		case err == nil:
-			state.CanResend = email.CanRequeue()
+			state.CanResend, state.CanCorrectOwner = email.CanRequeue(), email.CanCorrect()
 		case !errors.Is(err, platformdomain.ErrNotFound):
 			return tenantPageState{}, err
 		}
@@ -441,6 +449,114 @@ func (h *handler) platformRequeueInitialEmail(w http.ResponseWriter, r *http.Req
 	http.Redirect(w, r, "/platform/tenants/"+url.PathEscape(tenantID)+"?notice=email-requeued", http.StatusSeeOther)
 }
 
+// tenantEditState is the corrections page: the name while the console owns the
+// tenant, and the first owner's address while it can still be corrected. The
+// current address is never read, so the field starts empty.
+type tenantEditState struct {
+	Tenant                 platformdomain.Tenant
+	Name, NameError        string
+	OwnerEmail, OwnerError string
+	TenantsWritable        bool
+	CanCorrectOwner        bool
+}
+
+func (h *handler) tenantEdit(r *http.Request) (tenantEditState, error) {
+	actor := platformActor(r)
+	tenant, err := h.platform.Tenant(r.Context(), actor, r.PathValue("tenantID"))
+	if err != nil {
+		return tenantEditState{}, err
+	}
+	if tenant.Status == platformdomain.StatusDeleted {
+		return tenantEditState{}, platformdomain.ErrConflict
+	}
+	state := tenantEditState{Tenant: tenant, Name: tenant.Name, TenantsWritable: h.localResource("tenant")}
+	if h.localBootstrap() && tenant.Status == platformdomain.StatusActive {
+		email, err := h.platform.InitialEmail(r.Context(), actor, tenant.ID)
+		switch {
+		case err == nil:
+			state.CanCorrectOwner = email.CanCorrect()
+		case !errors.Is(err, platformdomain.ErrNotFound):
+			return tenantEditState{}, err
+		}
+	}
+	return state, nil
+}
+
+func (h *handler) renderTenantEdit(w http.ResponseWriter, r *http.Request, status int, state tenantEditState) {
+	ctx := r.Context()
+	shell := h.platformShell(r, "tenants", t(ctx, "platform.tenant.edit.action"), ui.Crumb{Label: t(ctx, "nav.tenants"), Href: "/platform/tenants"}, ui.Crumb{Label: state.Tenant.Name, Href: "/platform/tenants/" + state.Tenant.ID}, ui.Crumb{Label: t(ctx, "platform.tenant.edit.action")})
+	h.renderPlatform(w, r, status, shell, tenantEditMain(state))
+}
+
+func (h *handler) platformEditTenant(w http.ResponseWriter, r *http.Request) {
+	state, err := h.tenantEdit(r)
+	if err != nil {
+		h.platformFailure(w, r, "read platform tenant", err)
+		return
+	}
+	if !state.TenantsWritable && !state.CanCorrectOwner {
+		http.Redirect(w, r, "/platform/tenants/"+url.PathEscape(state.Tenant.ID), http.StatusSeeOther)
+		return
+	}
+	h.renderTenantEdit(w, r, http.StatusOK, state)
+}
+
+func (h *handler) platformRenameTenant(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.platformFailure(w, r, "parse platform tenant name", &platformdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	tenantID, name := r.PathValue("tenantID"), r.PostFormValue("name")
+	err := h.platform.RenameTenant(r.Context(), platformActor(r), tenantID, name)
+	var validation *platformdomain.ValidationError
+	switch {
+	case err == nil:
+		http.Redirect(w, r, "/platform/tenants/"+url.PathEscape(tenantID)+"?notice=renamed", http.StatusSeeOther)
+	case errors.As(err, &validation) && validation.Field == "name":
+		state, readErr := h.tenantEdit(r)
+		if readErr != nil {
+			h.platformFailure(w, r, "read platform tenant", readErr)
+			return
+		}
+		state.Name, state.NameError = name, createFieldMessage(r.Context(), validation)
+		h.renderTenantEdit(w, r, http.StatusBadRequest, state)
+	default:
+		h.platformFailure(w, r, "rename platform tenant", err)
+	}
+}
+
+// platformCorrectOwner answers a refusal in one sentence, whatever its cause, so
+// the form never tells whether another account holds the address.
+func (h *handler) platformCorrectOwner(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.platformFailure(w, r, "parse first owner address", &platformdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	tenantID, email := r.PathValue("tenantID"), r.PostFormValue("owner_email")
+	err := h.platform.CorrectInitialOwner(r.Context(), platformActor(r), tenantID, email)
+	var validation *platformdomain.ValidationError
+	status, message := http.StatusBadRequest, ""
+	switch {
+	case err == nil:
+		http.Redirect(w, r, "/platform/tenants/"+url.PathEscape(tenantID)+"?notice=owner-corrected", http.StatusSeeOther)
+		return
+	case errors.As(err, &validation) && validation.Field == "owner_email":
+		message = createFieldMessage(r.Context(), validation)
+	case errors.Is(err, platformdomain.ErrConflict):
+		status, message = http.StatusConflict, t(r.Context(), "platform.tenant.edit.owner_refused")
+	default:
+		h.platformFailure(w, r, "correct first owner", err)
+		return
+	}
+	state, readErr := h.tenantEdit(r)
+	if readErr != nil {
+		h.platformFailure(w, r, "read platform tenant", readErr)
+		return
+	}
+	state.OwnerEmail, state.OwnerError = email, message
+	h.renderTenantEdit(w, r, status, state)
+}
+
 // platformSearch returns the tenants whose name, slug, or domain contains the
 // query, as items for the search dialog.
 func (h *handler) platformSearch(w http.ResponseWriter, r *http.Request) {
@@ -496,11 +612,15 @@ func lifecycle(ctx context.Context, row tenantRow) []lifecycleStep {
 	if at := row.Tenant.CreatedAt.UTC(); !at.IsZero() {
 		created = t(ctx, "platform.tenant.lifecycle.created_at", at.Day(), monthName(ctx, at.Month()), strconv.Itoa(at.Year()), at.Format("15:04"))
 	}
+	invited := lifecycleStep{Label: t(ctx, "platform.tenant.lifecycle.invited"), Detail: t(ctx, "platform.tenant.lifecycle.invited_detail", stateWord(ctx, row.Tenant.InitialEmailStatus)), Done: row.Tenant.InitialEmailStatus == "sent"}
+	if row.Tenant.OwnerState == platformdomain.OwnerActive {
+		invited.Detail, invited.Done = t(ctx, "platform.tenant.lifecycle.owner_signed_in"), true
+	}
 	return []lifecycleStep{
 		{Label: t(ctx, "platform.tenant.lifecycle.created"), Detail: created, Done: true},
 		{Label: t(ctx, "platform.tenant.lifecycle.provisioned"), Detail: t(ctx, "platform.tenant.lifecycle.provisioned_detail"), Done: synced},
 		{Label: t(ctx, "platform.tenant.lifecycle.observed"), Detail: t(ctx, "platform.tenant.lifecycle.observed_detail"), Done: ready},
-		{Label: t(ctx, "platform.tenant.lifecycle.invited"), Detail: t(ctx, "platform.tenant.lifecycle.invited_detail", stateWord(ctx, row.Tenant.InitialEmailStatus)), Done: row.Tenant.InitialEmailStatus == "sent"},
+		invited,
 	}
 }
 
@@ -534,6 +654,10 @@ func platformEventSentence(ctx context.Context, event platformdomain.Event) stri
 		return t(ctx, "platform.event.tenant_created")
 	case "tenant.status_changed":
 		return t(ctx, "platform.event.tenant_status_changed")
+	case "tenant.updated":
+		return t(ctx, "platform.event.tenant_updated")
+	case "tenant.owner_corrected":
+		return t(ctx, "platform.event.owner_corrected")
 	case "tenant_domain.created":
 		return t(ctx, "platform.event.domain_created", hostname)
 	case "tenant_domain.status_changed":

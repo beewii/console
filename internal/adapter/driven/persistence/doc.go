@@ -64,6 +64,13 @@
 // horizon with it. A page that caught up moves observed_until, the horizon,
 // to the database time taken before its request, never back; RestartEvents
 // stamps restarted_at, before which no sync counts as observed.
+// Migration 000022 adds two narrow functions for the platform shell, which
+// console_app calls. tenant_owner_signal scopes itself to one tenant to read the
+// owner state and the first owner's email status, and restores the caller's
+// scope. record_platform_account_update writes the tenant journal under the fixed
+// urn:console:actor:platform, the only URI console_app can write. The
+// tenant.owner_corrected platform record names the administrator and is not
+// published: the change it records is, once, as member.updated.
 // The member ETags of migration 000021 (app_member_sync) are RLS-free sync
 // bookkeeping too, holding identifiers and opaque versions only; a foreign key
 // to users drops them with a purged member, and SaveMemberETag records nothing

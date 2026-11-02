@@ -19,6 +19,8 @@ type platformStore struct {
 	hostname string
 	taken    bool
 	limit    int
+	name     string
+	email    string
 	err      error
 }
 
@@ -33,6 +35,14 @@ func (s *platformStore) CreateTenant(_ context.Context, _ domain.Actor, input do
 	return domain.Tenant{ID: "tenant"}, s.err
 }
 func (s *platformStore) SetTenantStatus(context.Context, domain.Actor, string, domain.Status) error {
+	return s.err
+}
+func (s *platformStore) RenameTenant(_ context.Context, _ domain.Actor, tenantID, name string) error {
+	s.read, s.name = tenantID, name
+	return s.err
+}
+func (s *platformStore) CorrectInitialOwner(_ context.Context, _ domain.Actor, tenantID, email string) error {
+	s.read, s.email = tenantID, email
 	return s.err
 }
 func (s *platformStore) SetDomainStatus(context.Context, domain.Actor, string, string, domain.Status) error {

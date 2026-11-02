@@ -68,6 +68,13 @@ func (s *Service) CreateTenant(ctx context.Context, actor domain.Actor, input do
 	if input.Domain != "" && input.Domain == s.reservedHostname {
 		return domain.Tenant{}, &domain.ValidationError{Field: "domain", Message: "is reserved by the shared application origin"}
 	}
+	taken, err := s.store.AddressTaken(ctx, input.Slug, input.Domain)
+	if err != nil {
+		return domain.Tenant{}, fmt.Errorf("check tenant address: %w", err)
+	}
+	if taken {
+		return domain.Tenant{}, domain.ErrConflict
+	}
 	item, err := s.store.CreateTenant(ctx, actor, input)
 	if err != nil {
 		return domain.Tenant{}, fmt.Errorf("create platform tenant: %w", err)
@@ -90,6 +97,45 @@ func (s *Service) SetTenantStatus(ctx context.Context, actor domain.Actor, tenan
 	}
 	return nil
 }
+
+// RenameTenant changes a tenant's name. The change feed then carries it to
+// every application.
+func (s *Service) RenameTenant(ctx context.Context, actor domain.Actor, tenantID, name string) error {
+	if err := domain.Authorize(actor); err != nil {
+		return err
+	}
+	var err error
+	if tenantID, err = domain.NormalizeID(tenantID); err != nil {
+		return err
+	}
+	if name, err = domain.NormalizeName(name); err != nil {
+		return err
+	}
+	if err := s.store.RenameTenant(ctx, actor, tenantID, name); err != nil {
+		return fmt.Errorf("rename platform tenant: %w", err)
+	}
+	return nil
+}
+
+// CorrectInitialOwner replaces the address of a first owner who never signed
+// in. The administrator writes it without ever reading the previous one.
+func (s *Service) CorrectInitialOwner(ctx context.Context, actor domain.Actor, tenantID, email string) error {
+	if err := domain.Authorize(actor); err != nil {
+		return err
+	}
+	var err error
+	if tenantID, err = domain.NormalizeID(tenantID); err != nil {
+		return err
+	}
+	if email, err = domain.NormalizeOwnerEmail(email); err != nil {
+		return err
+	}
+	if err := s.store.CorrectInitialOwner(ctx, actor, tenantID, email); err != nil {
+		return fmt.Errorf("correct initial owner: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) SetDomainStatus(ctx context.Context, actor domain.Actor, tenantID, hostname string, status domain.Status) error {
 	if err := domain.Authorize(actor); err != nil {
 		return err

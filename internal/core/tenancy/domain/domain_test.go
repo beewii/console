@@ -84,6 +84,7 @@ func TestPermissionTablesSeparateTheTwoScopes(t *testing.T) {
 		PermissionManageOrganizations,
 		PermissionManageAccounts,
 		PermissionViewAuditLog,
+		PermissionManageTenant,
 		PermissionManageOrganizationMembers,
 		PermissionManageOrganizationOwners,
 		PermissionManageTeams,
@@ -93,6 +94,7 @@ func TestPermissionTablesSeparateTheTwoScopes(t *testing.T) {
 			PermissionManageOrganizations: true,
 			PermissionManageAccounts:      true,
 			PermissionViewAuditLog:        true,
+			PermissionManageTenant:        true,
 		},
 		TenantRoleMember: {},
 	}

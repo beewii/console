@@ -11,11 +11,11 @@ func statusTone(state string) string {
 	switch state {
 	case "ready", "active", "sent", "synced", "reachable", "accepted":
 		return "bw-veil-success"
-	case "pending", "processing", "updating", "drift", "invited", "not_queued", "provisioning":
+	case "pending", "processing", "updating", "drift", "invited", "not_queued", "provisioning", "never_signed_in":
 		return "bw-veil-info"
 	case "suspended", "unhealthy", "incompatible", "attention":
 		return "bw-veil-warning"
-	case "error", "failed", "unreachable":
+	case "error", "failed", "unreachable", "no_active_owner":
 		return "bw-veil-danger"
 	default:
 		if strings.HasPrefix(state, "error ") {

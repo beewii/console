@@ -81,6 +81,12 @@ func (f *fakeTenancyStore) ListTenantAccounts(context.Context, string) ([]tenant
 func (f *fakeTenancyStore) ListOrganizationMembers(context.Context, string, string) ([]tenantdomain.OrganizationMember, error) {
 	return nil, nil
 }
+func (f *fakeTenancyStore) Tenant(context.Context, string) (tenantdomain.Tenant, error) {
+	return f.tenant, nil
+}
+func (f *fakeTenancyStore) RenameTenant(context.Context, tenantdomain.Actor, string) error {
+	return nil
+}
 func (f *fakeTenancyStore) ListEvents(context.Context, string, int) ([]tenantdomain.Event, error) {
 	return nil, nil
 }

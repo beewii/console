@@ -19,25 +19,21 @@ var _ platformdriven.Store = (*PlatformStore)(nil)
 
 func NewPlatformStore(pool *pgxpool.Pool) *PlatformStore { return &PlatformStore{pool: pool} }
 
-// platformTenantSelect reads a tenant with its first console domain and the
-// status of its initial access email.
+// platformTenantSelect reads a tenant with its first console domain, the status
+// of its first owner's access email, and the state of its owners.
 const platformTenantSelect = `
 		SELECT t.id, t.slug, t.name,
 			CASE WHEN t.deleted_at IS NOT NULL THEN 'deleted' WHEN t.disabled_at IS NULL THEN 'active' ELSE 'suspended' END,
-			COALESCE(d.hostname, ''), COALESCE(o.status, 'not_queued'), t.created_at
+			COALESCE(d.hostname, ''), s.initial_email_status, s.owner_state, t.created_at
 		FROM tenants t
 		LEFT JOIN LATERAL (
 			SELECT hostname FROM tenant_domains WHERE tenant_id = t.id ORDER BY created_at, hostname LIMIT 1
 		) d ON true
-		LEFT JOIN LATERAL (
-			SELECT q.status FROM access_email_outbox q
-			WHERE q.tenant_id = t.id
-			ORDER BY q.created_at LIMIT 1
-		) o ON true`
+		CROSS JOIN LATERAL tenant_owner_signal(t.id) s`
 
 func (s *PlatformStore) Tenant(ctx context.Context, tenantID string) (platformdomain.Tenant, error) {
 	var item platformdomain.Tenant
-	err := s.pool.QueryRow(ctx, platformTenantSelect+` WHERE t.id = $1`, tenantID).Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.InitialEmailStatus, &item.CreatedAt)
+	err := s.pool.QueryRow(ctx, platformTenantSelect+` WHERE t.id = $1`, tenantID).Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.InitialEmailStatus, &item.OwnerState, &item.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return platformdomain.Tenant{}, platformdomain.ErrNotFound
 	}
@@ -56,7 +52,7 @@ func (s *PlatformStore) ListTenants(ctx context.Context) ([]platformdomain.Tenan
 	var result []platformdomain.Tenant
 	for rows.Next() {
 		var item platformdomain.Tenant
-		if err := rows.Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.InitialEmailStatus, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.InitialEmailStatus, &item.OwnerState, &item.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan platform tenant: %w", err)
 		}
 		result = append(result, item)
@@ -81,7 +77,7 @@ func (s *PlatformStore) CreateTenant(ctx context.Context, actor platformdomain.A
 	if actorEmail == input.OwnerEmail {
 		ownerPrincipalID = &actor.PrincipalID
 	}
-	item := platformdomain.Tenant{Slug: input.Slug, Name: input.Name, Domain: input.Domain, Status: platformdomain.StatusActive, InitialEmailStatus: "pending"}
+	item := platformdomain.Tenant{Slug: input.Slug, Name: input.Name, Domain: input.Domain, Status: platformdomain.StatusActive, InitialEmailStatus: "pending", OwnerState: platformdomain.OwnerNeverSignedIn}
 	if err := tx.QueryRow(ctx, `INSERT INTO tenants (slug, name) VALUES ($1, $2) RETURNING id`, input.Slug, input.Name).Scan(&item.ID); err != nil {
 		return platformdomain.Tenant{}, platformWriteError(err)
 	}
@@ -206,6 +202,51 @@ func (s *PlatformStore) SetTenantStatus(ctx context.Context, actor platformdomai
 		return fmt.Errorf("record tenant status change: %w", err)
 	}
 	return tx.Commit(ctx)
+}
+
+func (s *PlatformStore) RenameTenant(ctx context.Context, actor platformdomain.Actor, tenantID, name string) error {
+	err := s.withTenantContext(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := requireLivePlatformTenant(ctx, tx, tenantID); err != nil {
+			return err
+		}
+		var current string
+		if err := tx.QueryRow(ctx, `SELECT name FROM tenants WHERE id = $1 FOR UPDATE`, tenantID).Scan(&current); err != nil {
+			return platformWriteError(err)
+		}
+		if current == name {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE tenants SET name = $2, updated_at = now() WHERE id = $1`, tenantID, name); err != nil {
+			return platformWriteError(err)
+		}
+		return recordPlatformTenantEvent(ctx, tx, actor, "tenant.updated", tenantID)
+	})
+	if err != nil && !errors.Is(err, platformdomain.ErrNotFound) && !errors.Is(err, platformdomain.ErrConflict) {
+		return fmt.Errorf("rename tenant: %w", err)
+	}
+	return err
+}
+
+// requireLivePlatformTenant takes the shared lifecycle lock and refuses a
+// tenant pending deletion.
+func requireLivePlatformTenant(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	if err := LockLifecycleWrites(ctx, tx); err != nil {
+		return err
+	}
+	err := RequireLiveResource(ctx, tx, "tenant", tenantID, tenantID)
+	if errors.Is(err, tenantdomain.ErrDeleted) {
+		return platformdomain.ErrConflict
+	}
+	return err
+}
+
+// recordPlatformTenantEvent names the acting administrator in the platform
+// audit. Publication depends on the action, see migration 000022.
+func recordPlatformTenantEvent(ctx context.Context, tx pgx.Tx, actor platformdomain.Actor, action, tenantID string) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO platform_events (actor_principal_id, action, subject_type, subject_id, request_id) VALUES ($1, $2, 'tenant', $3, COALESCE(NULLIF($4, ''), replace(gen_random_uuid()::text, '-', '')))`, actor.PrincipalID, action, tenantID, actor.RequestID); err != nil {
+		return fmt.Errorf("record %s: %w", action, err)
+	}
+	return nil
 }
 
 func (s *PlatformStore) SetDomainStatus(ctx context.Context, actor platformdomain.Actor, tenantID, hostname string, status platformdomain.Status) error {

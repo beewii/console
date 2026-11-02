@@ -76,6 +76,55 @@ func (h *handler) adminOverview(w http.ResponseWriter, r *http.Request) {
 	h.renderUser(w, r, http.StatusOK, shell, overviewMain(state))
 }
 
+// settingsState is the tenant owner's view of the workspace identity. Only the
+// name can change here: the address is the platform's, since it reaches every
+// application host.
+type settingsState struct {
+	Tenant   tenantdomain.Tenant
+	Name     string
+	Error    string
+	Notice   string
+	Writable bool
+}
+
+func (h *handler) renderSettings(w http.ResponseWriter, r *http.Request, status int, state settingsState) {
+	ctx := r.Context()
+	shell := h.userShell(r, "settings", t(ctx, "nav.settings"), ui.Crumb{Label: t(ctx, "nav.group.workspace")}, ui.Crumb{Label: t(ctx, "nav.settings")})
+	h.renderUser(w, r, status, shell, settingsMain(state))
+}
+
+func (h *handler) adminSettings(w http.ResponseWriter, r *http.Request) {
+	tenant, err := h.tenancy.TenantSettings(r.Context(), actorFromRequest(r))
+	if err != nil {
+		h.tenancyFailure(w, r, "read tenant settings", err)
+		return
+	}
+	h.renderSettings(w, r, http.StatusOK, settingsState{Tenant: tenant, Name: tenant.Name, Notice: r.URL.Query().Get("notice"), Writable: h.localResource("tenant")})
+}
+
+func (h *handler) adminRenameTenant(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse tenant settings", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	actor, name := actorFromRequest(r), r.PostFormValue("name")
+	err := h.tenancy.RenameTenant(r.Context(), actor, name)
+	var validation *tenantdomain.ValidationError
+	switch {
+	case err == nil:
+		http.Redirect(w, r, "/admin/settings?notice=renamed", http.StatusSeeOther)
+	case errors.As(err, &validation):
+		tenant, readErr := h.tenancy.TenantSettings(r.Context(), actor)
+		if readErr != nil {
+			h.tenancyFailure(w, r, "read tenant settings", readErr)
+			return
+		}
+		h.renderSettings(w, r, http.StatusBadRequest, settingsState{Tenant: tenant, Name: name, Error: t(r.Context(), "settings.name_invalid"), Writable: true})
+	default:
+		h.tenancyFailure(w, r, "rename tenant", err)
+	}
+}
+
 type peopleRow struct {
 	Account tenantdomain.Account
 	Orgs    []ui.Org

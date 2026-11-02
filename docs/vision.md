@@ -38,6 +38,9 @@ it already has. On restart the console catches up from its own change feed.
   memberships, teams and team memberships. A full pass runs at start and on a
   fixed interval. Between passes the console follows its change feed. The
   platform pages show each tenant's last outcome per application.
+- Tenant settings: a tenant owner sees the tenant's identity and can change its
+  name. The slug stays with the platform, because every application host depends
+  on it.
 - Launcher: on a tenant host, a signed-in user sees the tenant's applications
   with their status and opens one in a new tab on the tenant's host in that
   application. The console then steps aside. Tenant owners also get the
@@ -51,7 +54,11 @@ it already has. On restart the console catches up from its own change feed.
   domains, lifecycle, and provisioning in each application (sync, observation,
   drift, errors, service bindings). The administrator shell shows
   administrative and technical metadata only: no member, member count,
-  organization, quota, budget, or content of a tenant. The support reads
+  organization, quota, budget, or content of a tenant. It shows whether owners
+  can reach the tenant as a state, without saying who they are. An administrator
+  can correct what was entered at creation by writing it again, never by reading
+  it: the name, and the address of a first owner who has never signed in. The
+  tenant owner sees that correction in the tenant's journal. The support reads
   (`CONSOLE_APP_<ID>_SUPPORT_READS`) are still read by the core but no longer
   rendered; they are kept for a future support mode under its own control.
 

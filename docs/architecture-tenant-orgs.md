@@ -17,7 +17,8 @@ without granting any cross-tenant business-data read.
 
 The authorization axes remain independent:
 
-- `tenant:owner` supervises accounts, organizations, and tenant audit metadata;
+- `tenant:owner` supervises accounts, organizations, and tenant audit metadata,
+  and holds `manage_tenant` for the tenant's name;
 - `org:owner`, `org:admin`, and `org:member` control one organization; owners
   and admins hold `manage_teams` for its teams;
 - `admin:platform` is a global opaque permission used by local

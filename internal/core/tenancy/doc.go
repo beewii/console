@@ -18,6 +18,10 @@
 // nothing. The tenant role is stored on the account, which the auth context
 // owns and carries verbatim; this context owns what the value means.
 //
+// The manage_tenant permission lets a tenant owner change the tenant's name under
+// the provisioning rules, published as tenant.updated. It reaches neither the
+// slug, which every application host depends on, nor the tenant's status.
+//
 // Every mutation records an audit event in the same transaction as the change,
 // so a tenant owner that grants itself a membership to reach an organization's
 // contents leaves a visible trace rather than a silent one. Standalone tenant

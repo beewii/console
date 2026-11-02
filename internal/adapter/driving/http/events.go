@@ -9,6 +9,10 @@ import (
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
+// platformActorURI marks a tenant audit record written from the administrator
+// shell; the administrator's identity stays in the platform audit.
+const platformActorURI = "urn:console:actor:platform"
+
 // eventNames resolves the identifiers an audit record carries into the names a
 // reader recognizes. A missing name falls back to a neutral word rather than
 // an identifier.
@@ -58,6 +62,8 @@ func (n eventNames) organization(ctx context.Context, organizationID string) str
 
 func (n eventNames) actor(ctx context.Context, event tenantdomain.Event) string {
 	switch {
+	case event.ActorURI == platformActorURI:
+		return t(ctx, "activity.actor_platform")
 	case event.ActorURI != "":
 		return t(ctx, "activity.actor_control_plane")
 	case event.ActorUserID != "":
@@ -74,6 +80,8 @@ func (n eventNames) sentence(ctx context.Context, event tenantdomain.Event) stri
 	actor := n.actor(ctx, event)
 	first, second, _ := strings.Cut(event.SubjectID, ":")
 	switch event.Action {
+	case tenantdomain.EventTenantUpdated:
+		return t(ctx, "activity.tenant_updated", actor)
 	case tenantdomain.EventOrganizationCreated:
 		return t(ctx, "activity.organization_created", actor, n.organization(ctx, event.SubjectID))
 	case tenantdomain.EventOrganizationStatusChanged:

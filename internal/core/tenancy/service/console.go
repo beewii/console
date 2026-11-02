@@ -50,6 +50,35 @@ func authorizeOrganization(actor domain.Actor, access domain.OrganizationAccess,
 	return actor, nil
 }
 
+// TenantSettings reads the identity a tenant owner can see and change.
+func (s *Service) TenantSettings(ctx context.Context, actor domain.Actor) (domain.Tenant, error) {
+	actor, err := authorizeTenant(actor, domain.PermissionManageTenant)
+	if err != nil {
+		return domain.Tenant{}, err
+	}
+	tenant, err := s.store.Tenant(ctx, actor.TenantID)
+	if err != nil {
+		return domain.Tenant{}, fmt.Errorf("read tenant settings: %w", err)
+	}
+	return tenant, nil
+}
+
+// RenameTenant changes the tenant's name under the same rules as provisioning,
+// so no application refuses the value the console accepted.
+func (s *Service) RenameTenant(ctx context.Context, actor domain.Actor, name string) error {
+	actor, err := authorizeTenant(actor, domain.PermissionManageTenant)
+	if err != nil {
+		return err
+	}
+	if name, err = domain.NormalizeName("name", name); err != nil {
+		return err
+	}
+	if err := s.store.RenameTenant(ctx, actor, name); err != nil {
+		return fmt.Errorf("rename tenant: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) ListTenantOrganizations(ctx context.Context, actor domain.Actor) ([]domain.Organization, error) {
 	actor, err := authorizeTenant(actor, domain.PermissionManageOrganizations)
 	if err != nil {

@@ -1,6 +1,8 @@
 package httpadapter
 
 import (
+	"strconv"
+
 	"github.com/axadrn/shadcn-templ/v2/components/alertdialog"
 	"github.com/axadrn/shadcn-templ/v2/components/button"
 	"github.com/axadrn/shadcn-templ/v2/components/icon"
@@ -51,6 +53,51 @@ templ overviewMain(state overviewState) {
 				}
 			}
 		</div>
+	</div>
+}
+
+// settingsMain shows the workspace identity. The address stays read-only: only
+// the platform may change what every application host depends on.
+templ settingsMain(state settingsState) {
+	@pageHeader(t(ctx, "nav.settings"), t(ctx, "settings.lead"))
+	if state.Notice == "renamed" {
+		@ui.Notice("success") {
+			{ t(ctx, "settings.notice.renamed") }
+		}
+	}
+	if !state.Writable {
+		@readOnlyNotice()
+	}
+	<div class="max-w-[720px]">
+		@ui.Section("settings-identity-title", t(ctx, "settings.identity_heading")) {
+			if state.Writable {
+				<form method="post" action="/admin/settings" hx-boost="false" class="grid gap-3">
+					if state.Error != "" {
+						<p role="alert" class="bw-veil-danger rounded-xl border px-4 py-3 text-sm">{ state.Error }</p>
+					}
+					<label class="grid gap-1 text-sm">
+						{ t(ctx, "field.name") }
+						@input.Input(input.Props{Name: "name", Value: state.Name, Required: true, Attributes: templ.Attributes{"maxlength": "200", "aria-describedby": "settings-name-help", "aria-invalid": strconv.FormatBool(state.Error != "")}})
+					</label>
+					<p id="settings-name-help" class="text-xs text-muted-foreground">{ t(ctx, "settings.name_help") }</p>
+					<div>
+						@button.Button(button.Props{Type: button.TypeSubmit}) {
+							{ t(ctx, "settings.save") }
+						}
+					</div>
+				</form>
+			}
+			<dl class={ "grid gap-3 text-sm", templ.KV("mt-4 border-t pt-4", state.Writable) }>
+				if !state.Writable {
+					<div><dt class="text-muted-foreground">{ t(ctx, "field.name") }</dt><dd>{ state.Tenant.Name }</dd></div>
+				}
+				<div>
+					<dt class="text-muted-foreground">{ t(ctx, "settings.address") }</dt>
+					<dd class="font-mono text-xs">{ state.Tenant.Slug }</dd>
+				</div>
+			</dl>
+			<p class="mt-2 text-xs text-muted-foreground">{ t(ctx, "settings.address_help") }</p>
+		}
 	</div>
 }
 

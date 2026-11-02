@@ -162,6 +162,38 @@ func (s *TenancyStore) ListEvents(ctx context.Context, tenantID string, limit in
 	return result, nil
 }
 
+func (s *TenancyStore) Tenant(ctx context.Context, tenantID string) (domain.Tenant, error) {
+	var item domain.Tenant
+	err := withTenantReadOnly(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id, slug, name, `+statusExpression+`, updated_at FROM tenants WHERE id = $1`, tenantID).
+			Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.UpdatedAt)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Tenant{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Tenant{}, fmt.Errorf("query tenant: %w", err)
+	}
+	return item, nil
+}
+
+func (s *TenancyStore) RenameTenant(ctx context.Context, actor domain.Actor, name string) error {
+	err := withTenant(ctx, s.pool, actor.TenantID, func(tx pgx.Tx) error {
+		if err := RequireLiveResource(ctx, tx, "tenant", actor.TenantID, actor.TenantID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE tenants SET name = $2, updated_at = now() WHERE id = $1 AND name IS DISTINCT FROM $2`, actor.TenantID, name)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		return recordEvent(ctx, tx, actor, domain.EventTenantUpdated, domain.SubjectTenant, actor.TenantID)
+	})
+	if err != nil && !errors.Is(err, domain.ErrDeleted) {
+		return fmt.Errorf("update tenant name: %w", err)
+	}
+	return err
+}
+
 func (s *TenancyStore) CreateOrganization(ctx context.Context, actor domain.Actor, item domain.Organization) (domain.Organization, error) {
 	err := withTenant(ctx, s.pool, actor.TenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `

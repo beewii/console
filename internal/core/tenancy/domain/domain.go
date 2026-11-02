@@ -96,6 +96,9 @@ const (
 	// organization owner: an admin manages ordinary members, only an owner
 	// grants or revokes ownership.
 	PermissionManageOrganizationOwners Permission = "manage_organization_owners"
+	// PermissionManageTenant changes the tenant's own identity, not its people
+	// or organizations.
+	PermissionManageTenant Permission = "manage_tenant"
 )
 
 // Permits reports whether a tenant role grants a permission. A tenant role
@@ -129,7 +132,7 @@ type RoleDefinition[R ~string] struct {
 
 func TenantRoles() []RoleDefinition[TenantRole] {
 	return []RoleDefinition[TenantRole]{
-		{TenantRoleOwner, []Permission{PermissionManageOrganizations, PermissionManageAccounts, PermissionViewAuditLog}},
+		{TenantRoleOwner, []Permission{PermissionManageOrganizations, PermissionManageAccounts, PermissionViewAuditLog, PermissionManageTenant}},
 		{TenantRoleMember, []Permission{}},
 	}
 }
@@ -252,6 +255,9 @@ type OrganizationMember struct {
 type EventAction string
 
 const (
+	// EventTenantUpdated is published as tenant.updated.v1, which carries a new
+	// name to every application.
+	EventTenantUpdated             EventAction = "tenant.updated"
 	EventOrganizationCreated       EventAction = "organization.created"
 	EventOrganizationStatusChanged EventAction = "organization.status_changed"
 	EventMembershipGranted         EventAction = "organization_membership.granted"
@@ -262,7 +268,7 @@ const (
 	EventAccountCreated            EventAction = "account.created"
 	// EventAccountUpdated is published as member.updated.v1. The console
 	// records it for a language choice, its own or adopted from an
-	// application.
+	// application, and for a first owner's address corrected by the platform.
 	EventAccountUpdated EventAction = "account.updated"
 )
 

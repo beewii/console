@@ -251,7 +251,7 @@ func TestMessageKeysMatchTheSourceCatalog(t *testing.T) {
 			t.Errorf("key %q in en.json is unused", key)
 		}
 	}
-	states := []string{"unknown", "accepted", "invited", "updating", "provisioning", "attention", "drift", "synced", "not_queued", "processing", "sent"}
+	states := []string{"unknown", "accepted", "invited", "updating", "provisioning", "attention", "drift", "synced", "not_queued", "processing", "sent", "never_signed_in", "no_active_owner"}
 	for _, status := range []tenantdomain.Status{tenantdomain.StatusActive, tenantdomain.StatusSuspended, tenantdomain.StatusDeleted} {
 		states = append(states, string(status))
 	}

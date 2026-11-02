@@ -13,8 +13,19 @@
 // Tenant, TenantDomains and TenantEvents read one tenant's identity, creation
 // time, domains and platform audit for the administrator shell, never its
 // contents. AddressAvailable checks a slug and its default hostname before
-// creation; RequeueInitialEmail sends the first owner's access email again
-// while they have never signed in, and is not audited.
+// creation, and with CreateTenant refuses a slug an application still reserves
+// through a hostname it received; RequeueInitialEmail sends the first owner's
+// access email again while they have never signed in, and is not audited.
+// RenameTenant changes the name, which the change feed carries to every
+// application. CorrectInitialOwner replaces the address of a first owner who has
+// never signed in and detaches the account from whoever it was linked to: the
+// administrator writes an address and never reads one, the refusal does not say
+// why, and the administrator's own address is refused. It is audited twice: in
+// the platform audit under the administrator, and in the tenant journal under
+// urn:console:actor:platform, which the tenant owner can read. Tenant.OwnerState
+// reports whether owners can reach the tenant as a state, never an identity or a
+// count, and rests on sign-ins because an access email's record does not outlive
+// its retention.
 // The provisioning lifecycle owns deletion and export acknowledgement; platform
 // status changes never reactivate a resource pending deletion.
 package platform

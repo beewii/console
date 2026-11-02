@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/beewii/console/internal/core/tenancy/domain"
@@ -58,6 +59,13 @@ func TestConsoleRefusesAMemberWithoutTouchingTheStore(t *testing.T) {
 		{name: "set account tenant role", call: func(s *Service, a domain.Actor) error {
 			_, err := s.SetAccountTenantRole(ctx, a, testUser, domain.TenantRoleOwner)
 			return err
+		}},
+		{name: "read tenant settings", call: func(s *Service, a domain.Actor) error {
+			_, err := s.TenantSettings(ctx, a)
+			return err
+		}},
+		{name: "rename tenant", call: func(s *Service, a domain.Actor) error {
+			return s.RenameTenant(ctx, a, "Renamed")
 		}},
 	}
 	for _, tt := range tests {
@@ -216,5 +224,32 @@ func TestLastOwnerSentinelSurvivesWrapping(t *testing.T) {
 	}
 	if _, err := service.SetTenantOrganizationMembership(ctx, tenantOwner(), "main", testUser, domain.OrganizationRoleMember, domain.StatusActive); !errors.Is(err, domain.ErrLastOwner) {
 		t.Fatalf("membership error=%v", err)
+	}
+}
+
+func TestRenameTenantNormalizesAndValidatesTheName(t *testing.T) {
+	ctx := context.Background()
+	owner := domain.Actor{TenantID: testTenant, UserID: testUser, TenantRole: domain.TenantRoleOwner}
+	store := &recordingStore{}
+	service := New(store)
+	if err := service.RenameTenant(ctx, owner, "  Renamed  "); err != nil {
+		t.Fatal(err)
+	}
+	if store.renamed != "Renamed" || store.actor.TenantID != testTenant {
+		t.Fatalf("renamed=%q actor=%+v", store.renamed, store.actor)
+	}
+	calls := store.calls
+	for _, name := range []string{"", "   ", strings.Repeat("a", 201), "bad\x00name"} {
+		var validation *domain.ValidationError
+		if err := service.RenameTenant(ctx, owner, name); !errors.As(err, &validation) || validation.Field != "name" {
+			t.Fatalf("name=%q error=%v", name, err)
+		}
+	}
+	if store.calls != calls {
+		t.Fatalf("an invalid name reached the store: %d calls", store.calls-calls)
+	}
+	tenant, err := service.TenantSettings(ctx, owner)
+	if err != nil || tenant.ID != testTenant || store.listTenant != testTenant {
+		t.Fatalf("settings=%+v %v", tenant, err)
 	}
 }

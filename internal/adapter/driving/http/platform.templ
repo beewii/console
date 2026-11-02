@@ -145,7 +145,7 @@ templ platformTenantsMain(state tenantsPageState) {
 						<th scope="col" class="hidden px-4 py-2 font-medium xl:table-cell">{ t(ctx, "platform.tenants.col.domain") }</th>
 						<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "platform.tenants.col.state") }</th>
 						<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "nav.applications") }</th>
-						<th scope="col" class="hidden px-4 py-2 font-medium xl:table-cell">{ t(ctx, "platform.tenants.col.access_email") }</th>
+						<th scope="col" class="hidden px-4 py-2 font-medium xl:table-cell">{ t(ctx, "platform.tenants.col.owner") }</th>
 					</tr>
 				</thead>
 				<tbody class="divide-y">
@@ -173,7 +173,7 @@ templ platformTenantsMain(state tenantsPageState) {
 								</span>
 							</td>
 							<td class="hidden px-4 xl:table-cell">
-								@ui.StatusBadge(row.Tenant.InitialEmailStatus)
+								@ui.StatusBadge(string(row.Tenant.OwnerState))
 							</td>
 						</tr>
 					}
@@ -223,6 +223,14 @@ templ tenantNotice(state tenantPageState) {
 			@ui.Notice("success") {
 				{ t(ctx, "platform.tenant.notice.email_requeued") }
 			}
+		case "renamed":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.tenant.notice.renamed") }
+			}
+		case "owner-corrected":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.tenant.notice.owner_corrected") }
+			}
 	}
 }
 
@@ -237,6 +245,11 @@ templ tenantMain(state tenantPageState) {
 				@ui.StatusBadge(state.Row.Readiness())
 			</p>
 		</div>
+		if (state.TenantsWritable || state.CanCorrectOwner) && tenant.Status != platformdomain.StatusDeleted {
+			@button.Button(button.Props{Href: "/platform/tenants/" + tenant.ID + "/edit", Variant: button.VariantOutline}) {
+				{ t(ctx, "platform.tenant.edit.action") }
+			}
+		}
 		if state.TenantsWritable && tenant.Status != platformdomain.StatusDeleted {
 			if tenant.Status == platformdomain.StatusActive {
 				@suspendTenantDialog(tenant)
@@ -307,9 +320,15 @@ templ tenantOverview(state tenantPageState) {
 					<div><dt class="text-muted-foreground">{ t(ctx, "platform.tenant.identity.identifier") }</dt><dd class="flex items-center gap-2 font-mono text-xs">{ tenant.ID } @copybutton.CopyButton(copybutton.Props{Value: tenant.ID, Attrs: templ.Attributes{"aria-label": t(ctx, "platform.tenant.identity.copy_id")}})</dd></div>
 					<div><dt class="text-muted-foreground">{ t(ctx, "platform.tenant.identity.console_domain") }</dt><dd class="font-mono text-xs">{ displayOr(tenant.Domain, t(ctx, "platform.none")) }</dd></div>
 					<div>
-						<dt class="text-muted-foreground">{ t(ctx, "platform.tenant.identity.first_owner_email") }</dt>
-						<dd class="mt-1">@ui.StatusBadge(tenant.InitialEmailStatus)</dd>
+						<dt class="text-muted-foreground">{ t(ctx, "platform.tenant.identity.owner_state") }</dt>
+						<dd class="mt-1">@ui.StatusBadge(string(tenant.OwnerState))</dd>
 					</div>
+					if tenant.OwnerState != platformdomain.OwnerActive {
+						<div>
+							<dt class="text-muted-foreground">{ t(ctx, "platform.tenant.identity.first_owner_email") }</dt>
+							<dd class="mt-1">@ui.StatusBadge(tenant.InitialEmailStatus)</dd>
+						</div>
+					}
 				</dl>
 				if state.CanResend {
 					<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/access-email") } hx-boost="false" class="mt-4">
@@ -318,6 +337,9 @@ templ tenantOverview(state tenantPageState) {
 							{ t(ctx, "platform.tenant.identity.resend") }
 						}
 					</form>
+				}
+				if state.CanCorrectOwner {
+					<p class="mt-4 text-sm"><a href={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/edit#owner") } class="font-medium underline underline-offset-4">{ t(ctx, "platform.tenant.identity.correct") }</a></p>
 				}
 				<p class="mt-4 text-xs text-muted-foreground">{ t(ctx, "platform.tenant.identity.not_shown") }</p>
 			}
@@ -484,6 +506,66 @@ templ createTenantMain(state createTenantState) {
 				}
 			</div>
 		</form>
+	</div>
+}
+
+// tenantEditMain holds one form per correction, since each has its own rules
+// and its own outcome.
+templ tenantEditMain(state tenantEditState) {
+	<div class="mx-auto max-w-[720px]">
+		@pageHeader(t(ctx, "platform.tenant.edit.heading", state.Tenant.Name), t(ctx, "platform.tenant.edit.lead"))
+		<div class="grid gap-6">
+			// A refusal can come from the very change that removes the form: the
+			// owner has just signed in.
+			if state.OwnerError != "" && !state.CanCorrectOwner {
+				<p role="alert" class="bw-veil-danger rounded-xl border px-4 py-3 text-sm">{ state.OwnerError }</p>
+			}
+			if state.TenantsWritable {
+				<form method="post" action={ templ.SafeURL("/platform/tenants/" + state.Tenant.ID + "/name") } hx-boost="false">
+					<fieldset class="grid gap-3 rounded-xl border bg-card p-4">
+						<legend class="px-1 text-sm font-semibold">{ t(ctx, "platform.tenant.edit.name_heading") }</legend>
+						if state.NameError != "" {
+							<p role="alert" class="bw-veil-danger rounded-xl border px-4 py-3 text-sm">{ state.NameError }</p>
+						}
+						<label class="grid gap-1 text-sm">
+							{ t(ctx, "field.name") }
+							@input.Input(input.Props{Name: "name", Value: state.Name, Required: true, Attributes: templ.Attributes{"maxlength": "200", "aria-describedby": "name-help", "aria-invalid": strconv.FormatBool(state.NameError != "")}})
+						</label>
+						<p id="name-help" class="text-xs text-muted-foreground">{ t(ctx, "platform.tenant.edit.name_help") }</p>
+						<div>
+							@button.Button(button.Props{Type: button.TypeSubmit}) {
+								{ t(ctx, "platform.tenant.edit.name_save") }
+							}
+						</div>
+					</fieldset>
+				</form>
+			}
+			if state.CanCorrectOwner {
+				<form id="owner" method="post" action={ templ.SafeURL("/platform/tenants/" + state.Tenant.ID + "/owner") } hx-boost="false">
+					<fieldset class="grid gap-3 rounded-xl border bg-card p-4">
+						<legend class="px-1 text-sm font-semibold">{ t(ctx, "platform.tenant.edit.owner_heading") }</legend>
+						if state.OwnerError != "" {
+							<p role="alert" class="bw-veil-danger rounded-xl border px-4 py-3 text-sm">{ state.OwnerError }</p>
+						}
+						<label class="grid gap-1 text-sm">
+							{ t(ctx, "platform.new_tenant.email_address") }
+							@input.Input(input.Props{Type: "email", Name: "owner_email", Value: state.OwnerEmail, Required: true, Attributes: templ.Attributes{"maxlength": "320", "autocomplete": "off", "aria-describedby": "owner-help", "aria-invalid": strconv.FormatBool(state.OwnerError != "")}})
+						</label>
+						<p id="owner-help" class="text-xs text-muted-foreground">{ t(ctx, "platform.tenant.edit.owner_help") }</p>
+						<div>
+							@button.Button(button.Props{Type: button.TypeSubmit}) {
+								{ t(ctx, "platform.tenant.edit.owner_save") }
+							}
+						</div>
+					</fieldset>
+				</form>
+			}
+			<div>
+				@button.Button(button.Props{Href: "/platform/tenants/" + state.Tenant.ID, Variant: button.VariantGhost}) {
+					{ t(ctx, "platform.cancel") }
+				}
+			</div>
+		</div>
 	</div>
 }
 

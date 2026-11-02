@@ -37,13 +37,19 @@ func (fakePlatform) Tenant(_ context.Context, _ platformdomain.Actor, tenantID s
 	if tenantID != httpTenantID {
 		return platformdomain.Tenant{}, platformdomain.ErrNotFound
 	}
-	return platformdomain.Tenant{ID: httpTenantID, Name: "Demo", Slug: "demo", Domain: "demo.localhost", Status: platformdomain.StatusActive}, nil
+	return platformdomain.Tenant{ID: httpTenantID, Name: "Demo", Slug: "demo", Domain: "demo.localhost", Status: platformdomain.StatusActive, InitialEmailStatus: "failed", OwnerState: platformdomain.OwnerNeverSignedIn}, nil
 }
 
 func (fakePlatform) CreateTenant(context.Context, platformdomain.Actor, platformdomain.CreateTenant) (platformdomain.Tenant, error) {
 	return platformdomain.Tenant{}, nil
 }
 func (fakePlatform) SetTenantStatus(context.Context, platformdomain.Actor, string, platformdomain.Status) error {
+	return nil
+}
+func (fakePlatform) RenameTenant(context.Context, platformdomain.Actor, string, string) error {
+	return nil
+}
+func (fakePlatform) CorrectInitialOwner(context.Context, platformdomain.Actor, string, string) error {
 	return nil
 }
 func (fakePlatform) SetDomainStatus(context.Context, platformdomain.Actor, string, string, platformdomain.Status) error {
@@ -62,7 +68,7 @@ func (fakePlatform) AddressAvailable(_ context.Context, _ platformdomain.Actor, 
 	return slug != "demo", nil
 }
 func (fakePlatform) InitialEmail(context.Context, platformdomain.Actor, string) (platformdomain.InitialEmail, error) {
-	return platformdomain.InitialEmail{UserID: httpUserID, Status: "failed", AccountActive: true}, nil
+	return platformdomain.InitialEmail{UserID: httpUserID, Status: "failed", AccountActive: true, Owner: true}, nil
 }
 func (fakePlatform) RequeueInitialEmail(context.Context, platformdomain.Actor, string) error {
 	return nil
@@ -152,6 +158,8 @@ func (f *fakeAuth) SignOutHost(context.Context, string, string, string) (string,
 // so a handler that passes the wrong tenant or user gets an empty result rather
 // than a silent pass.
 type fakeTenancy struct {
+	renamed             string
+	renameErr           error
 	tenants             map[string]tenantdomain.Tenant
 	organizations       []tenantdomain.Organization
 	resolveOrganization tenantdomain.Organization
@@ -315,6 +323,14 @@ func (f *fakeTenancy) RequeueAccessEmail(_ context.Context, actor tenantdomain.A
 	return f.resolveErr
 }
 
+func (f *fakeTenancy) TenantSettings(_ context.Context, actor tenantdomain.Actor) (tenantdomain.Tenant, error) {
+	f.gotActor = actor
+	return tenantdomain.Tenant{ID: httpTenantID, Slug: "demo", Name: "Demo", Status: tenantdomain.StatusActive}, nil
+}
+func (f *fakeTenancy) RenameTenant(_ context.Context, actor tenantdomain.Actor, name string) error {
+	f.gotActor, f.renamed = actor, name
+	return f.renameErr
+}
 func (f *fakeTenancy) SetOwnLocale(_ context.Context, actor tenantdomain.Actor, locale string) error {
 	f.gotActor, f.writes = actor, f.writes+1
 	f.locales = append(f.locales, locale)

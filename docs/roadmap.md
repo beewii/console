@@ -293,6 +293,7 @@ Outcome: proof of the out-of-band argument without a demo stack.
 | 6 Resilience | 2 | 0.5 |
 | 7 Console shells | 0-6 | - |
 | 8 Interface language across applications | 2, 4 | - |
+| 9 Correct a tenant | 7 | 3-4 |
 
 ## Slice 7: console shells
 
@@ -333,6 +334,29 @@ synchronization model are in [Interface language](locale.md) (its slice 3).
   (migration `000021_member_sync_etags`) tells its own events from a
   person's; a language chosen in an application is adopted and written to the
   other draft.3 applications with `If-Match`, never back to its origin.
+
+## Slice 9: correct a tenant
+
+Status: implemented on branch `feat/tenant-corrections`. The inventory it comes
+from and the slices after it are in [Tenant feature](upgrade.md).
+
+- Outcome: what was entered at creation can be corrected without SQL. A platform
+  administrator renames a tenant (`/platform/tenants/{id}/edit`) and corrects the
+  address of a first owner who never signed in; a tenant owner renames their own
+  tenant (`/admin/settings`, permission `manage_tenant`).
+- Migration `000022_tenant_corrections`: `tenant_owner_signal` reads the owner
+  state and the first owner's email status for one tenant at a time;
+  `record_platform_account_update` writes the tenant journal under the fixed
+  `urn:console:actor:platform`; `tenant.owner_corrected` stays out of publication,
+  since the change is published once, as `member.updated`.
+- The platform pages rest on the owner state rather than the outbox: a failed
+  email no longer stops flagging a tenant when its row reaches its retention.
+- Differences from the plan: the address check reads the hostnames applications
+  received (`app_tenant_sync.hostnames`) and not `tenant_domain_history`, which
+  holds tenant IDs only. A purged tenant takes those rows with it, so its slug
+  still reads as available while an application keeps it reserved; the limit
+  noted in slice 2 stands. The platform rename is not yet mirrored in the tenant
+  journal: that comes with the other platform acts in the next slice.
 
 ## Deviations from repository rules (to document when implemented)
 

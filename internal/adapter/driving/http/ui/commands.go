@@ -22,6 +22,9 @@ func userCommands(ctx context.Context, s Shell) []Command {
 	if s.Can.ViewAuditLog {
 		commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.activity"), Href: "/admin/audit"})
 	}
+	if s.Can.ManageTenant {
+		commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.settings"), Href: "/admin/settings"})
+	}
 	commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.your_access"), Href: "/account/access"}, Command{Group: pages, Label: t(ctx, "nav.profile"), Href: "/account"})
 	for _, org := range s.Orgs {
 		commands = append(commands, Command{Group: t(ctx, "search.group.organizations"), Label: org.Name, Href: org.Href()})

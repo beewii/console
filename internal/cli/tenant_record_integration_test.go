@@ -16,9 +16,9 @@ import (
 	tenancydomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
-// A correction made in either shell reaches an application through the change
-// feed alone: the console writes its own state and the worker follows.
-func TestTenantCorrectionsReachTheApplications(t *testing.T) {
+// A new name from either shell reaches an application through the change feed
+// alone, and the rest of the record stays in the console.
+func TestTenantRecordReachesTheApplicationsOnlyThroughItsName(t *testing.T) {
 	databaseURL := os.Getenv("CONSOLE_TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("CONSOLE_TEST_DATABASE_URL is not set")
@@ -68,7 +68,7 @@ func TestTenantCorrectionsReachTheApplications(t *testing.T) {
 	}
 	admin := platformdomain.Actor{PrincipalID: principal.ID, PlatformRole: "admin:platform", RequestID: "0123456789abcdef0123456789abcdef"}
 	platform := persistence.NewPlatformStore(consoleApp)
-	tenant, err := platform.CreateTenant(ctx, admin, platformdomain.CreateTenant{Slug: "correctable", Name: "Typo", Domain: "correctable.console.test", OwnerEmail: "wrong@correctable.test"})
+	tenant, err := platform.CreateTenant(ctx, admin, platformdomain.CreateTenant{Slug: "correctable", Name: "Typo", Domain: "correctable.console.test", OwnerEmail: "owner@correctable.test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,28 +76,30 @@ func TestTenantCorrectionsReachTheApplications(t *testing.T) {
 	if err := owner.QueryRow(ctx, `SELECT id FROM users WHERE tenant_id = $1`, tenant.ID).Scan(&ownerID); err != nil {
 		t.Fatal(err)
 	}
-	tenantPath, memberPath := "/v1/tenants/"+tenant.ID, "/v1/tenants/"+tenant.ID+"/members/"+ownerID
-	field := func(path, name string) string {
-		body, _ := application.unit(path)
+	tenantPath := "/v1/tenants/" + tenant.ID
+	field := func(name string) string {
+		body, _ := application.unit(tenantPath)
 		return body[name]
 	}
-	eventually(t, "the application holds the tenant and its owner", func() bool {
-		return field(tenantPath, "name") == "Typo" && field(memberPath, "email") == "wrong@correctable.test"
-	})
+	eventually(t, "the application holds the tenant", func() bool { return field("name") == "Typo" })
 
-	if err := platform.RenameTenant(ctx, admin, tenant.ID, "Corrected"); err != nil {
+	if err := platform.UpdateRecord(ctx, admin, tenant.ID, platformdomain.Record{Name: "Corrected", LegalName: "Secret SAS", ExternalReference: "CRM-1"}); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the platform's rename reaches the application", func() bool { return field(tenantPath, "name") == "Corrected" })
-
-	if err := platform.CorrectInitialOwner(ctx, admin, tenant.ID, "right@correctable.test"); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "the corrected address reaches the application", func() bool { return field(memberPath, "email") == "right@correctable.test" })
+	eventually(t, "the platform's rename reaches the application", func() bool { return field("name") == "Corrected" })
 
 	actor := tenancydomain.Actor{TenantID: tenant.ID, UserID: ownerID, TenantRole: tenancydomain.TenantRoleOwner}
-	if err := persistence.NewTenancyStore(consoleApp).RenameTenant(ctx, actor, "Renamed by its owner"); err != nil {
+	if err := persistence.NewTenancyStore(consoleApp).UpdateTenantRecord(ctx, actor, tenancydomain.Record{Name: "Renamed by its owner", LegalName: "Secret SAS", Country: "FR"}); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the owner's rename reaches the application", func() bool { return field(tenantPath, "name") == "Renamed by its owner" })
+	eventually(t, "the owner's rename reaches the application", func() bool { return field("name") == "Renamed by its owner" })
+
+	// The contract's closed Tenant carries a slug, a name and a status, and nothing
+	// of the record.
+	body, _ := application.unit(tenantPath)
+	for name, value := range body {
+		if value == "Secret SAS" || value == "CRM-1" || value == "FR" || name == "legal_name" || name == "reference" {
+			t.Fatalf("the record reached the application: %s=%s", name, value)
+		}
+	}
 }

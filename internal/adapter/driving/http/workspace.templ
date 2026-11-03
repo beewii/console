@@ -56,13 +56,14 @@ templ overviewMain(state overviewState) {
 	</div>
 }
 
-// settingsMain shows the workspace identity. The address stays read-only: only
-// the platform may change what every application host depends on.
+// settingsMain shows the tenant's record. The reference is generated, and only
+// the platform may change the address and domains every application host depends
+// on.
 templ settingsMain(state settingsState) {
 	@pageHeader(t(ctx, "nav.settings"), t(ctx, "settings.lead"))
-	if state.Notice == "renamed" {
+	if state.Notice == "saved" {
 		@ui.Notice("success") {
-			{ t(ctx, "settings.notice.renamed") }
+			{ t(ctx, "settings.notice.saved") }
 		}
 	}
 	if !state.Writable {
@@ -77,9 +78,10 @@ templ settingsMain(state settingsState) {
 					}
 					<label class="grid gap-1 text-sm">
 						{ t(ctx, "field.name") }
-						@input.Input(input.Props{Name: "name", Value: state.Name, Required: true, Attributes: templ.Attributes{"maxlength": "200", "aria-describedby": "settings-name-help", "aria-invalid": strconv.FormatBool(state.Error != "")}})
+						@input.Input(input.Props{Name: "name", Value: state.Record.Name, Required: true, Attributes: templ.Attributes{"maxlength": "200", "aria-describedby": "settings-name-help", "aria-invalid": strconv.FormatBool(state.Field == "name")}})
 					</label>
 					<p id="settings-name-help" class="text-xs text-muted-foreground">{ t(ctx, "settings.name_help") }</p>
+					@recordFields(state.Record.LegalName, state.Record.Country, state.Record.RegistrationNumber, state.Field)
 					<div>
 						@button.Button(button.Props{Type: button.TypeSubmit}) {
 							{ t(ctx, "settings.save") }
@@ -89,12 +91,34 @@ templ settingsMain(state settingsState) {
 			}
 			<dl class={ "grid gap-3 text-sm", templ.KV("mt-4 border-t pt-4", state.Writable) }>
 				if !state.Writable {
-					<div><dt class="text-muted-foreground">{ t(ctx, "field.name") }</dt><dd>{ state.Tenant.Name }</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "field.name") }</dt><dd>{ state.Record.Name }</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.legal_name") }</dt><dd>{ displayOr(state.Record.LegalName, t(ctx, "profile.not_provided")) }</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.country") }</dt><dd>{ displayOr(state.Record.Country, t(ctx, "profile.not_provided")) }</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.registration_number") }</dt><dd>{ displayOr(state.Record.RegistrationNumber, t(ctx, "profile.not_provided")) }</dd></div>
 				}
 				<div>
-					<dt class="text-muted-foreground">{ t(ctx, "settings.address") }</dt>
-					<dd class="font-mono text-xs">{ state.Tenant.Slug }</dd>
+					<dt class="text-muted-foreground">{ t(ctx, "record.reference") }</dt>
+					<dd class="font-mono text-xs">{ state.Record.Reference }</dd>
 				</div>
+				<div>
+					<dt class="text-muted-foreground">{ t(ctx, "settings.address") }</dt>
+					<dd class="font-mono text-xs">{ state.Settings.Tenant.Slug }</dd>
+				</div>
+				if len(state.Settings.Domains) > 0 {
+					<div>
+						<dt class="text-muted-foreground">{ t(ctx, "settings.domains") }</dt>
+						<dd>
+							<ul class="grid gap-1">
+								for _, domain := range state.Settings.Domains {
+									<li class="flex flex-wrap items-center gap-2">
+										<span class="font-mono text-xs">{ domain.Hostname }</span>
+										@ui.StatusBadge(string(domain.Status))
+									</li>
+								}
+							</ul>
+						</dd>
+					</div>
+				}
 			</dl>
 			<p class="mt-2 text-xs text-muted-foreground">{ t(ctx, "settings.address_help") }</p>
 		}

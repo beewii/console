@@ -166,8 +166,7 @@ func NewHandler(options Options) http.Handler {
 		h.baseMux.HandleFunc("GET /platform/tenants/{tenantID}/edit", h.requirePlatform(h.platformEditTenant))
 		h.baseMux.HandleFunc("POST /platform/tenants", h.requirePlatform(h.requireLocalBootstrap(h.platformCreateTenant)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/status", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformSetTenantStatus)))
-		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/name", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformRenameTenant)))
-		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/owner", h.requirePlatform(h.requireLocalBootstrap(h.platformCorrectOwner)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/record", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformUpdateRecord)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/domains/{hostname}/status", h.requirePlatform(h.requireConsoleWrites("tenant_domain", h.platformSetDomainStatus)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/access-email", h.requirePlatform(h.requireLocalBootstrap(h.platformRequeueInitialEmail)))
 	}
@@ -256,7 +255,7 @@ func (h *handler) registerApplicationRoutes(mux *http.ServeMux, authLimiter *aut
 	mux.HandleFunc("GET /admin/accounts/{userID}", accounts(h.adminAccount))
 	mux.HandleFunc("GET /admin/audit", h.requirePermission(tenantdomain.PermissionViewAuditLog, h.adminAudit))
 	mux.HandleFunc("GET /admin/settings", h.requirePermission(tenantdomain.PermissionManageTenant, h.adminSettings))
-	mux.HandleFunc("POST /admin/settings", h.requireConsoleWrites("tenant", h.requirePermission(tenantdomain.PermissionManageTenant, h.adminRenameTenant)))
+	mux.HandleFunc("POST /admin/settings", h.requireConsoleWrites("tenant", h.requirePermission(tenantdomain.PermissionManageTenant, h.adminUpdateRecord)))
 	mux.HandleFunc("POST /admin/accounts", h.requireConsoleWrites("member", accounts(h.adminCreateAccount)))
 	mux.HandleFunc("POST /admin/accounts/new", h.requireConsoleWrites("member", accounts(h.adminAddPeople)))
 	mux.HandleFunc("POST /admin/accounts/bulk", h.requireConsoleWrites("member", accounts(h.adminBulkAccounts)))

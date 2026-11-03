@@ -31,7 +31,7 @@ type recordingStore struct {
 	listOrg      string
 	email        string
 	locale       domain.LocaleChange
-	renamed      string
+	record       domain.Record
 	calls        int
 	err          error
 }
@@ -109,9 +109,19 @@ func (s *recordingStore) Tenant(_ context.Context, tenantID string) (domain.Tena
 	s.listTenant = tenantID
 	return domain.Tenant{ID: tenantID, Slug: "demo", Name: "Demo", Status: domain.StatusActive}, s.err
 }
-func (s *recordingStore) RenameTenant(_ context.Context, actor domain.Actor, name string) error {
+func (s *recordingStore) TenantRecord(_ context.Context, tenantID string) (domain.Record, error) {
 	s.calls++
-	s.actor, s.renamed = actor, name
+	s.listTenant = tenantID
+	return domain.Record{Reference: "BW-2026-00001", Name: "Demo"}, s.err
+}
+func (s *recordingStore) ListTenantDomains(_ context.Context, tenantID string) ([]domain.TenantDomain, error) {
+	s.calls++
+	s.listTenant = tenantID
+	return []domain.TenantDomain{{TenantID: tenantID, Hostname: "demo.example.com", Status: domain.StatusActive}}, s.err
+}
+func (s *recordingStore) UpdateTenantRecord(_ context.Context, actor domain.Actor, record domain.Record) error {
+	s.calls++
+	s.actor, s.record = actor, record
 	return s.err
 }
 func (s *recordingStore) ListEvents(_ context.Context, tenantID string, limit int) ([]domain.Event, error) {

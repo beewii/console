@@ -80,7 +80,7 @@ func (n eventNames) sentence(ctx context.Context, event tenantdomain.Event) stri
 	actor := n.actor(ctx, event)
 	first, second, _ := strings.Cut(event.SubjectID, ":")
 	switch event.Action {
-	case tenantdomain.EventTenantUpdated:
+	case tenantdomain.EventTenantUpdated, tenantdomain.EventTenantRecordUpdated:
 		return t(ctx, "activity.tenant_updated", actor)
 	case tenantdomain.EventOrganizationCreated:
 		return t(ctx, "activity.organization_created", actor, n.organization(ctx, event.SubjectID))

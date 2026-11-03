@@ -67,15 +67,15 @@
 // creation and its address check are offered only then. Suspending a tenant
 // requires the form to repeat its slug. Views hide forms using the same policy
 // as the corresponding route, including HTMX fragments. The platform pages
-// read only the console's records of a tenant (identity, domains, lifecycle,
-// sync and observation per application, the first owner's access email
-// state, and whether owners can reach the tenant) and the applications' own
-// state; they never show members, counts, organizations, or declared support
-// reads. /platform/tenants/{tenantID}/edit corrects the name and, until an owner
-// signs in, writes the first owner's address without reading it; each form
-// follows the ownership of what it changes, and a refused address answers in one
-// sentence whatever the cause. /admin/settings lets a tenant owner read the
-// tenant's identity and change its name. /platform/applications and each
+// read only the console's records of a tenant (its record, domains, lifecycle,
+// sync and observation per application, the owners' access email state, and
+// whether owners can reach the tenant) and the applications' own state; they
+// never show members, counts, organizations, or declared support reads.
+// /platform/tenants/{tenantID}/edit changes the record while the console owns the
+// tenant. /admin/settings lets a tenant owner read the record, without the
+// operator's external reference, and change it, and read the address and domains.
+// A conflict page means a value is taken; a refusal page means the record's state
+// does not allow the act. /platform/applications and each
 // /platform/applications/{appID} read every application within a 20-second
 // budget below the server write timeout; the other platform pages reuse that
 // overview for up to 30 seconds. A failed sync status read shows a notice

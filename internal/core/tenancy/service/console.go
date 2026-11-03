@@ -50,31 +50,38 @@ func authorizeOrganization(actor domain.Actor, access domain.OrganizationAccess,
 	return actor, nil
 }
 
-// TenantSettings reads the identity a tenant owner can see and change.
-func (s *Service) TenantSettings(ctx context.Context, actor domain.Actor) (domain.Tenant, error) {
+// TenantSettings reads what a tenant owner can see of the tenant: its record, and
+// the address and domains only the platform changes.
+func (s *Service) TenantSettings(ctx context.Context, actor domain.Actor) (domain.Settings, error) {
 	actor, err := authorizeTenant(actor, domain.PermissionManageTenant)
 	if err != nil {
-		return domain.Tenant{}, err
+		return domain.Settings{}, err
 	}
-	tenant, err := s.store.Tenant(ctx, actor.TenantID)
-	if err != nil {
-		return domain.Tenant{}, fmt.Errorf("read tenant settings: %w", err)
+	var settings domain.Settings
+	if settings.Tenant, err = s.store.Tenant(ctx, actor.TenantID); err != nil {
+		return domain.Settings{}, fmt.Errorf("read tenant settings: %w", err)
 	}
-	return tenant, nil
+	if settings.Record, err = s.store.TenantRecord(ctx, actor.TenantID); err != nil {
+		return domain.Settings{}, fmt.Errorf("read tenant record: %w", err)
+	}
+	if settings.Domains, err = s.store.ListTenantDomains(ctx, actor.TenantID); err != nil {
+		return domain.Settings{}, fmt.Errorf("read tenant domains: %w", err)
+	}
+	return settings, nil
 }
 
-// RenameTenant changes the tenant's name under the same rules as provisioning,
-// so no application refuses the value the console accepted.
-func (s *Service) RenameTenant(ctx context.Context, actor domain.Actor, name string) error {
+// UpdateTenantRecord changes the tenant's record. The name follows the same rules
+// as provisioning, so no application refuses the value the console accepted.
+func (s *Service) UpdateTenantRecord(ctx context.Context, actor domain.Actor, record domain.Record) error {
 	actor, err := authorizeTenant(actor, domain.PermissionManageTenant)
 	if err != nil {
 		return err
 	}
-	if name, err = domain.NormalizeName("name", name); err != nil {
+	if record, err = domain.NormalizeRecord(record); err != nil {
 		return err
 	}
-	if err := s.store.RenameTenant(ctx, actor, name); err != nil {
-		return fmt.Errorf("rename tenant: %w", err)
+	if err := s.store.UpdateTenantRecord(ctx, actor, record); err != nil {
+		return fmt.Errorf("update tenant record: %w", err)
 	}
 	return nil
 }

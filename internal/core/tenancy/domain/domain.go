@@ -153,6 +153,21 @@ type Tenant struct {
 	Status    Status
 }
 
+// Record is the customer identity a tenant owner reads and changes. Reference is
+// generated and never written from here. Only Name reaches applications. The
+// operator's external reference is not part of it.
+type Record struct {
+	Reference, Name, LegalName, Country, RegistrationNumber string
+}
+
+// Settings is the tenant owner's view of the tenant: its record, and the
+// address and domains only the platform changes.
+type Settings struct {
+	Tenant  Tenant
+	Record  Record
+	Domains []TenantDomain
+}
+
 type TenantDomain struct {
 	UpdatedAt time.Time
 	TenantID  string
@@ -257,7 +272,10 @@ type EventAction string
 const (
 	// EventTenantUpdated is published as tenant.updated.v1, which carries a new
 	// name to every application.
-	EventTenantUpdated             EventAction = "tenant.updated"
+	EventTenantUpdated EventAction = "tenant.updated"
+	// EventTenantRecordUpdated stays in the tenant journal and is never
+	// published: the rest of the record reaches no application.
+	EventTenantRecordUpdated       EventAction = "tenant.record_updated"
 	EventOrganizationCreated       EventAction = "organization.created"
 	EventOrganizationStatusChanged EventAction = "organization.status_changed"
 	EventMembershipGranted         EventAction = "organization_membership.granted"
@@ -268,7 +286,7 @@ const (
 	EventAccountCreated            EventAction = "account.created"
 	// EventAccountUpdated is published as member.updated.v1. The console
 	// records it for a language choice, its own or adopted from an
-	// application, and for a first owner's address corrected by the platform.
+	// application.
 	EventAccountUpdated EventAction = "account.updated"
 )
 
@@ -329,6 +347,40 @@ func NormalizeName(field, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if len(value) == 0 || len(value) > 200 || !utf8.ValidString(value) {
 		return "", &ValidationError{Field: field, Message: "must contain 1 to 200 UTF-8 bytes"}
+	}
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return "", &ValidationError{Field: field, Message: "must not contain control characters"}
+		}
+	}
+	return value, nil
+}
+
+// NormalizeRecord returns a record's editable fields as stored, under the same
+// rules as the platform shell. Only the name is required, since a tenant created
+// over mTLS or before records existed has nothing else.
+func NormalizeRecord(input Record) (Record, error) {
+	var err error
+	if input.Name, err = NormalizeName("name", input.Name); err != nil {
+		return Record{}, err
+	}
+	if input.LegalName, err = normalizeOptional("legal_name", input.LegalName, 200); err != nil {
+		return Record{}, err
+	}
+	if input.RegistrationNumber, err = normalizeOptional("registration_number", input.RegistrationNumber, 64); err != nil {
+		return Record{}, err
+	}
+	input.Country = strings.ToUpper(strings.TrimSpace(input.Country))
+	if input.Country != "" && (len(input.Country) != 2 || input.Country[0] < 'A' || input.Country[0] > 'Z' || input.Country[1] < 'A' || input.Country[1] > 'Z') {
+		return Record{}, &ValidationError{Field: "country", Message: "must be a two-letter country code"}
+	}
+	return input, nil
+}
+
+func normalizeOptional(field, value string, limit int) (string, error) {
+	value = strings.TrimSpace(value)
+	if len(value) > limit || !utf8.ValidString(value) {
+		return "", &ValidationError{Field: field, Message: fmt.Sprintf("must contain at most %d UTF-8 bytes", limit)}
 	}
 	for _, r := range value {
 		if r < 0x20 || r == 0x7f {

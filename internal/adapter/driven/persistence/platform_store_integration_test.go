@@ -280,7 +280,7 @@ func TestPlatformStoreCreateTenantBootstrapsHomeOrganization(t *testing.T) {
 	}
 	for _, event := range events {
 		want, ok := wantSubjects[event.Action]
-		if !ok || event.ActorUserID != userID || event.SubjectType != want.typeName || event.SubjectID != want.id {
+		if !ok || event.ActorUserID != "" || event.ActorURI != "urn:console:actor:platform" || event.SubjectType != want.typeName || event.SubjectID != want.id {
 			t.Fatalf("unexpected tenancy event=%+v", event)
 		}
 		delete(wantSubjects, event.Action)

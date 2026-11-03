@@ -280,7 +280,7 @@ The user shell runs on tenant hosts and calls the tenant a workspace:
 | `/admin/access` | tenant owner | people by organizations matrix |
 | `/admin/audit` | tenant owner | activity in sentences, filtered by kind and person |
 | `/admin/applications` | tenant owner | applications and their settings links per organization |
-| `/admin/settings` | tenant owner | workspace identity: rename it, read its address |
+| `/admin/settings` | tenant owner | the tenant's record: edit its name, legal name, country and registration number; read its reference, address and domains |
 | `/o/{slug}/overview`, `/members`, `/members/{userID}`, `/members/new`, `/teams`, `/activity` | organization owner or admin | organization pages; add member by exact address |
 | `/account/access`, `/account` | everyone | why each organization and application is open; profile |
 | `/search?q=` | everyone | people the viewer manages, for the Ctrl K dialog |
@@ -288,7 +288,7 @@ The user shell runs on tenant hosts and calls the tenant a workspace:
 The administrator shell runs on the base host under `/platform` with the
 `admin:platform` permission in standalone mode: Operations (`/platform`),
 Tenants (`/platform/tenants`, with views and search), a tenant page with tabs,
-corrections (`/platform/tenants/{id}/edit`), Create tenant
+the record form (`/platform/tenants/{id}/edit`), Create tenant
 (`/platform/tenants/new`, with a live address check), and Applications. Suspending
 a tenant requires typing its slug. Both shells are sidebar layouts collapsible
 with Ctrl B; Ctrl K opens search.
@@ -298,15 +298,17 @@ the person page or, for the first owner, from the tenant page. A resend is not
 written to the tenant audit, whose account events are published to the
 applications as member changes.
 
-Until an owner signs in, a platform administrator can also correct the first
-owner's address. They write the right one without ever reading the current one.
-The previous address loses all access, the access email goes to the new one, and
-the tenant owner reads the act in `/admin/audit` under
-`urn:console:actor:platform`. The administrator's own address and an address
-another account holds are refused with the same sentence. The tenant page shows
+Each tenant has a record, whichever path created it: a generated, immutable
+reference such as `BW-2026-00042`, the name, and optional legal name, country,
+registration number and external reference. Both shells edit it, except that the
+external reference belongs to the operator and the tenant owner never sees it. Only
+a new name reaches applications; the rest stays in the console, so editing it moves
+neither the ETag nor the change feed. Lists and search find a tenant by its
+reference. The tenant owner reads the platform's acts in `/admin/audit` under
+`urn:console:actor:platform`, including the tenant's creation. The tenant page shows
 whether owners can reach the tenant as a state (`active`, `never_signed_in`,
-`no_active_owner`), which migration `000022_tenant_corrections` reads one tenant
-at a time, never who they are. A tenant whose owner never came and has no access
+`no_active_owner`), which migration `000022_tenant_record` reads one tenant at a
+time, never who they are. A tenant whose owners never came and have no access
 email on its way needs attention, even once that email's record has reached its
 retention.
 

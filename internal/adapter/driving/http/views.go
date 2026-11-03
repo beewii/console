@@ -40,6 +40,13 @@ func conflictMain() templ.Component {
 	return noticeMain("notice.conflict.title", "notice.conflict.title", "notice.conflict.message")
 }
 
+func refusedPage() templ.Component {
+	return noticePage("notice.refused.title", "notice.refused.title", "notice.refused.message")
+}
+func refusedMain() templ.Component {
+	return noticeMain("notice.refused.title", "notice.refused.title", "notice.refused.message")
+}
+
 func invalidRequestPage() templ.Component {
 	return noticePage("notice.invalid_request.title", "notice.invalid_request.title", "notice.invalid_request.message")
 }

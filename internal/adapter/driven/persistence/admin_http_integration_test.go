@@ -146,13 +146,14 @@ func TestAdminHTTPCreatesTenantAndAccountWithCache(t *testing.T) {
 	}
 	accountEvents := 0
 	for _, event := range events {
-		wantRequestID := tenantRequestID
+		// The tenant's creation is the platform's act, and the account the owner's.
+		wantRequestID, wantUser, wantURI := tenantRequestID, "", "urn:console:actor:platform"
 		if event.Action == tenantdomain.EventAccountCreated && event.SubjectID == accountID {
-			wantRequestID = accountRequestID
+			wantRequestID, wantUser, wantURI = accountRequestID, ownerID, ""
 			accountEvents++
 		}
-		if event.RequestID != wantRequestID || event.ActorUserID != ownerID || event.TenantID != tenantID {
-			t.Fatalf("audit event=%+v, want request ID=%q and actor=%q", event, wantRequestID, ownerID)
+		if event.RequestID != wantRequestID || event.ActorUserID != wantUser || event.ActorURI != wantURI || event.TenantID != tenantID {
+			t.Fatalf("audit event=%+v, want request ID=%q and actor=%q %q", event, wantRequestID, wantUser, wantURI)
 		}
 	}
 	if accountEvents != 1 {

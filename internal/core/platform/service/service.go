@@ -98,28 +98,25 @@ func (s *Service) SetTenantStatus(ctx context.Context, actor domain.Actor, tenan
 	return nil
 }
 
-// RenameTenant changes a tenant's name. The change feed then carries it to
-// every application.
-func (s *Service) RenameTenant(ctx context.Context, actor domain.Actor, tenantID, name string) error {
+// TenantRecord reads what the console keeps about one tenant as a customer.
+func (s *Service) TenantRecord(ctx context.Context, actor domain.Actor, tenantID string) (domain.Record, error) {
 	if err := domain.Authorize(actor); err != nil {
-		return err
+		return domain.Record{}, err
 	}
-	var err error
-	if tenantID, err = domain.NormalizeID(tenantID); err != nil {
-		return err
+	tenantID, err := domain.NormalizeID(tenantID)
+	if err != nil {
+		return domain.Record{}, err
 	}
-	if name, err = domain.NormalizeName(name); err != nil {
-		return err
+	record, err := s.store.TenantRecord(ctx, tenantID)
+	if err != nil {
+		return domain.Record{}, fmt.Errorf("read platform tenant record: %w", err)
 	}
-	if err := s.store.RenameTenant(ctx, actor, tenantID, name); err != nil {
-		return fmt.Errorf("rename platform tenant: %w", err)
-	}
-	return nil
+	return record, nil
 }
 
-// CorrectInitialOwner replaces the address of a first owner who never signed
-// in. The administrator writes it without ever reading the previous one.
-func (s *Service) CorrectInitialOwner(ctx context.Context, actor domain.Actor, tenantID, email string) error {
+// UpdateRecord changes a tenant's record. The change feed carries a new name to
+// every application; the other fields stay in the console.
+func (s *Service) UpdateRecord(ctx context.Context, actor domain.Actor, tenantID string, record domain.Record) error {
 	if err := domain.Authorize(actor); err != nil {
 		return err
 	}
@@ -127,11 +124,11 @@ func (s *Service) CorrectInitialOwner(ctx context.Context, actor domain.Actor, t
 	if tenantID, err = domain.NormalizeID(tenantID); err != nil {
 		return err
 	}
-	if email, err = domain.NormalizeOwnerEmail(email); err != nil {
+	if record, err = domain.NormalizeRecord(record); err != nil {
 		return err
 	}
-	if err := s.store.CorrectInitialOwner(ctx, actor, tenantID, email); err != nil {
-		return fmt.Errorf("correct initial owner: %w", err)
+	if err := s.store.UpdateRecord(ctx, actor, tenantID, record); err != nil {
+		return fmt.Errorf("update platform tenant record: %w", err)
 	}
 	return nil
 }

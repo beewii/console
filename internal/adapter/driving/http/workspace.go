@@ -76,13 +76,14 @@ func (h *handler) adminOverview(w http.ResponseWriter, r *http.Request) {
 	h.renderUser(w, r, http.StatusOK, shell, overviewMain(state))
 }
 
-// settingsState is the tenant owner's view of the workspace identity. Only the
-// name can change here: the address is the platform's, since it reaches every
-// application host.
+// settingsState is the tenant owner's view of the tenant's record, holding what
+// was typed after a refusal. The reference, address and domains are read-only:
+// they are generated, or the platform's, since they reach every application host.
 type settingsState struct {
-	Tenant   tenantdomain.Tenant
-	Name     string
+	Settings tenantdomain.Settings
+	Record   tenantdomain.Record
 	Error    string
+	Field    string
 	Notice   string
 	Writable bool
 }
@@ -94,34 +95,36 @@ func (h *handler) renderSettings(w http.ResponseWriter, r *http.Request, status 
 }
 
 func (h *handler) adminSettings(w http.ResponseWriter, r *http.Request) {
-	tenant, err := h.tenancy.TenantSettings(r.Context(), actorFromRequest(r))
+	settings, err := h.tenancy.TenantSettings(r.Context(), actorFromRequest(r))
 	if err != nil {
 		h.tenancyFailure(w, r, "read tenant settings", err)
 		return
 	}
-	h.renderSettings(w, r, http.StatusOK, settingsState{Tenant: tenant, Name: tenant.Name, Notice: r.URL.Query().Get("notice"), Writable: h.localResource("tenant")})
+	h.renderSettings(w, r, http.StatusOK, settingsState{Settings: settings, Record: settings.Record, Notice: r.URL.Query().Get("notice"), Writable: h.localResource("tenant")})
 }
 
-func (h *handler) adminRenameTenant(w http.ResponseWriter, r *http.Request) {
+func (h *handler) adminUpdateRecord(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		h.tenancyFailure(w, r, "parse tenant settings", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
 		return
 	}
-	actor, name := actorFromRequest(r), r.PostFormValue("name")
-	err := h.tenancy.RenameTenant(r.Context(), actor, name)
+	actor := actorFromRequest(r)
+	typed := tenantdomain.Record{Name: r.PostFormValue("name"), LegalName: r.PostFormValue("legal_name"), Country: r.PostFormValue("country"), RegistrationNumber: r.PostFormValue("registration_number")}
+	err := h.tenancy.UpdateTenantRecord(r.Context(), actor, typed)
 	var validation *tenantdomain.ValidationError
 	switch {
 	case err == nil:
-		http.Redirect(w, r, "/admin/settings?notice=renamed", http.StatusSeeOther)
-	case errors.As(err, &validation):
-		tenant, readErr := h.tenancy.TenantSettings(r.Context(), actor)
+		http.Redirect(w, r, "/admin/settings?notice=saved", http.StatusSeeOther)
+	case errors.As(err, &validation) && recordFieldMessage(r.Context(), validation.Field) != "":
+		settings, readErr := h.tenancy.TenantSettings(r.Context(), actor)
 		if readErr != nil {
 			h.tenancyFailure(w, r, "read tenant settings", readErr)
 			return
 		}
-		h.renderSettings(w, r, http.StatusBadRequest, settingsState{Tenant: tenant, Name: name, Error: t(r.Context(), "settings.name_invalid"), Writable: true})
+		typed.Reference = settings.Record.Reference
+		h.renderSettings(w, r, http.StatusBadRequest, settingsState{Settings: settings, Record: typed, Error: recordFieldMessage(r.Context(), validation.Field), Field: validation.Field, Writable: true})
 	default:
-		h.tenancyFailure(w, r, "rename tenant", err)
+		h.tenancyFailure(w, r, "update tenant record", err)
 	}
 }
 

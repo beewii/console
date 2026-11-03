@@ -31,13 +31,13 @@ func (f fakeReadiness) Ping(context.Context) error { return f.err }
 type fakePlatform struct{}
 
 func (fakePlatform) ListTenants(context.Context, platformdomain.Actor) ([]platformdomain.Tenant, error) {
-	return []platformdomain.Tenant{{ID: httpTenantID, Name: "Demo", Slug: "demo", Status: platformdomain.StatusActive}}, nil
+	return []platformdomain.Tenant{{ID: httpTenantID, Name: "Demo", Slug: "demo", Reference: "BW-2026-00001", Status: platformdomain.StatusActive}}, nil
 }
 func (fakePlatform) Tenant(_ context.Context, _ platformdomain.Actor, tenantID string) (platformdomain.Tenant, error) {
 	if tenantID != httpTenantID {
 		return platformdomain.Tenant{}, platformdomain.ErrNotFound
 	}
-	return platformdomain.Tenant{ID: httpTenantID, Name: "Demo", Slug: "demo", Domain: "demo.localhost", Status: platformdomain.StatusActive, InitialEmailStatus: "failed", OwnerState: platformdomain.OwnerNeverSignedIn}, nil
+	return platformdomain.Tenant{ID: httpTenantID, Name: "Demo", Slug: "demo", Domain: "demo.localhost", Reference: "BW-2026-00001", Status: platformdomain.StatusActive, OwnerEmailStatus: "failed", OwnerState: platformdomain.OwnerNeverSignedIn}, nil
 }
 
 func (fakePlatform) CreateTenant(context.Context, platformdomain.Actor, platformdomain.CreateTenant) (platformdomain.Tenant, error) {
@@ -46,10 +46,10 @@ func (fakePlatform) CreateTenant(context.Context, platformdomain.Actor, platform
 func (fakePlatform) SetTenantStatus(context.Context, platformdomain.Actor, string, platformdomain.Status) error {
 	return nil
 }
-func (fakePlatform) RenameTenant(context.Context, platformdomain.Actor, string, string) error {
-	return nil
+func (fakePlatform) TenantRecord(context.Context, platformdomain.Actor, string) (platformdomain.Record, error) {
+	return platformdomain.Record{Reference: "BW-2026-00001", Name: "Demo", LegalName: "Demo SAS", Country: "FR", ExternalReference: "CRM-42"}, nil
 }
-func (fakePlatform) CorrectInitialOwner(context.Context, platformdomain.Actor, string, string) error {
+func (fakePlatform) UpdateRecord(context.Context, platformdomain.Actor, string, platformdomain.Record) error {
 	return nil
 }
 func (fakePlatform) SetDomainStatus(context.Context, platformdomain.Actor, string, string, platformdomain.Status) error {
@@ -68,7 +68,7 @@ func (fakePlatform) AddressAvailable(_ context.Context, _ platformdomain.Actor, 
 	return slug != "demo", nil
 }
 func (fakePlatform) InitialEmail(context.Context, platformdomain.Actor, string) (platformdomain.InitialEmail, error) {
-	return platformdomain.InitialEmail{UserID: httpUserID, Status: "failed", AccountActive: true, Owner: true}, nil
+	return platformdomain.InitialEmail{UserID: httpUserID, Status: "failed", AccountActive: true}, nil
 }
 func (fakePlatform) RequeueInitialEmail(context.Context, platformdomain.Actor, string) error {
 	return nil
@@ -158,8 +158,8 @@ func (f *fakeAuth) SignOutHost(context.Context, string, string, string) (string,
 // so a handler that passes the wrong tenant or user gets an empty result rather
 // than a silent pass.
 type fakeTenancy struct {
-	renamed             string
-	renameErr           error
+	record              tenantdomain.Record
+	recordErr           error
 	tenants             map[string]tenantdomain.Tenant
 	organizations       []tenantdomain.Organization
 	resolveOrganization tenantdomain.Organization
@@ -323,13 +323,17 @@ func (f *fakeTenancy) RequeueAccessEmail(_ context.Context, actor tenantdomain.A
 	return f.resolveErr
 }
 
-func (f *fakeTenancy) TenantSettings(_ context.Context, actor tenantdomain.Actor) (tenantdomain.Tenant, error) {
+func (f *fakeTenancy) TenantSettings(_ context.Context, actor tenantdomain.Actor) (tenantdomain.Settings, error) {
 	f.gotActor = actor
-	return tenantdomain.Tenant{ID: httpTenantID, Slug: "demo", Name: "Demo", Status: tenantdomain.StatusActive}, nil
+	return tenantdomain.Settings{
+		Tenant:  tenantdomain.Tenant{ID: httpTenantID, Slug: "demo", Name: "Demo", Status: tenantdomain.StatusActive},
+		Record:  tenantdomain.Record{Reference: "BW-2026-00001", Name: "Demo", LegalName: "Demo SAS", Country: "FR"},
+		Domains: []tenantdomain.TenantDomain{{TenantID: httpTenantID, Hostname: "demo.localhost", Status: tenantdomain.StatusActive}},
+	}, nil
 }
-func (f *fakeTenancy) RenameTenant(_ context.Context, actor tenantdomain.Actor, name string) error {
-	f.gotActor, f.renamed = actor, name
-	return f.renameErr
+func (f *fakeTenancy) UpdateTenantRecord(_ context.Context, actor tenantdomain.Actor, record tenantdomain.Record) error {
+	f.gotActor, f.record = actor, record
+	return f.recordErr
 }
 func (f *fakeTenancy) SetOwnLocale(_ context.Context, actor tenantdomain.Actor, locale string) error {
 	f.gotActor, f.writes = actor, f.writes+1

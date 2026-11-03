@@ -19,21 +19,21 @@ var _ platformdriven.Store = (*PlatformStore)(nil)
 
 func NewPlatformStore(pool *pgxpool.Pool) *PlatformStore { return &PlatformStore{pool: pool} }
 
-// platformTenantSelect reads a tenant with its first console domain, the status
-// of its first owner's access email, and the state of its owners.
+// platformTenantSelect reads a tenant with its first console domain and what
+// tenant_follow_up reports: its reference and the state of its owners.
 const platformTenantSelect = `
 		SELECT t.id, t.slug, t.name,
 			CASE WHEN t.deleted_at IS NOT NULL THEN 'deleted' WHEN t.disabled_at IS NULL THEN 'active' ELSE 'suspended' END,
-			COALESCE(d.hostname, ''), s.initial_email_status, s.owner_state, t.created_at
+			COALESCE(d.hostname, ''), s.reference, s.owner_email_status, s.owner_state, t.created_at
 		FROM tenants t
 		LEFT JOIN LATERAL (
 			SELECT hostname FROM tenant_domains WHERE tenant_id = t.id ORDER BY created_at, hostname LIMIT 1
 		) d ON true
-		CROSS JOIN LATERAL tenant_owner_signal(t.id) s`
+		CROSS JOIN LATERAL tenant_follow_up(t.id) s`
 
 func (s *PlatformStore) Tenant(ctx context.Context, tenantID string) (platformdomain.Tenant, error) {
 	var item platformdomain.Tenant
-	err := s.pool.QueryRow(ctx, platformTenantSelect+` WHERE t.id = $1`, tenantID).Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.InitialEmailStatus, &item.OwnerState, &item.CreatedAt)
+	err := s.pool.QueryRow(ctx, platformTenantSelect+` WHERE t.id = $1`, tenantID).Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.Reference, &item.OwnerEmailStatus, &item.OwnerState, &item.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return platformdomain.Tenant{}, platformdomain.ErrNotFound
 	}
@@ -52,7 +52,7 @@ func (s *PlatformStore) ListTenants(ctx context.Context) ([]platformdomain.Tenan
 	var result []platformdomain.Tenant
 	for rows.Next() {
 		var item platformdomain.Tenant
-		if err := rows.Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.InitialEmailStatus, &item.OwnerState, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.Reference, &item.OwnerEmailStatus, &item.OwnerState, &item.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan platform tenant: %w", err)
 		}
 		result = append(result, item)
@@ -77,7 +77,7 @@ func (s *PlatformStore) CreateTenant(ctx context.Context, actor platformdomain.A
 	if actorEmail == input.OwnerEmail {
 		ownerPrincipalID = &actor.PrincipalID
 	}
-	item := platformdomain.Tenant{Slug: input.Slug, Name: input.Name, Domain: input.Domain, Status: platformdomain.StatusActive, InitialEmailStatus: "pending", OwnerState: platformdomain.OwnerNeverSignedIn}
+	item := platformdomain.Tenant{Slug: input.Slug, Name: input.Name, Domain: input.Domain, Status: platformdomain.StatusActive, OwnerEmailStatus: "pending", OwnerState: platformdomain.OwnerNeverSignedIn}
 	if err := tx.QueryRow(ctx, `INSERT INTO tenants (slug, name) VALUES ($1, $2) RETURNING id`, input.Slug, input.Name).Scan(&item.ID); err != nil {
 		return platformdomain.Tenant{}, platformWriteError(err)
 	}
@@ -111,24 +111,12 @@ func (s *PlatformStore) CreateTenant(ctx context.Context, actor platformdomain.A
 		Scan(&organizationID); err != nil {
 		return platformdomain.Tenant{}, fmt.Errorf("create initial organization: %w", err)
 	}
-	tenantActor := tenantdomain.Actor{
-		TenantID:   item.ID,
-		UserID:     userID,
-		TenantRole: tenantdomain.TenantRoleOwner,
-		RequestID:  actor.RequestID,
-	}
-	if err := recordEvent(ctx, tx, tenantActor, tenantdomain.EventAccountCreated, tenantdomain.SubjectAccount, userID); err != nil {
+	// The new owner did not create their own tenant: the journal names the
+	// platform, and the administrator stays in the platform audit.
+	if err := recordPlatformTenancyEvent(ctx, tx, actor, item.ID, tenantdomain.EventAccountCreated, tenantdomain.SubjectAccount, userID); err != nil {
 		return platformdomain.Tenant{}, fmt.Errorf("record initial owner creation: %w", err)
 	}
-
-	if err := recordEvent(
-		ctx,
-		tx,
-		tenantActor,
-		tenantdomain.EventOrganizationCreated,
-		tenantdomain.SubjectOrganization,
-		organizationID,
-	); err != nil {
+	if err := recordPlatformTenancyEvent(ctx, tx, actor, item.ID, tenantdomain.EventOrganizationCreated, tenantdomain.SubjectOrganization, organizationID); err != nil {
 		return platformdomain.Tenant{}, fmt.Errorf("record initial organization creation: %w", err)
 	}
 	if _, err := tx.Exec(
@@ -141,15 +129,7 @@ func (s *PlatformStore) CreateTenant(ctx context.Context, actor platformdomain.A
 	); err != nil {
 		return platformdomain.Tenant{}, fmt.Errorf("create initial organization membership: %w", err)
 	}
-	membershipSubjectID := organizationID + ":" + userID
-	if err := recordEvent(
-		ctx,
-		tx,
-		tenantActor,
-		tenantdomain.EventMembershipGranted,
-		tenantdomain.SubjectOrganizationMembership,
-		membershipSubjectID,
-	); err != nil {
+	if err := recordPlatformTenancyEvent(ctx, tx, actor, item.ID, tenantdomain.EventMembershipGranted, tenantdomain.SubjectOrganizationMembership, organizationID+":"+userID); err != nil {
 		return platformdomain.Tenant{}, fmt.Errorf("record initial organization membership: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO access_email_outbox (message_type, tenant_id, user_id) VALUES ('access_email.send.v1', $1, $2)`, item.ID, userID); err != nil {
@@ -182,7 +162,7 @@ func (s *PlatformStore) SetTenantStatus(ctx context.Context, actor platformdomai
 		return err
 	}
 	if err := RequireLiveResource(ctx, tx, "tenant", tenantID, tenantID); err != nil {
-		return platformdomain.ErrConflict
+		return platformdomain.ErrRefused
 	}
 	var previouslyDisabled bool
 	if err := tx.QueryRow(ctx, `SELECT disabled_at IS NOT NULL FROM tenants WHERE id = $1 FOR UPDATE`, tenantID).Scan(&previouslyDisabled); err != nil {
@@ -204,27 +184,82 @@ func (s *PlatformStore) SetTenantStatus(ctx context.Context, actor platformdomai
 	return tx.Commit(ctx)
 }
 
-func (s *PlatformStore) RenameTenant(ctx context.Context, actor platformdomain.Actor, tenantID, name string) error {
+func (s *PlatformStore) TenantRecord(ctx context.Context, tenantID string) (platformdomain.Record, error) {
+	var record platformdomain.Record
+	err := s.withTenantContext(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT p.reference, t.name, COALESCE(p.legal_name, ''), COALESCE(p.country, ''), COALESCE(p.registration_number, ''), COALESCE(p.external_reference, '')
+			FROM tenant_profiles p JOIN tenants t ON t.id = p.tenant_id WHERE p.tenant_id = $1`, tenantID).
+			Scan(&record.Reference, &record.Name, &record.LegalName, &record.Country, &record.RegistrationNumber, &record.ExternalReference)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return platformdomain.Record{}, platformdomain.ErrNotFound
+	}
+	if err != nil {
+		return platformdomain.Record{}, fmt.Errorf("read tenant record: %w", err)
+	}
+	return record, nil
+}
+
+// UpdateRecord audits each kind of change on its own. A new name reaches
+// applications through its tenant journal row. An external reference is the
+// operator's own and the tenant owner cannot see it, so it stays out of the
+// journal rather than reporting a change the customer cannot find.
+func (s *PlatformStore) UpdateRecord(ctx context.Context, actor platformdomain.Actor, tenantID string, record platformdomain.Record) error {
 	err := s.withTenantContext(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := requireLivePlatformTenant(ctx, tx, tenantID); err != nil {
 			return err
 		}
-		var current string
-		if err := tx.QueryRow(ctx, `SELECT name FROM tenants WHERE id = $1 FOR UPDATE`, tenantID).Scan(&current); err != nil {
+		var name string
+		if err := tx.QueryRow(ctx, `SELECT name FROM tenants WHERE id = $1 FOR UPDATE`, tenantID).Scan(&name); err != nil {
 			return platformWriteError(err)
 		}
-		if current == name {
-			return nil
+		if name != record.Name {
+			if _, err := tx.Exec(ctx, `UPDATE tenants SET name = $2, updated_at = now() WHERE id = $1`, tenantID, record.Name); err != nil {
+				return platformWriteError(err)
+			}
+			if err := recordPlatformTenantEvent(ctx, tx, actor, "tenant.updated", tenantID); err != nil {
+				return err
+			}
+			if err := recordPlatformTenancyEvent(ctx, tx, actor, tenantID, tenantdomain.EventTenantUpdated, tenantdomain.SubjectTenant, tenantID); err != nil {
+				return fmt.Errorf("record tenant rename: %w", err)
+			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE tenants SET name = $2, updated_at = now() WHERE id = $1`, tenantID, name); err != nil {
-			return platformWriteError(err)
+		shared, err := updateProfileFields(ctx, tx, tenantID, record.LegalName, record.Country, record.RegistrationNumber)
+		if err != nil {
+			return err
 		}
-		return recordPlatformTenantEvent(ctx, tx, actor, "tenant.updated", tenantID)
+		tag, err := tx.Exec(ctx, `UPDATE tenant_profiles SET external_reference = NULLIF($2, ''), updated_at = now() WHERE tenant_id = $1 AND external_reference IS DISTINCT FROM NULLIF($2, '')`, tenantID, record.ExternalReference)
+		if err != nil {
+			return fmt.Errorf("update external reference: %w", err)
+		}
+		if shared {
+			if err := recordPlatformTenancyEvent(ctx, tx, actor, tenantID, tenantdomain.EventTenantRecordUpdated, tenantdomain.SubjectTenant, tenantID); err != nil {
+				return fmt.Errorf("record tenant record change: %w", err)
+			}
+		}
+		if shared || tag.RowsAffected() == 1 {
+			return recordPlatformTenantEvent(ctx, tx, actor, "tenant.record_updated", tenantID)
+		}
+		return nil
 	})
-	if err != nil && !errors.Is(err, platformdomain.ErrNotFound) && !errors.Is(err, platformdomain.ErrConflict) {
-		return fmt.Errorf("rename tenant: %w", err)
+	if err != nil && !errors.Is(err, platformdomain.ErrNotFound) && !errors.Is(err, platformdomain.ErrRefused) {
+		return fmt.Errorf("update tenant record: %w", err)
 	}
 	return err
+}
+
+// updateProfileFields writes the record fields both shells can change, and
+// reports whether any of them changed. The caller holds the tenant's scope.
+func updateProfileFields(ctx context.Context, tx pgx.Tx, tenantID, legalName, country, registrationNumber string) (bool, error) {
+	tag, err := tx.Exec(ctx, `
+		UPDATE tenant_profiles SET legal_name = NULLIF($2, ''), country = NULLIF($3, ''), registration_number = NULLIF($4, ''), updated_at = now()
+		WHERE tenant_id = $1 AND (legal_name, country, registration_number) IS DISTINCT FROM (NULLIF($2, ''), NULLIF($3, ''), NULLIF($4, ''))`,
+		tenantID, legalName, country, registrationNumber)
+	if err != nil {
+		return false, fmt.Errorf("update tenant record: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // requireLivePlatformTenant takes the shared lifecycle lock and refuses a
@@ -235,7 +270,7 @@ func requireLivePlatformTenant(ctx context.Context, tx pgx.Tx, tenantID string) 
 	}
 	err := RequireLiveResource(ctx, tx, "tenant", tenantID, tenantID)
 	if errors.Is(err, tenantdomain.ErrDeleted) {
-		return platformdomain.ErrConflict
+		return platformdomain.ErrRefused
 	}
 	return err
 }
@@ -249,6 +284,14 @@ func recordPlatformTenantEvent(ctx context.Context, tx pgx.Tx, actor platformdom
 	return nil
 }
 
+// recordPlatformTenancyEvent enters an act of the administrator shell in the
+// tenant journal, under the fixed platform URI. The transaction must hold the
+// tenant's scope.
+func recordPlatformTenancyEvent(ctx context.Context, tx pgx.Tx, actor platformdomain.Actor, tenantID string, action tenantdomain.EventAction, subject tenantdomain.EventSubject, subjectID string) error {
+	_, err := tx.Exec(ctx, `SELECT record_platform_tenancy_event($1, $2, $3, $4, $5)`, tenantID, string(action), string(subject), subjectID, actor.RequestID)
+	return err
+}
+
 func (s *PlatformStore) SetDomainStatus(ctx context.Context, actor platformdomain.Actor, tenantID, hostname string, status platformdomain.Status) error {
 	disabled := status == platformdomain.StatusSuspended
 	tx, err := s.pool.Begin(ctx)
@@ -260,7 +303,7 @@ func (s *PlatformStore) SetDomainStatus(ctx context.Context, actor platformdomai
 		return err
 	}
 	if err := RequireLiveResource(ctx, tx, "tenant", tenantID, tenantID); err != nil {
-		return platformdomain.ErrConflict
+		return platformdomain.ErrRefused
 	}
 	var previouslyDisabled bool
 	if err := tx.QueryRow(ctx, `SELECT disabled_at IS NOT NULL FROM tenant_domains WHERE tenant_id = $1 AND hostname = $2 FOR UPDATE`, tenantID, hostname).Scan(&previouslyDisabled); err != nil {

@@ -64,13 +64,17 @@
 // horizon with it. A page that caught up moves observed_until, the horizon,
 // to the database time taken before its request, never back; RestartEvents
 // stamps restarted_at, before which no sync counts as observed.
-// Migration 000022 adds two narrow functions for the platform shell, which
-// console_app calls. tenant_owner_signal scopes itself to one tenant to read the
-// owner state and the first owner's email status, and restores the caller's
-// scope. record_platform_account_update writes the tenant journal under the fixed
-// urn:console:actor:platform, the only URI console_app can write. The
-// tenant.owner_corrected platform record names the administrator and is not
-// published: the change it records is, once, as member.updated.
+// Migration 000022 adds the tenant record. tenant_profiles is separate from
+// tenants so that editing it leaves tenants.updated_at, the source of the
+// application ETag, alone; it is under forced row security, and console_app has no
+// write grant on its generated reference. A trigger gives every new tenant a row,
+// whichever path created it. tenant_follow_up scopes itself to one tenant to read
+// the reference, the owner state and the best email state among active owners, and
+// restores the caller's scope. record_platform_tenancy_event writes the tenant
+// journal under the fixed urn:console:actor:platform, the only URI console_app can
+// write, for a closed list of acts and only inside the same tenant's scope.
+// tenant.record_updated is never published. A rename is published once, by its
+// tenant journal row, and platform_events publishes a positive list of actions.
 // The member ETags of migration 000021 (app_member_sync) are RLS-free sync
 // bookkeeping too, holding identifiers and opaque versions only; a foreign key
 // to users drops them with a purged member, and SaveMemberETag records nothing

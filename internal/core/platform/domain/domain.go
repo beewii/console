@@ -14,7 +14,11 @@ import (
 var (
 	ErrForbidden = errors.New("platform permission required")
 	ErrNotFound  = errors.New("platform record not found")
-	ErrConflict  = errors.New("platform record conflicts with existing data")
+	// ErrConflict means a value is already taken, and only that.
+	ErrConflict = errors.New("platform record conflicts with existing data")
+	// ErrRefused means the record's current state does not allow the act, such
+	// as a tenant pending deletion.
+	ErrRefused = errors.New("platform record does not allow this in its current state")
 )
 
 type ValidationError struct{ Field, Message string }
@@ -42,11 +46,19 @@ const (
 )
 
 type Tenant struct {
-	ID, Slug, Name, Domain string
-	Status                 Status
-	InitialEmailStatus     string
-	OwnerState             OwnerState
-	CreatedAt              time.Time
+	ID, Slug, Name, Domain, Reference string
+	Status                            Status
+	// OwnerEmailStatus is the best access email state among active owners.
+	OwnerEmailStatus string
+	OwnerState       OwnerState
+	CreatedAt        time.Time
+}
+
+// Record is what the console keeps about a tenant as a customer. Reference is
+// generated and never written from here. Only Name reaches applications, and
+// ExternalReference is the operator's own: the tenant owner never sees it.
+type Record struct {
+	Reference, Name, LegalName, Country, RegistrationNumber, ExternalReference string
 }
 
 // OwnerNeedsAttention reports a tenant nobody can administer and nothing is
@@ -57,7 +69,7 @@ func (t Tenant) OwnerNeedsAttention() bool {
 	case OwnerMissing:
 		return true
 	case OwnerNeverSignedIn:
-		return t.InitialEmailStatus == "failed" || t.InitialEmailStatus == "not_queued"
+		return t.OwnerEmailStatus == "failed" || t.OwnerEmailStatus == "not_queued"
 	}
 	return false
 }
@@ -82,20 +94,12 @@ type InitialEmail struct {
 	Status        string
 	AccountActive bool
 	SignedIn      bool
-	Owner         bool
 }
 
 // CanRequeue mirrors the tenant console rule: an active owner who has never
 // signed in and whose message is not being delivered.
 func (e InitialEmail) CanRequeue() bool {
 	return e.AccountActive && !e.SignedIn && e.Status != "pending" && e.Status != "processing"
-}
-
-// CanCorrect allows replacing the address of an active owner who has never
-// signed in. A delivery under way refuses it, since it may still reach the old
-// address; a pending message simply goes to the new one.
-func (e InitialEmail) CanCorrect() bool {
-	return e.Owner && e.AccountActive && !e.SignedIn && e.Status != "processing"
 }
 
 const (
@@ -160,6 +164,38 @@ func NormalizeName(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" || len(value) > 200 || !utf8.ValidString(value) || hasControl(value) {
 		return "", &ValidationError{Field: "name", Message: "must contain 1 to 200 printable UTF-8 bytes"}
+	}
+	return value, nil
+}
+
+// NormalizeRecord returns a record's editable fields as stored. Only the name is
+// required, since a tenant created over mTLS or before records existed has
+// nothing else.
+func NormalizeRecord(input Record) (Record, error) {
+	var err error
+	if input.Name, err = NormalizeName(input.Name); err != nil {
+		return Record{}, err
+	}
+	if input.LegalName, err = normalizeOptional("legal_name", input.LegalName, 200); err != nil {
+		return Record{}, err
+	}
+	if input.RegistrationNumber, err = normalizeOptional("registration_number", input.RegistrationNumber, 64); err != nil {
+		return Record{}, err
+	}
+	if input.ExternalReference, err = normalizeOptional("external_reference", input.ExternalReference, 64); err != nil {
+		return Record{}, err
+	}
+	input.Country = strings.ToUpper(strings.TrimSpace(input.Country))
+	if input.Country != "" && (len(input.Country) != 2 || input.Country[0] < 'A' || input.Country[0] > 'Z' || input.Country[1] < 'A' || input.Country[1] > 'Z') {
+		return Record{}, &ValidationError{Field: "country", Message: "must be a two-letter country code"}
+	}
+	return input, nil
+}
+
+func normalizeOptional(field, value string, limit int) (string, error) {
+	value = strings.TrimSpace(value)
+	if len(value) > limit || !utf8.ValidString(value) || hasControl(value) {
+		return "", &ValidationError{Field: field, Message: fmt.Sprintf("must contain at most %d printable UTF-8 bytes", limit)}
 	}
 	return value, nil
 }

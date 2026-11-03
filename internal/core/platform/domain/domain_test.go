@@ -23,29 +23,43 @@ func TestOwnerNeedsAttention(t *testing.T) {
 		{OwnerNeverSignedIn, "not_queued", true},
 		{OwnerMissing, "sent", true},
 	} {
-		if got := (Tenant{OwnerState: test.state, InitialEmailStatus: test.email}).OwnerNeedsAttention(); got != test.want {
+		if got := (Tenant{OwnerState: test.state, OwnerEmailStatus: test.email}).OwnerNeedsAttention(); got != test.want {
 			t.Errorf("state=%s email=%s got=%t", test.state, test.email, got)
 		}
 	}
 }
 
-func TestInitialEmailCanCorrect(t *testing.T) {
-	correctable := InitialEmail{Owner: true, AccountActive: true, Status: "sent"}
-	for _, status := range []string{"not_queued", "pending", "sent", "failed"} {
-		email := correctable
-		email.Status = status
-		if !email.CanCorrect() {
-			t.Errorf("status=%s refused", status)
-		}
+func TestNormalizeRecord(t *testing.T) {
+	got, err := NormalizeRecord(Record{Reference: "BW-2026-00001", Name: "  Acme  ", LegalName: " Acme SAS ", Country: " fr ", RegistrationNumber: " 123 456 789 ", ExternalReference: " CRM-1 "})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name, email := range map[string]InitialEmail{
-		"signed in":          {Owner: true, AccountActive: true, SignedIn: true, Status: "sent"},
-		"suspended account":  {Owner: true, Status: "sent"},
-		"not an owner":       {AccountActive: true, Status: "sent"},
-		"delivery under way": {Owner: true, AccountActive: true, Status: "processing"},
+	if want := (Record{Reference: "BW-2026-00001", Name: "Acme", LegalName: "Acme SAS", Country: "FR", RegistrationNumber: "123 456 789", ExternalReference: "CRM-1"}); got != want {
+		t.Fatalf("got=%+v want=%+v", got, want)
+	}
+	if got, err := NormalizeRecord(Record{Name: "Acme", LegalName: "  ", Country: " "}); err != nil || got != (Record{Name: "Acme"}) {
+		t.Fatalf("only the name is required: %+v %v", got, err)
+	}
+	for _, test := range []struct {
+		field string
+		input Record
+	}{
+		{"name", Record{}},
+		{"name", Record{Name: strings.Repeat("a", 201)}},
+		{"legal_name", Record{Name: "A", LegalName: strings.Repeat("a", 201)}},
+		{"legal_name", Record{Name: "A", LegalName: "bad\x00name"}},
+		{"legal_name", Record{Name: "A", LegalName: "\xff"}},
+		{"country", Record{Name: "A", Country: "FRA"}},
+		{"country", Record{Name: "A", Country: "F"}},
+		{"country", Record{Name: "A", Country: "1R"}},
+		{"country", Record{Name: "A", Country: "F1"}},
+		{"registration_number", Record{Name: "A", RegistrationNumber: strings.Repeat("1", 65)}},
+		{"registration_number", Record{Name: "A", RegistrationNumber: "1\n2"}},
+		{"external_reference", Record{Name: "A", ExternalReference: strings.Repeat("x", 65)}},
 	} {
-		if email.CanCorrect() {
-			t.Errorf("%s allowed", name)
+		var validation *ValidationError
+		if _, err := NormalizeRecord(test.input); !errors.As(err, &validation) || validation.Field != test.field {
+			t.Errorf("input=%+v error=%v want field %s", test.input, err, test.field)
 		}
 	}
 }

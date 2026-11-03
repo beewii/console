@@ -66,8 +66,8 @@ type tenancyResolver interface {
 	ListAccessibleOrganizations(context.Context, string, string) ([]tenantdomain.OrganizationAccess, error)
 	ResolveAccessibleOrganization(context.Context, string, string, string) (tenantdomain.OrganizationAccess, error)
 
-	TenantSettings(context.Context, tenantdomain.Actor) (tenantdomain.Tenant, error)
-	RenameTenant(context.Context, tenantdomain.Actor, string) error
+	TenantSettings(context.Context, tenantdomain.Actor) (tenantdomain.Settings, error)
+	UpdateTenantRecord(context.Context, tenantdomain.Actor, tenantdomain.Record) error
 	ListTenantOrganizations(context.Context, tenantdomain.Actor) ([]tenantdomain.Organization, error)
 	ListTenantAccounts(context.Context, tenantdomain.Actor) ([]tenantdomain.Account, error)
 	ListAuditEvents(context.Context, tenantdomain.Actor, int) ([]tenantdomain.Event, error)

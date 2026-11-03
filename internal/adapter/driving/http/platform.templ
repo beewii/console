@@ -154,7 +154,10 @@ templ platformTenantsMain(state tenantsPageState) {
 							<td class="px-4">
 								<a href={ templ.SafeURL("/platform/tenants/" + row.Tenant.ID) } class="block rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 									<span class="block font-medium">{ row.Tenant.Name }</span>
-									<span class="block font-mono text-xs text-muted-foreground">{ row.Tenant.Slug }</span>
+									<span class="flex flex-wrap gap-x-2 font-mono text-xs text-muted-foreground">
+										<span>{ row.Tenant.Reference }</span>
+										<span>{ row.Tenant.Slug }</span>
+									</span>
 								</a>
 							</td>
 							<td class="hidden px-4 font-mono text-xs xl:table-cell">{ displayOr(row.Tenant.Domain, t(ctx, "platform.none")) }</td>
@@ -223,13 +226,9 @@ templ tenantNotice(state tenantPageState) {
 			@ui.Notice("success") {
 				{ t(ctx, "platform.tenant.notice.email_requeued") }
 			}
-		case "renamed":
+		case "record-updated":
 			@ui.Notice("success") {
-				{ t(ctx, "platform.tenant.notice.renamed") }
-			}
-		case "owner-corrected":
-			@ui.Notice("success") {
-				{ t(ctx, "platform.tenant.notice.owner_corrected") }
+				{ t(ctx, "platform.tenant.notice.record_updated") }
 			}
 	}
 }
@@ -241,11 +240,12 @@ templ tenantMain(state tenantPageState) {
 		<div class="min-w-0 flex-1">
 			<h1 class="truncate text-2xl font-semibold tracking-tight">{ tenant.Name }</h1>
 			<p class="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+				<span class="font-mono">{ state.Record.Reference }</span>
 				<span class="font-mono">{ tenant.Slug }</span>
 				@ui.StatusBadge(state.Row.Readiness())
 			</p>
 		</div>
-		if (state.TenantsWritable || state.CanCorrectOwner) && tenant.Status != platformdomain.StatusDeleted {
+		if state.TenantsWritable && tenant.Status != platformdomain.StatusDeleted {
 			@button.Button(button.Props{Href: "/platform/tenants/" + tenant.ID + "/edit", Variant: button.VariantOutline}) {
 				{ t(ctx, "platform.tenant.edit.action") }
 			}
@@ -317,6 +317,11 @@ templ tenantOverview(state tenantPageState) {
 		<div class="grid content-start gap-6">
 			@ui.Section("identity-title", t(ctx, "platform.tenant.identity.heading")) {
 				<dl class="grid gap-3 text-sm">
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.reference") }</dt><dd class="flex items-center gap-2 font-mono text-xs">{ state.Record.Reference } @copybutton.CopyButton(copybutton.Props{Value: state.Record.Reference, Attrs: templ.Attributes{"aria-label": t(ctx, "platform.tenant.identity.copy_reference")}})</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.legal_name") }</dt><dd>{ displayOr(state.Record.LegalName, t(ctx, "platform.none")) }</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.country") }</dt><dd>{ displayOr(state.Record.Country, t(ctx, "platform.none")) }</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.registration_number") }</dt><dd>{ displayOr(state.Record.RegistrationNumber, t(ctx, "platform.none")) }</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.external_reference") }</dt><dd>{ displayOr(state.Record.ExternalReference, t(ctx, "platform.none")) }</dd></div>
 					<div><dt class="text-muted-foreground">{ t(ctx, "platform.tenant.identity.identifier") }</dt><dd class="flex items-center gap-2 font-mono text-xs">{ tenant.ID } @copybutton.CopyButton(copybutton.Props{Value: tenant.ID, Attrs: templ.Attributes{"aria-label": t(ctx, "platform.tenant.identity.copy_id")}})</dd></div>
 					<div><dt class="text-muted-foreground">{ t(ctx, "platform.tenant.identity.console_domain") }</dt><dd class="font-mono text-xs">{ displayOr(tenant.Domain, t(ctx, "platform.none")) }</dd></div>
 					<div>
@@ -325,8 +330,8 @@ templ tenantOverview(state tenantPageState) {
 					</div>
 					if tenant.OwnerState != platformdomain.OwnerActive {
 						<div>
-							<dt class="text-muted-foreground">{ t(ctx, "platform.tenant.identity.first_owner_email") }</dt>
-							<dd class="mt-1">@ui.StatusBadge(tenant.InitialEmailStatus)</dd>
+							<dt class="text-muted-foreground">{ t(ctx, "platform.tenant.identity.owner_email") }</dt>
+							<dd class="mt-1">@ui.StatusBadge(tenant.OwnerEmailStatus)</dd>
 						</div>
 					}
 				</dl>
@@ -337,9 +342,6 @@ templ tenantOverview(state tenantPageState) {
 							{ t(ctx, "platform.tenant.identity.resend") }
 						}
 					</form>
-				}
-				if state.CanCorrectOwner {
-					<p class="mt-4 text-sm"><a href={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/edit#owner") } class="font-medium underline underline-offset-4">{ t(ctx, "platform.tenant.identity.correct") }</a></p>
 				}
 				<p class="mt-4 text-xs text-muted-foreground">{ t(ctx, "platform.tenant.identity.not_shown") }</p>
 			}
@@ -509,64 +511,60 @@ templ createTenantMain(state createTenantState) {
 	</div>
 }
 
-// tenantEditMain holds one form per correction, since each has its own rules
-// and its own outcome.
+// tenantEditMain is the record form. The reference is generated, so it is shown
+// and never submitted.
 templ tenantEditMain(state tenantEditState) {
 	<div class="mx-auto max-w-[720px]">
 		@pageHeader(t(ctx, "platform.tenant.edit.heading", state.Tenant.Name), t(ctx, "platform.tenant.edit.lead"))
-		<div class="grid gap-6">
-			// A refusal can come from the very change that removes the form: the
-			// owner has just signed in.
-			if state.OwnerError != "" && !state.CanCorrectOwner {
-				<p role="alert" class="bw-veil-danger rounded-xl border px-4 py-3 text-sm">{ state.OwnerError }</p>
-			}
-			if state.TenantsWritable {
-				<form method="post" action={ templ.SafeURL("/platform/tenants/" + state.Tenant.ID + "/name") } hx-boost="false">
-					<fieldset class="grid gap-3 rounded-xl border bg-card p-4">
-						<legend class="px-1 text-sm font-semibold">{ t(ctx, "platform.tenant.edit.name_heading") }</legend>
-						if state.NameError != "" {
-							<p role="alert" class="bw-veil-danger rounded-xl border px-4 py-3 text-sm">{ state.NameError }</p>
-						}
-						<label class="grid gap-1 text-sm">
-							{ t(ctx, "field.name") }
-							@input.Input(input.Props{Name: "name", Value: state.Name, Required: true, Attributes: templ.Attributes{"maxlength": "200", "aria-describedby": "name-help", "aria-invalid": strconv.FormatBool(state.NameError != "")}})
-						</label>
-						<p id="name-help" class="text-xs text-muted-foreground">{ t(ctx, "platform.tenant.edit.name_help") }</p>
-						<div>
-							@button.Button(button.Props{Type: button.TypeSubmit}) {
-								{ t(ctx, "platform.tenant.edit.name_save") }
-							}
-						</div>
-					</fieldset>
-				</form>
-			}
-			if state.CanCorrectOwner {
-				<form id="owner" method="post" action={ templ.SafeURL("/platform/tenants/" + state.Tenant.ID + "/owner") } hx-boost="false">
-					<fieldset class="grid gap-3 rounded-xl border bg-card p-4">
-						<legend class="px-1 text-sm font-semibold">{ t(ctx, "platform.tenant.edit.owner_heading") }</legend>
-						if state.OwnerError != "" {
-							<p role="alert" class="bw-veil-danger rounded-xl border px-4 py-3 text-sm">{ state.OwnerError }</p>
-						}
-						<label class="grid gap-1 text-sm">
-							{ t(ctx, "platform.new_tenant.email_address") }
-							@input.Input(input.Props{Type: "email", Name: "owner_email", Value: state.OwnerEmail, Required: true, Attributes: templ.Attributes{"maxlength": "320", "autocomplete": "off", "aria-describedby": "owner-help", "aria-invalid": strconv.FormatBool(state.OwnerError != "")}})
-						</label>
-						<p id="owner-help" class="text-xs text-muted-foreground">{ t(ctx, "platform.tenant.edit.owner_help") }</p>
-						<div>
-							@button.Button(button.Props{Type: button.TypeSubmit}) {
-								{ t(ctx, "platform.tenant.edit.owner_save") }
-							}
-						</div>
-					</fieldset>
-				</form>
-			}
-			<div>
+		if state.Error != "" {
+			<p role="alert" class="bw-veil-danger mb-6 rounded-xl border px-4 py-3 text-sm">{ state.Error }</p>
+		}
+		<form method="post" action={ templ.SafeURL("/platform/tenants/" + state.Tenant.ID + "/record") } hx-boost="false" class="grid gap-6">
+			<fieldset class="grid gap-3 rounded-xl border bg-card p-4">
+				<legend class="px-1 text-sm font-semibold">{ t(ctx, "platform.tenant.edit.record_heading") }</legend>
+				<dl class="text-sm">
+					<dt class="text-muted-foreground">{ t(ctx, "record.reference") }</dt>
+					<dd class="font-mono text-xs">{ state.Record.Reference }</dd>
+				</dl>
+				<label class="grid gap-1 text-sm">
+					{ t(ctx, "field.name") }
+					@input.Input(input.Props{Name: "name", Value: state.Record.Name, Required: true, Attributes: templ.Attributes{"maxlength": "200", "aria-describedby": "name-help", "aria-invalid": strconv.FormatBool(state.Field == "name")}})
+				</label>
+				<p id="name-help" class="text-xs text-muted-foreground">{ t(ctx, "platform.tenant.edit.name_help") }</p>
+				@recordFields(state.Record.LegalName, state.Record.Country, state.Record.RegistrationNumber, state.Field)
+				<label class="grid gap-1 text-sm">
+					{ t(ctx, "record.external_reference") }
+					@input.Input(input.Props{Name: "external_reference", Value: state.Record.ExternalReference, Attributes: templ.Attributes{"maxlength": "64", "autocomplete": "off", "aria-describedby": "external-reference-help", "aria-invalid": strconv.FormatBool(state.Field == "external_reference")}})
+				</label>
+				<p id="external-reference-help" class="text-xs text-muted-foreground">{ t(ctx, "record.external_reference_help") }</p>
+			</fieldset>
+			<div class="flex flex-wrap gap-2">
+				@button.Button(button.Props{Type: button.TypeSubmit}) {
+					{ t(ctx, "platform.tenant.edit.save") }
+				}
 				@button.Button(button.Props{Href: "/platform/tenants/" + state.Tenant.ID, Variant: button.VariantGhost}) {
 					{ t(ctx, "platform.cancel") }
 				}
 			</div>
-		</div>
+		</form>
 	</div>
+}
+
+// recordFields are the optional record fields both shells can change.
+templ recordFields(legalName, country, registrationNumber, field string) {
+	<label class="grid gap-1 text-sm">
+		{ t(ctx, "record.legal_name") }
+		@input.Input(input.Props{Name: "legal_name", Value: legalName, Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off", "aria-invalid": strconv.FormatBool(field == "legal_name")}})
+	</label>
+	<label class="grid gap-1 text-sm">
+		{ t(ctx, "record.country") }
+		@input.Input(input.Props{Name: "country", Value: country, Class: "w-24 font-mono", Attributes: templ.Attributes{"maxlength": "2", "pattern": "[A-Za-z]{2}", "autocomplete": "off", "aria-describedby": "country-help", "aria-invalid": strconv.FormatBool(field == "country")}})
+	</label>
+	<p id="country-help" class="text-xs text-muted-foreground">{ t(ctx, "record.country_help") }</p>
+	<label class="grid gap-1 text-sm">
+		{ t(ctx, "record.registration_number") }
+		@input.Input(input.Props{Name: "registration_number", Value: registrationNumber, Attributes: templ.Attributes{"maxlength": "64", "autocomplete": "off", "aria-invalid": strconv.FormatBool(field == "registration_number")}})
+	</label>
 }
 
 // addressStatus is the live answer under the slug field.

@@ -138,7 +138,7 @@ func TestDirectoryReadsAndAccessEmailRequeue(t *testing.T) {
 	if email, err := fixture.store.InitialEmail(ctx, created.ID); err != nil || email.UserID != ownerID || !email.AccountActive || email.SignedIn || email.Status != "pending" {
 		t.Fatalf("initial email=%+v err=%v", email, err)
 	}
-	if err := fixture.store.RequeueInitialEmail(ctx, platformActor, created.ID); !errors.Is(err, platformdomain.ErrConflict) {
+	if err := fixture.store.RequeueInitialEmail(ctx, platformActor, created.ID); !errors.Is(err, platformdomain.ErrRefused) {
 		t.Fatalf("platform requeue while pending err=%v", err)
 	}
 	if _, err := fixture.owner.Exec(`UPDATE access_email_outbox SET status = 'failed' WHERE tenant_id = $1`, created.ID); err != nil {
@@ -153,7 +153,7 @@ func TestDirectoryReadsAndAccessEmailRequeue(t *testing.T) {
 	if _, err := fixture.owner.Exec(`UPDATE access_email_outbox SET status = 'failed' WHERE tenant_id = $1`, created.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.store.RequeueInitialEmail(ctx, platformActor, created.ID); !errors.Is(err, platformdomain.ErrConflict) {
+	if err := fixture.store.RequeueInitialEmail(ctx, platformActor, created.ID); !errors.Is(err, platformdomain.ErrRefused) {
 		t.Fatalf("requeue after sign-in err=%v", err)
 	}
 }

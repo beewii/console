@@ -85,8 +85,10 @@ func (h *handler) tenancyFailure(w http.ResponseWriter, r *http.Request, operati
 		h.renderPageOrFragment(w, r, http.StatusForbidden, forbiddenAdminPage(), forbiddenAdminMain())
 	case errors.Is(err, tenantdomain.ErrLastOwner):
 		h.renderPageOrFragment(w, r, http.StatusConflict, lastOwnerPage(), lastOwnerMain())
-	case errors.Is(err, tenantdomain.ErrConflict), errors.Is(err, tenantdomain.ErrDeleted):
+	case errors.Is(err, tenantdomain.ErrConflict):
 		h.renderPageOrFragment(w, r, http.StatusConflict, conflictPage(), conflictMain())
+	case errors.Is(err, tenantdomain.ErrDeleted):
+		h.renderPageOrFragment(w, r, http.StatusConflict, refusedPage(), refusedMain())
 	case errors.As(err, &validation):
 		h.renderPageOrFragment(w, r, http.StatusBadRequest, invalidRequestPage(), invalidRequestMain())
 	default:

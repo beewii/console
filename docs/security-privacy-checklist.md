@@ -103,12 +103,13 @@ it is not an authenticity signature. See [adoption](provisioning-adoption.md).
       contents. Reaching contents requires granting itself a membership, which
       is recorded. Treat that record as the control, and give the table a
       retention period below.
-- [ ] A platform administrator can correct the address of a first owner who has
-      never signed in. They write an address and never read one; their own address
-      and an address another account holds are refused without saying which. The
-      act is a takeover power over an unclaimed tenant: it is recorded under the
-      administrator in the platform audit and under `urn:console:actor:platform`
-      in the tenant journal. Cover it in the processing agreement and review it.
+- [ ] A platform administrator and a tenant owner can edit a tenant's record. A
+      legal name or registration number can identify a person, such as a sole
+      trader: include the record in the data inventory. It is purged with the tenant
+      and never sent to an application. The administrator's acts are recorded under
+      the administrator in the platform audit and under `urn:console:actor:platform`
+      in the tenant journal; an external reference stays out of that journal, because
+      the tenant owner cannot see it. Keep customer data out of that field.
 - [ ] Secrets never enter Git, images, or logs.
 - [ ] Inputs, sizes, formats, and uploads are bounded on the server.
 - [ ] State-changing requests have cross-origin protection and explicit

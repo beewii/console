@@ -16,16 +16,18 @@
 // creation, and with CreateTenant refuses a slug an application still reserves
 // through a hostname it received; RequeueInitialEmail sends the first owner's
 // access email again while they have never signed in, and is not audited.
-// RenameTenant changes the name, which the change feed carries to every
-// application. CorrectInitialOwner replaces the address of a first owner who has
-// never signed in and detaches the account from whoever it was linked to: the
-// administrator writes an address and never reads one, the refusal does not say
-// why, and the administrator's own address is refused. It is audited twice: in
-// the platform audit under the administrator, and in the tenant journal under
-// urn:console:actor:platform, which the tenant owner can read. Tenant.OwnerState
-// reports whether owners can reach the tenant as a state, never an identity or a
-// count, and rests on sign-ins because an access email's record does not outlive
-// its retention.
+// Each tenant has a record, whichever path created it: a generated, immutable
+// reference, the name, and optional legal name, country, registration number and
+// external reference. UpdateRecord changes it and TenantRecord reads it. Only the
+// name reaches applications, through the change feed; the external reference is
+// the operator's own and the tenant owner never sees it. Each act is audited under
+// the administrator in the platform audit and, when the tenant owner can see the
+// result, in the tenant journal under urn:console:actor:platform; tenant creation
+// is journaled the same way, so the new owner does not appear as its author.
+// Tenant.OwnerState reports whether owners can reach the tenant as a state, never
+// an identity or a count, and rests on sign-ins because an access email's record
+// does not outlive its retention. ErrConflict means a value is taken, and only
+// that; ErrRefused means the tenant's current state does not allow the act.
 // The provisioning lifecycle owns deletion and export acknowledgement; platform
 // status changes never reactivate a resource pending deletion.
 package platform

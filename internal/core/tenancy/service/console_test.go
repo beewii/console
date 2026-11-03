@@ -64,8 +64,8 @@ func TestConsoleRefusesAMemberWithoutTouchingTheStore(t *testing.T) {
 			_, err := s.TenantSettings(ctx, a)
 			return err
 		}},
-		{name: "rename tenant", call: func(s *Service, a domain.Actor) error {
-			return s.RenameTenant(ctx, a, "Renamed")
+		{name: "update tenant record", call: func(s *Service, a domain.Actor) error {
+			return s.UpdateTenantRecord(ctx, a, domain.Record{Name: "Renamed"})
 		}},
 	}
 	for _, tt := range tests {
@@ -227,29 +227,44 @@ func TestLastOwnerSentinelSurvivesWrapping(t *testing.T) {
 	}
 }
 
-func TestRenameTenantNormalizesAndValidatesTheName(t *testing.T) {
+func TestUpdateTenantRecordNormalizesAndValidates(t *testing.T) {
 	ctx := context.Background()
 	owner := domain.Actor{TenantID: testTenant, UserID: testUser, TenantRole: domain.TenantRoleOwner}
 	store := &recordingStore{}
 	service := New(store)
-	if err := service.RenameTenant(ctx, owner, "  Renamed  "); err != nil {
+	if err := service.UpdateTenantRecord(ctx, owner, domain.Record{Name: "  Renamed  ", LegalName: " Acme SAS ", Country: "fr", RegistrationNumber: " 123 "}); err != nil {
 		t.Fatal(err)
 	}
-	if store.renamed != "Renamed" || store.actor.TenantID != testTenant {
-		t.Fatalf("renamed=%q actor=%+v", store.renamed, store.actor)
+	if want := (domain.Record{Name: "Renamed", LegalName: "Acme SAS", Country: "FR", RegistrationNumber: "123"}); store.record != want || store.actor.TenantID != testTenant {
+		t.Fatalf("record=%+v actor=%+v", store.record, store.actor)
 	}
 	calls := store.calls
-	for _, name := range []string{"", "   ", strings.Repeat("a", 201), "bad\x00name"} {
+	for field, record := range map[string]domain.Record{
+		"name":                {Name: "bad\x00name"},
+		"legal_name":          {Name: "A", LegalName: strings.Repeat("a", 201)},
+		"country":             {Name: "A", Country: "FRA"},
+		"registration_number": {Name: "A", RegistrationNumber: strings.Repeat("1", 65)},
+	} {
 		var validation *domain.ValidationError
-		if err := service.RenameTenant(ctx, owner, name); !errors.As(err, &validation) || validation.Field != "name" {
+		if err := service.UpdateTenantRecord(ctx, owner, record); !errors.As(err, &validation) || validation.Field != field {
+			t.Fatalf("field=%s error=%v", field, err)
+		}
+	}
+	for _, name := range []string{"", "   ", strings.Repeat("a", 201)} {
+		var validation *domain.ValidationError
+		if err := service.UpdateTenantRecord(ctx, owner, domain.Record{Name: name}); !errors.As(err, &validation) || validation.Field != "name" {
 			t.Fatalf("name=%q error=%v", name, err)
 		}
 	}
 	if store.calls != calls {
-		t.Fatalf("an invalid name reached the store: %d calls", store.calls-calls)
+		t.Fatalf("an invalid record reached the store: %d calls", store.calls-calls)
 	}
-	tenant, err := service.TenantSettings(ctx, owner)
-	if err != nil || tenant.ID != testTenant || store.listTenant != testTenant {
-		t.Fatalf("settings=%+v %v", tenant, err)
+	settings, err := service.TenantSettings(ctx, owner)
+	if err != nil || settings.Tenant.ID != testTenant || settings.Record.Reference != "BW-2026-00001" || len(settings.Domains) != 1 || store.listTenant != testTenant {
+		t.Fatalf("settings=%+v %v", settings, err)
+	}
+	store.err = errors.New("store failed")
+	if _, err := service.TenantSettings(ctx, owner); !errors.Is(err, store.err) {
+		t.Fatalf("store failure lost: %v", err)
 	}
 }

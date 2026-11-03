@@ -335,28 +335,30 @@ synchronization model are in [Interface language](locale.md) (its slice 3).
   person's; a language chosen in an application is adopted and written to the
   other draft.3 applications with `If-Match`, never back to its origin.
 
-## Slice 9: correct a tenant
+## Slice 9: tenant record
 
-Status: implemented on branch `feat/tenant-corrections`. The inventory it comes
-from and the slices after it are in [Tenant feature](upgrade.md).
+Status: step 1 of [Tenant record, contacts and owners](tenants.md), implemented on
+branch `feat/tenant-corrections`. It replaces the first version of this slice, which
+wrote the first owner's address blind. The inventory it comes from is in
+[Tenant feature](upgrade.md).
 
-- Outcome: what was entered at creation can be corrected without SQL. A platform
-  administrator renames a tenant (`/platform/tenants/{id}/edit`) and corrects the
-  address of a first owner who never signed in; a tenant owner renames their own
-  tenant (`/admin/settings`, permission `manage_tenant`).
-- Migration `000022_tenant_corrections`: `tenant_owner_signal` reads the owner
-  state and the first owner's email status for one tenant at a time;
-  `record_platform_account_update` writes the tenant journal under the fixed
-  `urn:console:actor:platform`; `tenant.owner_corrected` stays out of publication,
-  since the change is published once, as `member.updated`.
+- Outcome: each tenant has a reference and a record both shells can correct, at
+  `/platform/tenants/{id}/edit` and `/admin/settings` (permission `manage_tenant`).
+  Search finds a tenant by its reference, and a conflict page no longer answers for
+  a refusal.
+- Migration `000022_tenant_record`: `tenant_profiles` under forced row security, with
+  a trigger giving every tenant a row; `tenant_follow_up` reads the reference and the
+  owner state for one tenant at a time; `record_platform_tenancy_event` writes the
+  tenant journal under the fixed `urn:console:actor:platform`, for a closed list of
+  acts. `tenant.record_updated` stays out of publication, and a rename is published
+  once, by its tenant journal row.
 - The platform pages rest on the owner state rather than the outbox: a failed
   email no longer stops flagging a tenant when its row reaches its retention.
-- Differences from the plan: the address check reads the hostnames applications
-  received (`app_tenant_sync.hostnames`) and not `tenant_domain_history`, which
-  holds tenant IDs only. A purged tenant takes those rows with it, so its slug
-  still reads as available while an application keeps it reserved; the limit
-  noted in slice 2 stands. The platform rename is not yet mirrored in the tenant
-  journal: that comes with the other platform acts in the next slice.
+- Limits: the address check reads the hostnames applications received
+  (`app_tenant_sync.hostnames`) and not `tenant_domain_history`, which holds tenant
+  IDs only. A purged tenant takes those rows with it, so its slug still reads as
+  available while an application keeps it reserved; the limit noted in slice 2
+  stands.
 
 ## Deviations from repository rules (to document when implemented)
 

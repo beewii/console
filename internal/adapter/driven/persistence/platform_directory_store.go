@@ -74,7 +74,7 @@ func (s *PlatformStore) AddressTaken(ctx context.Context, slug, hostname string)
 // created it with, and the state of its access email. It runs inside the
 // tenant's row security context, which users require.
 const initialEmailSelect = `
-		SELECT u.id, COALESCE(q.status, 'not_queued'), u.disabled_at IS NULL AND u.deleted_at IS NULL, u.first_login_at IS NOT NULL, u.tenant_role = 'owner'
+		SELECT u.id, COALESCE(q.status, 'not_queued'), u.disabled_at IS NULL AND u.deleted_at IS NULL, u.first_login_at IS NOT NULL
 		FROM users u LEFT JOIN access_email_outbox q
 		  ON q.tenant_id = u.tenant_id AND q.user_id = u.id AND q.message_type = 'access_email.send.v1'
 		WHERE u.tenant_id = $1
@@ -99,7 +99,7 @@ func (s *PlatformStore) withTenantContext(ctx context.Context, tenantID string, 
 
 func scanInitialEmail(row pgx.Row) (platformdomain.InitialEmail, error) {
 	var email platformdomain.InitialEmail
-	err := row.Scan(&email.UserID, &email.Status, &email.AccountActive, &email.SignedIn, &email.Owner)
+	err := row.Scan(&email.UserID, &email.Status, &email.AccountActive, &email.SignedIn)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return platformdomain.InitialEmail{}, platformdomain.ErrNotFound
 	}
@@ -128,72 +128,16 @@ func (s *PlatformStore) RequeueInitialEmail(ctx context.Context, actor platformd
 			return err
 		}
 		if !email.CanRequeue() {
-			return platformdomain.ErrConflict
+			return platformdomain.ErrRefused
 		}
 		requeued, err := requeueAccessEmail(ctx, tx, tenantID, email.UserID)
 		if err == nil && !requeued {
-			return platformdomain.ErrConflict
+			return platformdomain.ErrRefused
 		}
 		return err
 	})
-	if err != nil && !errors.Is(err, platformdomain.ErrNotFound) && !errors.Is(err, platformdomain.ErrConflict) {
+	if err != nil && !errors.Is(err, platformdomain.ErrNotFound) && !errors.Is(err, platformdomain.ErrRefused) {
 		return fmt.Errorf("requeue initial access email: %w", err)
-	}
-	return err
-}
-
-// CorrectInitialOwner replaces the first owner's address. Clearing the principal
-// link and any declared identity is what revokes access: a session or handoff
-// resolves its account through that link. The message is locked with the
-// account, so the worker, which skips locked rows, cannot start a delivery to
-// the old address while this transaction runs; one it already started refuses
-// the correction. A pending message reads the new address when it is delivered.
-func (s *PlatformStore) CorrectInitialOwner(ctx context.Context, actor platformdomain.Actor, tenantID, email string) error {
-	err := s.withTenantContext(ctx, tenantID, func(tx pgx.Tx) error {
-		if err := requireLivePlatformTenant(ctx, tx, tenantID); err != nil {
-			return err
-		}
-		var suspended bool
-		if err := tx.QueryRow(ctx, `SELECT disabled_at IS NOT NULL FROM tenants WHERE id = $1`, tenantID).Scan(&suspended); err != nil {
-			return platformWriteError(err)
-		}
-		var actorEmail string
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(email, '') FROM principals WHERE id = $1`, actor.PrincipalID).Scan(&actorEmail); err != nil {
-			return platformWriteError(err)
-		}
-		if suspended || actorEmail == email {
-			return platformdomain.ErrConflict
-		}
-		owner, err := scanInitialEmail(tx.QueryRow(ctx, initialEmailSelect+` FOR UPDATE OF u`, tenantID))
-		if err != nil {
-			return err
-		}
-		err = tx.QueryRow(ctx, `SELECT status FROM access_email_outbox WHERE message_type = 'access_email.send.v1' AND tenant_id = $1 AND user_id = $2 FOR UPDATE`, tenantID, owner.UserID).Scan(&owner.Status)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("lock initial access email: %w", err)
-		}
-		if !owner.CanCorrect() {
-			return platformdomain.ErrConflict
-		}
-		tag, err := tx.Exec(ctx, `
-			UPDATE users SET email = $3, display_name = NULL, principal_id = NULL, identity_issuer = NULL, identity_subject = NULL, updated_at = now()
-			WHERE tenant_id = $1 AND id = $2 AND email IS DISTINCT FROM $3`, tenantID, owner.UserID, email)
-		if err != nil {
-			return platformWriteError(err)
-		}
-		if tag.RowsAffected() == 1 {
-			if _, err := tx.Exec(ctx, `SELECT record_platform_account_update($1, $2, $3)`, tenantID, owner.UserID, actor.RequestID); err != nil {
-				return fmt.Errorf("record account correction: %w", err)
-			}
-			if err := recordPlatformTenantEvent(ctx, tx, actor, "tenant.owner_corrected", tenantID); err != nil {
-				return err
-			}
-		}
-		_, err = requeueAccessEmail(ctx, tx, tenantID, owner.UserID)
-		return err
-	})
-	if err != nil && !errors.Is(err, platformdomain.ErrNotFound) && !errors.Is(err, platformdomain.ErrConflict) {
-		return fmt.Errorf("correct initial owner: %w", err)
 	}
 	return err
 }

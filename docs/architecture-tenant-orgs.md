@@ -18,7 +18,7 @@ without granting any cross-tenant business-data read.
 The authorization axes remain independent:
 
 - `tenant:owner` supervises accounts, organizations, and tenant audit metadata,
-  and holds `manage_tenant` for the tenant's name;
+  and holds `manage_tenant` for the tenant's record;
 - `org:owner`, `org:admin`, and `org:member` control one organization; owners
   and admins hold `manage_teams` for its teams;
 - `admin:platform` is a global opaque permission used by local
@@ -59,7 +59,8 @@ RLS is enabled and forced on:
 - `organization_memberships`;
 - `teams`;
 - `team_memberships`;
-- `tenancy_events`.
+- `tenancy_events`;
+- `tenant_profiles`.
 
 Every operation on those tables runs in a transaction with transaction-local
 `app.tenant_id`. Organization-owned foreign keys include the tenant ID so a

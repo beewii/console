@@ -1,8 +1,10 @@
 # Tenant feature: product inventory, GDPR and slicing
 
-Status: proposal, 2026-11-02. Slice 9 is implemented on branch
-`feat/tenant-corrections`; nothing else here is. The decisions below are
-recommendations until they are settled, except decision C, which slice 9 applies.
+Status: proposal, 2026-11-02. [Tenant record, contacts and owners](tenants.md)
+replaces slice 9 below and reverses decision C: the record of its step 1 is
+implemented on branch `feat/tenant-corrections`, and the blind correction this page
+describes was removed. Nothing else here is implemented. The decisions below are
+recommendations until they are settled.
 Approved slices move to [Roadmap](roadmap.md), and a settled decision that changes
 an invariant amends [Vision](vision.md).
 

@@ -276,7 +276,7 @@ func requireLivePlatformTenant(ctx context.Context, tx pgx.Tx, tenantID string) 
 }
 
 // recordPlatformTenantEvent names the acting administrator in the platform
-// audit. Publication depends on the action, see migration 000022.
+// audit. Publication depends on the action, see migration 000023.
 func recordPlatformTenantEvent(ctx context.Context, tx pgx.Tx, actor platformdomain.Actor, action, tenantID string) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO platform_events (actor_principal_id, action, subject_type, subject_id, request_id) VALUES ($1, $2, 'tenant', $3, COALESCE(NULLIF($4, ''), replace(gen_random_uuid()::text, '-', '')))`, actor.PrincipalID, action, tenantID, actor.RequestID); err != nil {
 		return fmt.Errorf("record %s: %w", action, err)

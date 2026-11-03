@@ -346,7 +346,7 @@ wrote the first owner's address blind. The inventory it comes from is in
   `/platform/tenants/{id}/edit` and `/admin/settings` (permission `manage_tenant`).
   Search finds a tenant by its reference, and a conflict page no longer answers for
   a refusal.
-- Migration `000022_tenant_record`: `tenant_profiles` under forced row security, with
+- Migration `000023_tenant_record`: `tenant_profiles` under forced row security, with
   a trigger giving every tenant a row; `tenant_follow_up` reads the reference and the
   owner state for one tenant at a time; `record_platform_tenancy_event` writes the
   tenant journal under the fixed `urn:console:actor:platform`, for a closed list of

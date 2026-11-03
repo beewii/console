@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -213,7 +214,8 @@ func TestOwnerRecordIsAuditedUnderTheOwner(t *testing.T) {
 	if err != nil || len(events) != 2 || events[0].ActorUserID != userID || events[1].ActorUserID != userID {
 		t.Fatalf("events=%+v %v", events, err)
 	}
-	if events[0].Action != tenantdomain.EventTenantRecordUpdated || events[1].Action != tenantdomain.EventTenantUpdated {
+	// One transaction gives both facts the same time, so their order is not defined.
+	if got := []tenantdomain.EventAction{events[0].Action, events[1].Action}; !slices.Contains(got, tenantdomain.EventTenantRecordUpdated) || !slices.Contains(got, tenantdomain.EventTenantUpdated) {
 		t.Fatalf("events=%+v", events)
 	}
 	// Changing nothing writes nothing, and a name alone leaves the record's fact out.
@@ -531,11 +533,18 @@ func TestTenantRecordMigrationBackfillsAndRollsBack(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	if err := engine.Steps(-1); err != nil {
-		t.Fatalf("roll back 000022: %v", err)
+		t.Fatalf("roll back 000023: %v", err)
+	}
+	// The rollback restores what 000022 left, for a binary of that version.
+	if got := f.count(t, `SELECT count(*) FROM pg_proc WHERE proname IN ('tenant_owner_signal', 'record_platform_account_update')`); got != 2 {
+		t.Fatalf("restored functions=%d", got)
+	}
+	if got := f.count(t, `SELECT count(*) FROM pg_proc WHERE proname IN ('tenant_follow_up', 'record_platform_tenancy_event')`); got != 0 {
+		t.Fatalf("functions left=%d", got)
 	}
 	f.exec(t, `INSERT INTO tenants (id, slug, name, created_at) VALUES ('11111111-0000-4000-8000-000000000001', 'older', 'Older', '2019-06-01T00:00:00Z'), ('11111111-0000-4000-8000-000000000002', 'newer', 'Newer', '2024-06-01T00:00:00Z')`)
 	if err := engine.Steps(1); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		t.Fatalf("apply 000022: %v", err)
+		t.Fatalf("apply 000023: %v", err)
 	}
 	var older, newer string
 	if err := f.owner.QueryRow(`SELECT reference FROM tenant_profiles WHERE tenant_id = '11111111-0000-4000-8000-000000000001'`).Scan(&older); err != nil {

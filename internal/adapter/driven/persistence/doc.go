@@ -64,7 +64,8 @@
 // horizon with it. A page that caught up moves observed_until, the horizon,
 // to the database time taken before its request, never back; RestartEvents
 // stamps restarted_at, before which no sync counts as observed.
-// Migration 000022 adds the tenant record. tenant_profiles is separate from
+// Migration 000023 adds the tenant record and removes the blind owner correction
+// of migration 000022. tenant_profiles is separate from
 // tenants so that editing it leaves tenants.updated_at, the source of the
 // application ETag, alone; it is under forced row security, and console_app has no
 // write grant on its generated reference. A trigger gives every new tenant a row,

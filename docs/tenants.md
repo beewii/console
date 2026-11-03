@@ -1,6 +1,6 @@
 # Tenant record, contacts and owners
 
-Status: proposal, 2026-11-03. Steps 0 and 1 are done and uncommitted. The fix of
+Status: proposal, 2026-11-03. Steps 0 and 1 are done. The fix of
 step 0 and steps 2 to 4 are not implemented. This page replaces the approach of
 slice 9 in [Tenant feature](upgrade.md), and once approved it amends
 [Vision](vision.md) and [Roadmap](roadmap.md).
@@ -216,9 +216,9 @@ durable way to run it under a restricted owner. It is not in the tree yet becaus
 would fail `make verify` until the fix lands. The migration number depends on the merge
 order with pull request #20.
 
-### Step 1: the tenant record (2-3 days, migration `000022`)
+### Step 1: the tenant record (2-3 days, migration `000023`)
 
-Status: implemented on 2026-11-03, uncommitted.
+Status: implemented on 2026-11-03.
 
 Outcome: each tenant has a reference and an editable record, and conflict messages
 tell the truth.
@@ -243,9 +243,11 @@ Choices made while implementing, open to challenge:
 - Until the fix of step 0, `tenant_follow_up` and the new functions work under a
   restricted owner, while sign-in does not.
 
-- Rewrite `000022` as `000022_tenant_record` in the working tree, since it is not on
-  `main`. A development database already at version 22 must first run
-  `migrate down 1` with the current binary, or drop its volume.
+- Add `000023_tenant_record`, which drops the functions of `000022_tenant_corrections`.
+  Rewriting `000022` in place, as first planned, broke `demo-live` on 2026-11-03: its
+  database had already applied the old file, so `migrate up` reported nothing to do and
+  `/platform` failed with `function tenant_follow_up(uuid) does not exist`. Migrations
+  stay append-only, even before they reach `main`.
 - `tenant_profiles` is separate from `tenants`, so a local edit does not move
   `updated_at`, the source of the ETag sent to applications. It uses forced row
   security and per-column write grants, which make the reference immutable.
@@ -262,7 +264,7 @@ Choices made while implementing, open to challenge:
 - HTTP: `POST /platform/tenants/{id}/name` becomes `/record`. Update `tenantEditMain`
   and `settingsMain`, and search and list by reference.
 
-### Step 2: contacts and the manager's acts (6-7 days, migration `000023`)
+### Step 2: contacts and the manager's acts (6-7 days, migration `000024`)
 
 Outcome: the manager sees and corrects contacts and recovers a tenant with no owner,
 and the customer is told.
@@ -299,7 +301,7 @@ Then:
 - `CONSOLE_PRIVACY_NOTICE_URL`: empty by default, validated as `https`, shown at
   sign-in and in the email.
 
-### Step 3: follow-up (2 days, migration `000024`)
+### Step 3: follow-up (2 days, migration `000025`)
 
 Outcome: the manager can judge a tenant's adoption without seeing its members.
 

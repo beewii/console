@@ -1,3 +1,8 @@
+-- The record replaces the blind correction of the first owner of 000022, whose
+-- functions go first. Rows it wrote in platform_events stay as audit history.
+DROP FUNCTION record_platform_account_update(uuid, uuid, text);
+DROP FUNCTION tenant_owner_signal(uuid);
+
 -- A tenant's record: what the console keeps about a customer. It is separate
 -- from tenants so that editing it does not move tenants.updated_at, the source
 -- of the ETag sent to applications. Only the name, which lives in tenants, ever

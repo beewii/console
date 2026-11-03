@@ -307,7 +307,7 @@ neither the ETag nor the change feed. Lists and search find a tenant by its
 reference. The tenant owner reads the platform's acts in `/admin/audit` under
 `urn:console:actor:platform`, including the tenant's creation. The tenant page shows
 whether owners can reach the tenant as a state (`active`, `never_signed_in`,
-`no_active_owner`), which migration `000022_tenant_record` reads one tenant at a
+`no_active_owner`), which migration `000023_tenant_record` reads one tenant at a
 time, never who they are. A tenant whose owners never came and have no access
 email on its way needs attention, even once that email's record has reached its
 retention.

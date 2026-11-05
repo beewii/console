@@ -1,7 +1,7 @@
 # Tenant record, contacts and owners
 
-Status: proposal, 2026-11-03. Steps 0 and 1 are done. The fix of
-step 0 and steps 2 to 4 are not implemented. This page replaces the approach of
+Status: proposal, 2026-11-03. Steps 0 to 2 are done. The fix of
+step 0 and steps 3 and 4 are not implemented. This page replaces the approach of
 slice 9 in [Tenant feature](upgrade.md), and once approved it amends
 [Vision](vision.md) and [Roadmap](roadmap.md).
 
@@ -266,8 +266,29 @@ Choices made while implementing, open to challenge:
 
 ### Step 2: contacts and the manager's acts (6-7 days, migration `000024`)
 
+Status: implemented on 2026-11-05.
+
 Outcome: the manager sees and corrects contacts and recovers a tenant with no owner,
 and the customer is told.
+
+Choices made while implementing, open to challenge:
+
+- A designation needs at least one function, and no function withdraws it. An owner is
+  a contact with or without one.
+- Adding an existing person designates them as they stand: their name stays and no
+  email goes out. Only a new account gets the typed name and the access email.
+- Correcting a contact also corrects their name, and the creation form gains an
+  optional owner name. A lone owner cannot edit their own name, so a first owner would
+  otherwise stay unnamed.
+- On a suspended tenant, a designation can still be withdrawn and a contact suspended,
+  so an objection stays possible. Acts that may send an access email are refused.
+- A read and a resend stay in the platform audit only. The read tells the customer
+  nothing beyond the sentence in settings that the operator can read this list.
+- Designation facts are journaled on subject `account` and left out of publication, so
+  a member purge erases them with the person's other facts.
+- A new address on a suspended account queues no email, since nobody could use it.
+- `home.no_organization` is reworded for everyone, rather than adding a read to detect
+  a contact. Nothing grants an organization implicitly.
 
 The first commit fixes sign-in stamping, because `first_login_at` becomes an
 authorization boundary for every contact here:

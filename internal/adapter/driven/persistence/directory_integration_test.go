@@ -135,25 +135,4 @@ func TestDirectoryReadsAndAccessEmailRequeue(t *testing.T) {
 	if taken, _ := fixture.store.AddressTaken(ctx, "other", "directory.localhost"); !taken {
 		t.Fatal("hostname collision not detected")
 	}
-	if email, err := fixture.store.InitialEmail(ctx, created.ID); err != nil || email.UserID != ownerID || !email.AccountActive || email.SignedIn || email.Status != "pending" {
-		t.Fatalf("initial email=%+v err=%v", email, err)
-	}
-	if err := fixture.store.RequeueInitialEmail(ctx, platformActor, created.ID); !errors.Is(err, platformdomain.ErrRefused) {
-		t.Fatalf("platform requeue while pending err=%v", err)
-	}
-	if _, err := fixture.owner.Exec(`UPDATE access_email_outbox SET status = 'failed' WHERE tenant_id = $1`, created.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.store.RequeueInitialEmail(ctx, platformActor, created.ID); err != nil {
-		t.Fatalf("platform requeue: %v", err)
-	}
-	if _, err := fixture.owner.Exec(`UPDATE users SET first_login_at = now() WHERE tenant_id = $1`, created.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.owner.Exec(`UPDATE access_email_outbox SET status = 'failed' WHERE tenant_id = $1`, created.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.store.RequeueInitialEmail(ctx, platformActor, created.ID); !errors.Is(err, platformdomain.ErrRefused) {
-		t.Fatalf("requeue after sign-in err=%v", err)
-	}
 }

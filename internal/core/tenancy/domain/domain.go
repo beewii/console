@@ -21,6 +21,9 @@ var (
 	// ErrLastOwner protects the only remaining owner of a tenant or an
 	// organization, whose removal would leave nobody able to restore access.
 	ErrLastOwner = errors.New("record is the last remaining owner")
+	// ErrRefused means the record's current state does not allow the act, such
+	// as an address change while its email is being delivered.
+	ErrRefused = errors.New("record does not allow this in its current state")
 )
 
 type ValidationError struct {
@@ -163,9 +166,10 @@ type Record struct {
 // Settings is the tenant owner's view of the tenant: its record, and the
 // address and domains only the platform changes.
 type Settings struct {
-	Tenant  Tenant
-	Record  Record
-	Domains []TenantDomain
+	Tenant   Tenant
+	Record   Record
+	Domains  []TenantDomain
+	Contacts []Contact
 }
 
 type TenantDomain struct {
@@ -284,9 +288,15 @@ const (
 	EventAccountStatusChanged      EventAction = "account.status_changed"
 	EventAccountTenantRoleChanged  EventAction = "account.tenant_role_changed"
 	EventAccountCreated            EventAction = "account.created"
+	// A designation stays in the tenant journal and is never published: it reaches
+	// no application.
+	EventContactDesignated EventAction = "account.contact_designated"
+	EventContactUpdated    EventAction = "account.contact_updated"
+	EventContactWithdrawn  EventAction = "account.contact_withdrawn"
 	// EventAccountUpdated is published as member.updated.v1. The console
 	// records it for a language choice, its own or adopted from an
-	// application.
+	// application, and for a name or address changed by a tenant owner or the
+	// platform.
 	EventAccountUpdated EventAction = "account.updated"
 )
 

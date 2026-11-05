@@ -66,6 +66,11 @@ templ settingsMain(state settingsState) {
 			{ t(ctx, "settings.notice.saved") }
 		}
 	}
+	if state.Notice == "contact-saved" {
+		@ui.Notice("success") {
+			{ t(ctx, "settings.notice.contact_saved") }
+		}
+	}
 	if !state.Writable {
 		@readOnlyNotice()
 	}
@@ -121,6 +126,62 @@ templ settingsMain(state settingsState) {
 				}
 			</dl>
 			<p class="mt-2 text-xs text-muted-foreground">{ t(ctx, "settings.address_help") }</p>
+		}
+		@settingsContacts(state)
+	</div>
+}
+
+// settingsContacts lists who can be reached about the workspace. The tenant owner
+// edits a person's name and address on their own page.
+templ settingsContacts(state settingsState) {
+	<div class="mt-6 grid gap-6">
+		if state.ContactError != "" {
+			<p role="alert" class="bw-veil-danger rounded-xl border px-4 py-3 text-sm">{ state.ContactError }</p>
+		}
+		@ui.Section("settings-contacts-title", t(ctx, "settings.contacts_heading")) {
+			<p class="mb-4 text-sm text-muted-foreground">{ t(ctx, "settings.contacts_lead") }</p>
+			if len(state.Settings.Contacts) == 0 {
+				<p class="text-sm text-muted-foreground">{ t(ctx, "contact.none") }</p>
+			} else {
+				<ul class="divide-y">
+					for _, contact := range state.Settings.Contacts {
+						<li class="grid gap-2 py-3 first:pt-0 last:pb-0">
+							<div class="flex flex-wrap items-center gap-2">
+								<a href={ templ.SafeURL("/admin/accounts/" + contact.UserID) } class="font-medium hover:underline">{ displayOr(contact.DisplayName, contact.Email) }</a>
+								if contact.DisplayName != "" {
+									<span class="text-sm text-muted-foreground">{ contact.Email }</span>
+								}
+								if contact.TenantRole == tenantdomain.TenantRoleOwner {
+									<span class="rounded-full bg-secondary px-2 text-xs">{ t(ctx, "role_label.owner") }</span>
+								}
+								@ui.StatusBadge(string(contact.Status))
+							</div>
+							if len(contact.Functions) > 0 {
+								<p class="text-sm text-muted-foreground">{ contactFunctionNames(ctx, contact.Functions) }</p>
+							}
+							if state.ContactsWritable {
+								<details class="text-sm">
+									<summary class="cursor-pointer font-medium">{ t(ctx, "contact.functions_legend") }</summary>
+									<form method="post" action={ templ.SafeURL("/admin/settings/contacts/" + contact.UserID + "/functions") } hx-boost="false" class="mt-3 grid gap-2">
+										@contactFunctionFields(contact.Functions)
+										<p class="text-xs text-muted-foreground">{ t(ctx, "contact.withdraw_help") }</p>
+										<div>
+											@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+												{ t(ctx, "contact.functions_save") }
+											}
+										</div>
+									</form>
+								</details>
+							}
+						</li>
+					}
+				</ul>
+			}
+		}
+		if state.ContactsWritable {
+			@ui.Section("settings-contact-add-title", t(ctx, "contact.add_heading")) {
+				@addContactForm("/admin/settings/contacts", state.ContactForm.Email, state.ContactForm.DisplayName, state.ContactForm.Functions, state.ContactForm.Kind == "contact")
+			}
 		}
 	</div>
 }
@@ -213,7 +274,7 @@ templ peopleMain(state peopleState) {
 									}
 								</td>
 								<td class="px-4">
-									@ui.StatusBadge(signInLabel(row.Account))
+									@ui.StatusBadge(peopleStateLabel(row.Account))
 								</td>
 							</tr>
 						}
@@ -305,6 +366,14 @@ templ personMain(state personState) {
 			{ t(ctx, "person.notice.requeued") }
 		}
 	}
+	if state.Notice == "identity-saved" {
+		@ui.Notice("success") {
+			{ t(ctx, "person.notice.identity_saved") }
+		}
+	}
+	if state.IdentityError != "" {
+		<p role="alert" class="bw-veil-danger mb-6 rounded-xl border px-4 py-3 text-sm">{ state.IdentityError }</p>
+	}
 	<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
 		<div class="grid content-start gap-6">
 			if state.ShowOrgAccess {
@@ -351,6 +420,26 @@ templ personMain(state personState) {
 					</form>
 				}
 				<p class="mt-4 text-xs text-muted-foreground">{ t(ctx, "person.provider_note") }</p>
+			}
+			if state.Writable && !state.Self && state.Account.Status != tenantdomain.StatusDeleted {
+				@ui.Section("person-identity-title", t(ctx, "person.identity_heading")) {
+					<form method="post" action={ templ.SafeURL("/admin/accounts/" + state.Account.UserID + "/identity") } hx-boost="false" class="grid gap-3">
+						<label class="grid gap-1 text-sm">
+							{ t(ctx, "field.name") }
+							@input.Input(input.Props{Name: "display_name", Value: state.IdentityName, Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off"}})
+						</label>
+						<label class="grid gap-1 text-sm">
+							{ t(ctx, "field.email") }
+							@input.Input(input.Props{Type: "email", Name: "email", Value: state.IdentityEmail, Required: true, Attributes: templ.Attributes{"maxlength": "320", "autocomplete": "off"}})
+						</label>
+						<p class="text-xs text-muted-foreground">{ t(ctx, "person.identity_help") }</p>
+						<div>
+							@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+								{ t(ctx, "person.identity_save") }
+							}
+						</div>
+					</form>
+				}
 			}
 		</div>
 	</div>

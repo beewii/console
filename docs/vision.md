@@ -42,6 +42,10 @@ it already has. On restart the console catches up from its own change feed.
   name, legal name, country and registration number. The generated reference is
   immutable, and the slug and domains stay with the platform, because every
   application host depends on them.
+- Contacts: a tenant has contacts, who are accounts of the tenant. Every owner is
+  one, and the tenant owner or the operator can designate others under a closed list
+  of functions. A designation reaches no application, though an account created for
+  it does, like any member.
 - Launcher: on a tenant host, a signed-in user sees the tenant's applications
   with their status and opens one in a new tab on the tenant's host in that
   application. The console then steps aside. Tenant owners also get the
@@ -51,14 +55,20 @@ it already has. On restart the console catches up from its own change feed.
   records, per tenant, the last event type and time without payload contents.
   It flags drift between desired and effective state. A tenant is ready when
   every application has synced and observed it.
-- Tenant page: a platform administrator opens a tenant and sees its identity,
+- Tenant page: a platform administrator opens a tenant and sees its record,
   domains, lifecycle, and provisioning in each application (sync, observation,
-  drift, errors, service bindings). The administrator shell shows
-  administrative and technical metadata only: no member, member count,
-  organization, quota, budget, or content of a tenant. It shows whether owners
-  can reach the tenant as a state, without saying who they are. An administrator
-  reads and corrects the tenant's record, and the tenant owner sees those acts in
-  the tenant's journal. The support reads
+  drift, errors, service bindings). The administrator shell shows no organization,
+  quota, budget, or content of a tenant. It names people on one tab only, its
+  Contacts, under legitimate interest: customer relationship, service quality and
+  security. Each opening is recorded with the read. Every other member stays out of
+  reach, and no act can target one.
+- Operator's acts: an administrator corrects the record, adds a contact or an owner,
+  corrects the address of a contact who never signed in, suspends a contact except
+  the last active owner, and recovers a tenant with no owner. They never rewrite the
+  address of a person who has signed in, which would be a silent takeover: replacing
+  someone takes adding an owner and suspending the old one, two visible acts. Each
+  act enters the tenant's journal under `urn:console:actor:platform`, and owners who
+  have signed in receive a notice with no detail. The support reads
   (`CONSOLE_APP_<ID>_SUPPORT_READS`) are still read by the core but no longer
   rendered; they are kept for a future support mode under its own control.
 

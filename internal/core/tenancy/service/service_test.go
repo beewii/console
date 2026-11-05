@@ -32,6 +32,9 @@ type recordingStore struct {
 	email        string
 	locale       domain.LocaleChange
 	record       domain.Record
+	contact      domain.NewContact
+	contactUser  string
+	identity     domain.AccountIdentity
 	calls        int
 	err          error
 }
@@ -118,6 +121,26 @@ func (s *recordingStore) ListTenantDomains(_ context.Context, tenantID string) (
 	s.calls++
 	s.listTenant = tenantID
 	return []domain.TenantDomain{{TenantID: tenantID, Hostname: "demo.example.com", Status: domain.StatusActive}}, s.err
+}
+func (s *recordingStore) ListContacts(_ context.Context, tenantID string) ([]domain.Contact, error) {
+	s.calls++
+	s.listTenant = tenantID
+	return []domain.Contact{{UserID: testUser, Email: "owner@example.test", TenantRole: domain.TenantRoleOwner, Status: domain.StatusActive}}, s.err
+}
+func (s *recordingStore) DesignateContact(_ context.Context, actor domain.Actor, contact domain.NewContact) error {
+	s.calls++
+	s.actor, s.contact = actor, contact
+	return s.err
+}
+func (s *recordingStore) SetContactFunctions(_ context.Context, actor domain.Actor, userID string, functions []string) error {
+	s.calls++
+	s.actor, s.contactUser, s.contact.Functions = actor, userID, functions
+	return s.err
+}
+func (s *recordingStore) UpdateAccountIdentity(_ context.Context, actor domain.Actor, userID string, identity domain.AccountIdentity) error {
+	s.calls++
+	s.actor, s.contactUser, s.identity = actor, userID, identity
+	return s.err
 }
 func (s *recordingStore) UpdateTenantRecord(_ context.Context, actor domain.Actor, record domain.Record) error {
 	s.calls++

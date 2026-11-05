@@ -76,12 +76,23 @@ func TestTenantRecordReachesTheApplicationsOnlyThroughItsName(t *testing.T) {
 	if err := owner.QueryRow(ctx, `SELECT id FROM users WHERE tenant_id = $1`, tenant.ID).Scan(&ownerID); err != nil {
 		t.Fatal(err)
 	}
-	tenantPath := "/v1/tenants/" + tenant.ID
+	tenantPath, memberPath := "/v1/tenants/"+tenant.ID, "/v1/tenants/"+tenant.ID+"/members/"+ownerID
 	field := func(name string) string {
 		body, _ := application.unit(tenantPath)
 		return body[name]
 	}
-	eventually(t, "the application holds the tenant", func() bool { return field("name") == "Typo" })
+	memberField := func(name string) string {
+		body, _ := application.unit(memberPath)
+		return body[name]
+	}
+	eventually(t, "the application holds the tenant and its owner", func() bool {
+		return field("name") == "Typo" && memberField("email") == "owner@correctable.test"
+	})
+
+	if err := platform.CorrectContact(ctx, admin, tenant.ID, ownerID, "right@correctable.test", "Right Person"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the corrected address reaches the application", func() bool { return memberField("email") == "right@correctable.test" })
 
 	if err := platform.UpdateRecord(ctx, admin, tenant.ID, platformdomain.Record{Name: "Corrected", LegalName: "Secret SAS", ExternalReference: "CRM-1"}); err != nil {
 		t.Fatal(err)

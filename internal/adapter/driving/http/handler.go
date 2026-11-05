@@ -38,7 +38,9 @@ type Options struct {
 	// Nil means none are declared.
 	Applications applicationDirectory
 
-	BaseURL                string
+	BaseURL string
+	// PrivacyNoticeURL is linked from the sign-in page when set.
+	PrivacyNoticeURL       string
 	FormActionOrigins      []string
 	SessionTTL             time.Duration
 	AuthRequestTTL         time.Duration
@@ -72,6 +74,7 @@ type handler struct {
 	applications          applicationDirectory
 	authOrigin            *url.URL
 	baseHostname          string
+	privacyNoticeURL      string
 	sessionTTL            time.Duration
 	authRequestTTL        time.Duration
 	authHandoffTTL        time.Duration
@@ -123,7 +126,8 @@ func NewHandler(options Options) http.Handler {
 	}
 	h := &handler{
 		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform, applications: options.Applications,
-		authOrigin: authOrigin, baseHostname: baseHostname,
+		authOrigin:       authOrigin,
+		privacyNoticeURL: options.PrivacyNoticeURL, baseHostname: baseHostname,
 		sessionTTL: options.SessionTTL, authRequestTTL: options.AuthRequestTTL, authHandoffTTL: options.AuthHandoffTTL,
 		secureCookies:         !options.Development,
 		consoleWrites:         options.TenantConsoleWrites,
@@ -168,7 +172,13 @@ func NewHandler(options Options) http.Handler {
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/status", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformSetTenantStatus)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/record", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformUpdateRecord)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/domains/{hostname}/status", h.requirePlatform(h.requireConsoleWrites("tenant_domain", h.platformSetDomainStatus)))
-		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/access-email", h.requirePlatform(h.requireLocalBootstrap(h.platformRequeueInitialEmail)))
+		h.baseMux.HandleFunc("GET /platform/tenants/{tenantID}/contacts", h.requirePlatform(h.platformTenantContacts))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts", h.requirePlatform(h.requireConsoleWrites("member", h.platformAddContact)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/owner", h.requirePlatform(h.requireConsoleWrites("member", h.platformAddOwner)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/functions", h.requirePlatform(h.requireConsoleWrites("member", h.platformSetContactFunctions)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/address", h.requirePlatform(h.requireConsoleWrites("member", h.platformCorrectContact)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/status", h.requirePlatform(h.requireConsoleWrites("member", h.platformSetContactStatus)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/access-email", h.requirePlatform(h.requireConsoleWrites("member", h.platformRequeueContactEmail)))
 	}
 	continueSignIn := authLimiter.middleware(h.continueSignIn)
 	h.baseMux.HandleFunc("GET /oidc/continue", func(w http.ResponseWriter, r *http.Request) {
@@ -256,7 +266,10 @@ func (h *handler) registerApplicationRoutes(mux *http.ServeMux, authLimiter *aut
 	mux.HandleFunc("GET /admin/audit", h.requirePermission(tenantdomain.PermissionViewAuditLog, h.adminAudit))
 	mux.HandleFunc("GET /admin/settings", h.requirePermission(tenantdomain.PermissionManageTenant, h.adminSettings))
 	mux.HandleFunc("POST /admin/settings", h.requireConsoleWrites("tenant", h.requirePermission(tenantdomain.PermissionManageTenant, h.adminUpdateRecord)))
+	mux.HandleFunc("POST /admin/settings/contacts", h.requireConsoleWrites("member", h.requirePermission(tenantdomain.PermissionManageTenant, h.adminAddContact)))
+	mux.HandleFunc("POST /admin/settings/contacts/{userID}/functions", h.requireConsoleWrites("member", h.requirePermission(tenantdomain.PermissionManageTenant, h.adminSetContactFunctions)))
 	mux.HandleFunc("POST /admin/accounts", h.requireConsoleWrites("member", accounts(h.adminCreateAccount)))
+	mux.HandleFunc("POST /admin/accounts/{userID}/identity", h.requireConsoleWrites("member", accounts(h.adminUpdateIdentity)))
 	mux.HandleFunc("POST /admin/accounts/new", h.requireConsoleWrites("member", accounts(h.adminAddPeople)))
 	mux.HandleFunc("POST /admin/accounts/bulk", h.requireConsoleWrites("member", accounts(h.adminBulkAccounts)))
 	mux.HandleFunc("POST /admin/organizations", h.requireConsoleWrites("organization", organizations(h.adminCreateOrganization)))

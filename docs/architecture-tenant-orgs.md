@@ -15,6 +15,10 @@ globally unique `(issuer, subject)`. A verified provider email attaches that
 principal to matching pre-provisioned accounts. This allows tenant selection
 without granting any cross-tenant business-data read.
 
+A contact is an account of the tenant that someone can reach about it: every owner,
+and every account with a row in `tenant_contacts`, which names its functions. It
+grants no access by itself. The platform shell reads contacts and no other account.
+
 The authorization axes remain independent:
 
 - `tenant:owner` supervises accounts, organizations, and tenant audit metadata,
@@ -60,7 +64,8 @@ RLS is enabled and forced on:
 - `teams`;
 - `team_memberships`;
 - `tenancy_events`;
-- `tenant_profiles`.
+- `tenant_profiles`;
+- `tenant_contacts`.
 
 Every operation on those tables runs in a transaction with transaction-local
 `app.tenant_id`. Organization-owned foreign keys include the tenant ID so a
@@ -111,7 +116,13 @@ Organization roles can be assigned before first login.
 
 The email is informational and contains only a link to
 `CONSOLE_BASE_URL/sign-in`; there is no invitation token. `first_login_at`
-distinguishes invited from accepted accounts.
+distinguishes invited from accepted accounts. It is stamped only on the account of
+the tenant a session enters, and a new address clears it.
+
+The platform administrator recovers a tenant with no owner by adding one from its
+Contacts tab, when the console owns members. A notice with no detail tells owners who
+have signed in about each act of the operator; a tenant with no such owner only has
+its journal.
 
 ## Migration boundary
 

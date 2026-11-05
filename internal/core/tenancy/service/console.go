@@ -50,8 +50,8 @@ func authorizeOrganization(actor domain.Actor, access domain.OrganizationAccess,
 	return actor, nil
 }
 
-// TenantSettings reads what a tenant owner can see of the tenant: its record, and
-// the address and domains only the platform changes.
+// TenantSettings reads what a tenant owner can see of the tenant: its record, its
+// contacts, and the address and domains only the platform changes.
 func (s *Service) TenantSettings(ctx context.Context, actor domain.Actor) (domain.Settings, error) {
 	actor, err := authorizeTenant(actor, domain.PermissionManageTenant)
 	if err != nil {
@@ -66,6 +66,9 @@ func (s *Service) TenantSettings(ctx context.Context, actor domain.Actor) (domai
 	}
 	if settings.Domains, err = s.store.ListTenantDomains(ctx, actor.TenantID); err != nil {
 		return domain.Settings{}, fmt.Errorf("read tenant domains: %w", err)
+	}
+	if settings.Contacts, err = s.store.ListContacts(ctx, actor.TenantID); err != nil {
+		return domain.Settings{}, fmt.Errorf("read tenant contacts: %w", err)
 	}
 	return settings, nil
 }

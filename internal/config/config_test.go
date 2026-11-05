@@ -263,6 +263,9 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{name: "session TTL", values: map[string]string{"SESSION_TTL": "0s"}},
 		{name: "unsupported default locale", values: map[string]string{"DEFAULT_LOCALE": "de"}},
 		{name: "non-canonical default locale", values: map[string]string{"DEFAULT_LOCALE": "FR"}},
+		{name: "privacy notice over http", values: map[string]string{"PRIVACY_NOTICE_URL": "http://example.com/privacy"}},
+		{name: "privacy notice relative", values: map[string]string{"PRIVACY_NOTICE_URL": "/privacy"}},
+		{name: "privacy notice with credentials", values: map[string]string{"PRIVACY_NOTICE_URL": "https://user:secret@example.com/privacy"}},
 		{name: "OIDC issuer relative", values: map[string]string{
 			"AUTH_OIDC_ISSUER_URL": "/issuer", "AUTH_OIDC_CLIENT_ID": "id", "AUTH_OIDC_CLIENT_SECRET": "secret",
 		}},
@@ -667,5 +670,16 @@ func TestLoadSupportReads(t *testing.T) {
 	}
 	if !reflect.DeepEqual(reads[1], SupportRead{Label: "Alerts", Path: "/v1/xolo/tenants/{tenant}/organizations/{organization}/alerts", Fields: []string{"name", "enabled"}}) {
 		t.Fatalf("alerts = %+v", reads[1])
+	}
+}
+
+func TestPrivacyNoticeURLIsOptional(t *testing.T) {
+	cfg, err := Load()
+	if err != nil || cfg.PrivacyNoticeURL != "" {
+		t.Fatalf("default=%q err=%v", cfg.PrivacyNoticeURL, err)
+	}
+	t.Setenv(Prefix+"PRIVACY_NOTICE_URL", "https://example.com/privacy")
+	if cfg, err = Load(); err != nil || cfg.PrivacyNoticeURL != "https://example.com/privacy" {
+		t.Fatalf("set=%q err=%v", cfg.PrivacyNoticeURL, err)
 	}
 }

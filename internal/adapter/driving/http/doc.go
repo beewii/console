@@ -67,13 +67,18 @@
 // creation and its address check are offered only then. Suspending a tenant
 // requires the form to repeat its slug. Views hide forms using the same policy
 // as the corresponding route, including HTMX fragments. The platform pages
-// read only the console's records of a tenant (its record, domains, lifecycle,
-// sync and observation per application, the owners' access email state, and
-// whether owners can reach the tenant) and the applications' own state; they
-// never show members, counts, organizations, or declared support reads.
+// read only the console's records of a tenant (its record, contacts, domains,
+// lifecycle, sync and observation per application, the owners' access email state,
+// and whether owners can reach the tenant) and the applications' own state; they
+// never show other members, organizations, or declared support reads.
 // /platform/tenants/{tenantID}/edit changes the record while the console owns the
-// tenant. /admin/settings lets a tenant owner read the record, without the
-// operator's external reference, and change it, and read the address and domains.
+// tenant. /platform/tenants/{tenantID}/contacts is the one platform page that names
+// people: owners and designated contacts, each opening recorded with the read. Its
+// forms follow the member resource, and an act on any other account answers 404.
+// /admin/settings lets a tenant owner read the record, without the operator's
+// external reference, and change it, read the address and domains, and manage
+// contacts. /admin/accounts/{userID}/identity changes another person's name and
+// address, never one's own.
 // A conflict page means a value is taken; a refusal page means the record's state
 // does not allow the act. /platform/applications and each
 // /platform/applications/{appID} read every application within a 20-second

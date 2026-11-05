@@ -20,6 +20,8 @@ type platformStore struct {
 	taken    bool
 	limit    int
 	record   domain.Record
+	contact  domain.NewContact
+	target   string
 	err      error
 }
 
@@ -59,12 +61,32 @@ func (s *platformStore) AddressTaken(_ context.Context, slug, hostname string) (
 	s.slug, s.hostname = slug, hostname
 	return s.taken, s.err
 }
-func (s *platformStore) InitialEmail(_ context.Context, tenantID string) (domain.InitialEmail, error) {
+func (s *platformStore) Contacts(_ context.Context, _ domain.Actor, tenantID string) ([]domain.Contact, error) {
 	s.read = tenantID
-	return domain.InitialEmail{}, s.err
+	return nil, s.err
 }
-func (s *platformStore) RequeueInitialEmail(_ context.Context, _ domain.Actor, tenantID string) error {
-	s.read = tenantID
+func (s *platformStore) AddContact(_ context.Context, _ domain.Actor, tenantID string, contact domain.NewContact) error {
+	s.read, s.contact = tenantID, contact
+	return s.err
+}
+func (s *platformStore) AddOwner(_ context.Context, _ domain.Actor, tenantID string, contact domain.NewContact) error {
+	s.read, s.contact = tenantID, contact
+	return s.err
+}
+func (s *platformStore) SetContactFunctions(_ context.Context, _ domain.Actor, tenantID, userID string, functions []string) error {
+	s.read, s.target, s.contact.Functions = tenantID, userID, functions
+	return s.err
+}
+func (s *platformStore) CorrectContact(_ context.Context, _ domain.Actor, tenantID, userID, email, displayName string) error {
+	s.read, s.target, s.contact.Email, s.contact.DisplayName = tenantID, userID, email, displayName
+	return s.err
+}
+func (s *platformStore) SetContactStatus(_ context.Context, _ domain.Actor, tenantID, userID string, _ domain.Status) error {
+	s.read, s.target = tenantID, userID
+	return s.err
+}
+func (s *platformStore) RequeueContactEmail(_ context.Context, _ domain.Actor, tenantID, userID string) error {
+	s.read, s.target = tenantID, userID
 	return s.err
 }
 

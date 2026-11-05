@@ -92,9 +92,10 @@ func (s *PlatformStore) CreateTenant(ctx context.Context, actor platformdomain.A
 	var userID string
 	if err := tx.QueryRow(
 		ctx,
-		`INSERT INTO users (tenant_id, email, tenant_role, principal_id) VALUES ($1, $2, $3, $4) RETURNING id`,
+		`INSERT INTO users (tenant_id, email, display_name, tenant_role, principal_id) VALUES ($1, $2, NULLIF($3, ''), $4, $5) RETURNING id`,
 		item.ID,
 		input.OwnerEmail,
+		input.OwnerName,
 		tenantdomain.TenantRoleOwner,
 		ownerPrincipalID,
 	).Scan(&userID); err != nil {

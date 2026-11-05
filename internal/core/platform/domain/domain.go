@@ -19,6 +19,10 @@ var (
 	// ErrRefused means the record's current state does not allow the act, such
 	// as a tenant pending deletion.
 	ErrRefused = errors.New("platform record does not allow this in its current state")
+	// ErrOwnAddress refuses an administrator naming their own address.
+	ErrOwnAddress = errors.New("platform administrator named their own address")
+	// ErrLastOwner protects a tenant's only active owner.
+	ErrLastOwner = errors.New("platform record is the tenant's last active owner")
 )
 
 type ValidationError struct{ Field, Message string }
@@ -87,27 +91,12 @@ type Event struct {
 	OccurredAt        time.Time
 }
 
-// InitialEmail is the delivery state of a tenant's first owner's access email,
-// with what is needed to decide whether it may be sent again.
-type InitialEmail struct {
-	UserID        string
-	Status        string
-	AccountActive bool
-	SignedIn      bool
-}
-
-// CanRequeue mirrors the tenant console rule: an active owner who has never
-// signed in and whose message is not being delivered.
-func (e InitialEmail) CanRequeue() bool {
-	return e.AccountActive && !e.SignedIn && e.Status != "pending" && e.Status != "processing"
-}
-
 const (
 	InitialOrganizationSlug = "home"
 	InitialOrganizationName = "Home"
 )
 
-type CreateTenant struct{ Slug, Name, Domain, OwnerEmail string }
+type CreateTenant struct{ Slug, Name, Domain, OwnerEmail, OwnerName string }
 
 func Authorize(actor Actor) error {
 	if actor.PlatformRole != "admin:platform" || !canonicalUUID(actor.PrincipalID) {
@@ -122,6 +111,14 @@ func NormalizeID(value string) (string, error) {
 	}
 	if _, err := hex.DecodeString(strings.ReplaceAll(value, "-", "")); err != nil {
 		return "", &ValidationError{Field: "tenant_id", Message: "must be a canonical lowercase UUID"}
+	}
+	return value, nil
+}
+
+// NormalizeUserID accepts only the canonical lowercase UUID form.
+func NormalizeUserID(value string) (string, error) {
+	if !canonicalUUID(value) {
+		return "", &ValidationError{Field: "user_id", Message: "must be a canonical lowercase UUID"}
 	}
 	return value, nil
 }
@@ -202,11 +199,7 @@ func normalizeOptional(field, value string, limit int) (string, error) {
 
 // NormalizeOwnerEmail returns an owner's address as stored.
 func NormalizeOwnerEmail(value string) (string, error) {
-	value = strings.ToLower(strings.TrimSpace(value))
-	if value == "" || len(value) > 320 || !strings.Contains(value, "@") || hasControl(value) {
-		return "", &ValidationError{Field: "owner_email", Message: "must be a normalized email address"}
-	}
-	return value, nil
+	return normalizeEmail("owner_email", value)
 }
 
 func NormalizeCreate(input CreateTenant) (CreateTenant, error) {
@@ -218,6 +211,9 @@ func NormalizeCreate(input CreateTenant) (CreateTenant, error) {
 		return CreateTenant{}, err
 	}
 	if input.OwnerEmail, err = NormalizeOwnerEmail(input.OwnerEmail); err != nil {
+		return CreateTenant{}, err
+	}
+	if input.OwnerName, err = normalizeOptional("owner_name", input.OwnerName, 200); err != nil {
 		return CreateTenant{}, err
 	}
 	input.Domain = strings.ToLower(strings.TrimSpace(input.Domain))

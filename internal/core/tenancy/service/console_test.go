@@ -67,6 +67,15 @@ func TestConsoleRefusesAMemberWithoutTouchingTheStore(t *testing.T) {
 		{name: "update tenant record", call: func(s *Service, a domain.Actor) error {
 			return s.UpdateTenantRecord(ctx, a, domain.Record{Name: "Renamed"})
 		}},
+		{name: "designate contact", call: func(s *Service, a domain.Actor) error {
+			return s.DesignateContact(ctx, a, domain.NewContact{Email: "a@example.test", Functions: []string{domain.ContactTechnical}})
+		}},
+		{name: "set contact functions", call: func(s *Service, a domain.Actor) error {
+			return s.SetContactFunctions(ctx, a, testUser, nil)
+		}},
+		{name: "update account identity", call: func(s *Service, a domain.Actor) error {
+			return s.UpdateAccountIdentity(ctx, a, testUser, domain.AccountIdentity{Email: "a@example.test"})
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -266,5 +275,59 @@ func TestUpdateTenantRecordNormalizesAndValidates(t *testing.T) {
 	store.err = errors.New("store failed")
 	if _, err := service.TenantSettings(ctx, owner); !errors.Is(err, store.err) {
 		t.Fatalf("store failure lost: %v", err)
+	}
+}
+
+func TestDesignateContactNormalizesAndNeedsAFunction(t *testing.T) {
+	ctx := context.Background()
+	owner := domain.Actor{TenantID: testTenant, UserID: testUser, TenantRole: domain.TenantRoleOwner}
+	store := &recordingStore{}
+	service := New(store)
+	err := service.DesignateContact(ctx, owner, domain.NewContact{Email: " DPO@Example.TEST ", DisplayName: " Ada ", Functions: []string{domain.ContactPrivacy, domain.ContactAdministrative}})
+	if err != nil || store.contact.Email != "dpo@example.test" || store.contact.DisplayName != "Ada" || len(store.contact.Functions) != 2 || store.contact.Functions[0] != domain.ContactAdministrative {
+		t.Fatalf("contact=%+v err=%v", store.contact, err)
+	}
+	calls := store.calls
+	for field, contact := range map[string]domain.NewContact{
+		"email":        {Email: "nope", Functions: []string{domain.ContactPrivacy}},
+		"display_name": {Email: "a@example.test", DisplayName: strings.Repeat("a", 201), Functions: []string{domain.ContactPrivacy}},
+		"functions":    {Email: "a@example.test"},
+	} {
+		var validation *domain.ValidationError
+		if err := service.DesignateContact(ctx, owner, contact); !errors.As(err, &validation) || validation.Field != field {
+			t.Fatalf("field=%s err=%v", field, err)
+		}
+	}
+	var validation *domain.ValidationError
+	if err := service.SetContactFunctions(ctx, owner, testUser, []string{"billing"}); !errors.As(err, &validation) || validation.Field != "functions" {
+		t.Fatalf("unknown function: %v", err)
+	}
+	if store.calls != calls {
+		t.Fatal("an invalid contact reached the store")
+	}
+	// No function withdraws a designation.
+	if err := service.SetContactFunctions(ctx, owner, testUser, nil); err != nil || store.contactUser != testUser || len(store.contact.Functions) != 0 {
+		t.Fatalf("withdraw: %+v %v", store.contact, err)
+	}
+}
+
+func TestUpdateAccountIdentityRefusesOneself(t *testing.T) {
+	ctx := context.Background()
+	owner := domain.Actor{TenantID: testTenant, UserID: testUser, TenantRole: domain.TenantRoleOwner}
+	store := &recordingStore{}
+	service := New(store)
+	if err := service.UpdateAccountIdentity(ctx, owner, testUser, domain.AccountIdentity{Email: "new@example.test"}); !errors.Is(err, domain.ErrForbidden) || store.calls != 0 {
+		t.Fatalf("self: %v calls=%d", err, store.calls)
+	}
+	other := "00000000-0000-0000-0000-000000000999"
+	if err := service.UpdateAccountIdentity(ctx, owner, other, domain.AccountIdentity{Email: " New@Example.TEST ", DisplayName: " Ada "}); err != nil {
+		t.Fatal(err)
+	}
+	if store.contactUser != other || store.identity.Email != "new@example.test" || store.identity.DisplayName != "Ada" {
+		t.Fatalf("user=%s identity=%+v", store.contactUser, store.identity)
+	}
+	var validation *domain.ValidationError
+	if err := service.UpdateAccountIdentity(ctx, owner, other, domain.AccountIdentity{Email: "nope"}); !errors.As(err, &validation) || validation.Field != "email" {
+		t.Fatalf("bad address: %v", err)
 	}
 }

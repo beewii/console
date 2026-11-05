@@ -76,6 +76,15 @@
 // write, for a closed list of acts and only inside the same tenant's scope.
 // tenant.record_updated is never published. A rename is published once, by its
 // tenant journal row, and platform_events publishes a positive list of actions.
+// Migration 000024 adds tenant_contacts under forced row security, removed by cascade
+// with its account, so purges need no change. A designation is journaled on its
+// account, which a member purge erases, and stays out of publication. Reading contacts
+// in the platform shell writes its audit record in the same transaction. Changing an
+// address goes through updateAccountIdentity, which detaches the account and clears
+// its sign-in dates. stampAccountSignIn writes those dates on the account of the tenant
+// a session enters, never on the person's other accounts. The outbox also carries
+// tenant_notice.send.v1, for active owners who have signed in; Claim drops one whose
+// recipient is no longer such an owner.
 // The member ETags of migration 000021 (app_member_sync) are RLS-free sync
 // bookkeeping too, holding identifiers and opaque versions only; a foreign key
 // to users drops them with a purged member, and SaveMemberETag records nothing

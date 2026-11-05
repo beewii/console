@@ -100,6 +100,12 @@ func (n eventNames) sentence(ctx context.Context, event tenantdomain.Event) stri
 		return t(ctx, "activity.account_role_changed", actor, n.person(ctx, event.SubjectID))
 	case tenantdomain.EventAccountUpdated:
 		return t(ctx, "activity.account_updated", actor, n.person(ctx, event.SubjectID))
+	case tenantdomain.EventContactDesignated:
+		return t(ctx, "activity.contact_designated", actor, n.person(ctx, event.SubjectID))
+	case tenantdomain.EventContactUpdated:
+		return t(ctx, "activity.contact_updated", actor, n.person(ctx, event.SubjectID))
+	case tenantdomain.EventContactWithdrawn:
+		return t(ctx, "activity.contact_withdrawn", actor, n.person(ctx, event.SubjectID))
 	case tenantdomain.EventTeamCreated:
 		return t(ctx, "activity.team_created", actor)
 	case tenantdomain.EventTeamUpdated:

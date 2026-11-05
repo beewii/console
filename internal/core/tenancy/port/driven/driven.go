@@ -30,6 +30,8 @@ type Store interface {
 	TenantRecord(ctx context.Context, tenantID string) (domain.Record, error)
 	// ListTenantDomains reads the tenant's own console hostnames.
 	ListTenantDomains(ctx context.Context, tenantID string) ([]domain.TenantDomain, error)
+	// ListContacts reads every owner and every account designated as a contact.
+	ListContacts(ctx context.Context, tenantID string) ([]domain.Contact, error)
 	// ListTenantMemberships returns every organization membership of the
 	// tenant: who holds which role where, for the access review.
 	ListTenantMemberships(context.Context, string) ([]domain.OrganizationMembership, error)
@@ -50,6 +52,16 @@ type Store interface {
 	// other fields as tenant.record_updated, unpublished. Unchanged fields write
 	// nothing.
 	UpdateTenantRecord(ctx context.Context, actor domain.Actor, record domain.Record) error
+	// DesignateContact finds or creates the account holding an address and
+	// replaces its functions. SetContactFunctions replaces the functions of a
+	// contact, returning ErrNotFound for any other account. Neither is published.
+	DesignateContact(ctx context.Context, actor domain.Actor, contact domain.NewContact) error
+	SetContactFunctions(ctx context.Context, actor domain.Actor, userID string, functions []string) error
+	// UpdateAccountIdentity publishes a changed name or address as member.updated.
+	// A new address detaches the account from whoever signed in with it and queues
+	// the access email. It returns ErrConflict when another account holds the
+	// address, and ErrRefused while an access email is being delivered.
+	UpdateAccountIdentity(ctx context.Context, actor domain.Actor, userID string, identity domain.AccountIdentity) error
 	CreateOrganization(context.Context, domain.Actor, domain.Organization) (domain.Organization, error)
 	SetOrganizationStatus(context.Context, domain.Actor, string, domain.Status) (domain.Organization, error)
 	SetOrganizationMembership(context.Context, domain.Actor, domain.MembershipChange) (domain.OrganizationMembership, error)

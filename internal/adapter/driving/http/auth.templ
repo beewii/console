@@ -63,6 +63,9 @@ templ signInMain(state signInState) {
 				}
 			</div>
 		}
+		if state.PrivacyNoticeURL != "" {
+			<p class="mt-6 text-xs text-muted-foreground"><a href={ templ.SafeURL(state.PrivacyNoticeURL) } target="_blank" rel="noopener noreferrer" class="underline underline-offset-4">{ t(ctx, "sign_in.privacy_notice") }<span class="sr-only">{ t(ctx, "common.new_tab") }</span></a></p>
+		}
 	}
 }
 

@@ -86,6 +86,10 @@ type settingsState struct {
 	Field    string
 	Notice   string
 	Writable bool
+	// ContactsWritable follows the member resource.
+	ContactsWritable bool
+	ContactError     string
+	ContactForm      contactForm
 }
 
 func (h *handler) renderSettings(w http.ResponseWriter, r *http.Request, status int, state settingsState) {
@@ -100,7 +104,7 @@ func (h *handler) adminSettings(w http.ResponseWriter, r *http.Request) {
 		h.tenancyFailure(w, r, "read tenant settings", err)
 		return
 	}
-	h.renderSettings(w, r, http.StatusOK, settingsState{Settings: settings, Record: settings.Record, Notice: r.URL.Query().Get("notice"), Writable: h.localResource("tenant")})
+	h.renderSettings(w, r, http.StatusOK, settingsState{Settings: settings, Record: settings.Record, Notice: r.URL.Query().Get("notice"), Writable: h.localResource("tenant"), ContactsWritable: h.localResource("member")})
 }
 
 func (h *handler) adminUpdateRecord(w http.ResponseWriter, r *http.Request) {
@@ -122,10 +126,57 @@ func (h *handler) adminUpdateRecord(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		typed.Reference = settings.Record.Reference
-		h.renderSettings(w, r, http.StatusBadRequest, settingsState{Settings: settings, Record: typed, Error: recordFieldMessage(r.Context(), validation.Field), Field: validation.Field, Writable: true})
+		h.renderSettings(w, r, http.StatusBadRequest, settingsState{Settings: settings, Record: typed, Error: recordFieldMessage(r.Context(), validation.Field), Field: validation.Field, Writable: true, ContactsWritable: h.localResource("member")})
 	default:
 		h.tenancyFailure(w, r, "update tenant record", err)
 	}
+}
+
+// finishContactChange answers one change to the tenant's contacts: back to the page
+// with a notice, or the page again with the refusal and what was typed.
+func (h *handler) finishContactChange(w http.ResponseWriter, r *http.Request, err error, form contactForm) {
+	if err == nil {
+		http.Redirect(w, r, "/admin/settings?notice=contact-saved", http.StatusSeeOther)
+		return
+	}
+	ctx := r.Context()
+	var validation *tenantdomain.ValidationError
+	status, message := 0, ""
+	switch {
+	case errors.As(err, &validation):
+		status, message = http.StatusBadRequest, contactFieldMessage(ctx, validation.Field)
+	case errors.Is(err, tenantdomain.ErrConflict):
+		status, message = http.StatusConflict, t(ctx, "contact.address_taken")
+	}
+	if message == "" {
+		h.tenancyFailure(w, r, "change tenant contact", err)
+		return
+	}
+	settings, readErr := h.tenancy.TenantSettings(ctx, actorFromRequest(r))
+	if readErr != nil {
+		h.tenancyFailure(w, r, "read tenant settings", readErr)
+		return
+	}
+	h.renderSettings(w, r, status, settingsState{Settings: settings, Record: settings.Record, Writable: h.localResource("tenant"), ContactsWritable: true, ContactError: message, ContactForm: form})
+}
+
+func (h *handler) adminAddContact(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse tenant contact", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	form := contactForm{Kind: "contact", Email: r.PostFormValue("email"), DisplayName: r.PostFormValue("display_name"), Functions: r.PostForm["function"]}
+	err := h.tenancy.DesignateContact(r.Context(), actorFromRequest(r), tenantdomain.NewContact{Email: form.Email, DisplayName: form.DisplayName, Functions: form.Functions})
+	h.finishContactChange(w, r, err, form)
+}
+
+func (h *handler) adminSetContactFunctions(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse tenant contact", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	err := h.tenancy.SetContactFunctions(r.Context(), actorFromRequest(r), r.PathValue("userID"), r.PostForm["function"])
+	h.finishContactChange(w, r, err, contactForm{})
 }
 
 type peopleRow struct {
@@ -244,16 +295,54 @@ type personState struct {
 	Notice        string
 	ShowActivity  bool
 	ShowOrgAccess bool
+	// The identity form holds what was typed after a refusal.
+	IdentityName, IdentityEmail, IdentityError string
 }
 
 func (h *handler) adminAccount(w http.ResponseWriter, r *http.Request) {
+	h.renderPerson(w, r, http.StatusOK, nil)
+}
+
+// adminUpdateIdentity changes another person's name and address. A refusal shows
+// the page again with what was typed.
+func (h *handler) adminUpdateIdentity(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse account identity", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	ctx := r.Context()
+	userID, displayName, email := r.PathValue("userID"), r.PostFormValue("display_name"), r.PostFormValue("email")
+	err := h.tenancy.UpdateAccountIdentity(ctx, actorFromRequest(r), userID, tenantdomain.AccountIdentity{DisplayName: displayName, Email: email})
+	var validation *tenantdomain.ValidationError
+	status, message := 0, ""
+	switch {
+	case err == nil:
+		http.Redirect(w, r, "/admin/accounts/"+url.PathEscape(userID)+"?notice=identity-saved", http.StatusSeeOther)
+		return
+	case errors.As(err, &validation):
+		status, message = http.StatusBadRequest, contactFieldMessage(ctx, validation.Field)
+	case errors.Is(err, tenantdomain.ErrConflict):
+		status, message = http.StatusConflict, t(ctx, "contact.address_taken")
+	}
+	if message == "" {
+		h.tenancyFailure(w, r, "update account identity", err)
+		return
+	}
+	h.renderPerson(w, r, status, func(state *personState) {
+		state.IdentityName, state.IdentityEmail, state.IdentityError = displayName, email, message
+	})
+}
+
+// renderPerson reads a person's page. adjust, when set, changes the state just
+// before rendering.
+func (h *handler) renderPerson(w http.ResponseWriter, r *http.Request, status int, adjust func(*personState)) {
 	actor := actorFromRequest(r)
 	account, err := h.tenancy.Account(r.Context(), actor, r.PathValue("userID"))
 	if err != nil {
 		h.tenancyFailure(w, r, "read account", err)
 		return
 	}
-	state := personState{Account: account, Writable: h.localResource("member"), Self: account.UserID == actor.UserID, Notice: r.URL.Query().Get("notice")}
+	state := personState{Account: account, Writable: h.localResource("member"), Self: account.UserID == actor.UserID, Notice: r.URL.Query().Get("notice"), IdentityName: account.DisplayName, IdentityEmail: account.Email}
 	state.CanResend = state.Writable && tenantdomain.CanRequeueAccessEmail(account)
 	if state.Teams, err = h.tenancy.ListAccountTeams(r.Context(), actor, account.UserID); err != nil {
 		h.tenancyFailure(w, r, "list account teams", err)
@@ -295,7 +384,10 @@ func (h *handler) adminAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	name := accountName(account)
 	shell := h.userShell(r, "people", name, ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.people"), Href: "/admin/accounts"}, ui.Crumb{Label: name})
-	h.renderUser(w, r, http.StatusOK, shell, personMain(state))
+	if adjust != nil {
+		adjust(&state)
+	}
+	h.renderUser(w, r, status, shell, personMain(state))
 }
 
 func (h *handler) adminRequeueAccessEmail(w http.ResponseWriter, r *http.Request) {

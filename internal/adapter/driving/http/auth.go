@@ -68,6 +68,9 @@ type tenancyResolver interface {
 
 	TenantSettings(context.Context, tenantdomain.Actor) (tenantdomain.Settings, error)
 	UpdateTenantRecord(context.Context, tenantdomain.Actor, tenantdomain.Record) error
+	DesignateContact(context.Context, tenantdomain.Actor, tenantdomain.NewContact) error
+	SetContactFunctions(context.Context, tenantdomain.Actor, string, []string) error
+	UpdateAccountIdentity(context.Context, tenantdomain.Actor, string, tenantdomain.AccountIdentity) error
 	ListTenantOrganizations(context.Context, tenantdomain.Actor) ([]tenantdomain.Organization, error)
 	ListTenantAccounts(context.Context, tenantdomain.Actor) ([]tenantdomain.Account, error)
 	ListAuditEvents(context.Context, tenantdomain.Actor, int) ([]tenantdomain.Event, error)
@@ -97,8 +100,9 @@ type tenantAccountCreator interface {
 }
 
 type signInState struct {
-	Providers []authdomain.Provider
-	Error     string
+	Providers        []authdomain.Provider
+	Error            string
+	PrivacyNoticeURL string
 }
 
 func tenantFromRequest(r *http.Request) tenantdomain.Tenant {
@@ -352,7 +356,7 @@ func (h *handler) selectTenant(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) renderSignIn(w http.ResponseWriter, r *http.Request, status int, message string) {
-	state := signInState{Providers: h.auth.Providers(), Error: message}
+	state := signInState{Providers: h.auth.Providers(), Error: message, PrivacyNoticeURL: h.privacyNoticeURL}
 	h.renderPageOrFragment(w, r, status, signInPage(state), signInMain(state))
 }
 

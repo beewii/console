@@ -280,7 +280,7 @@ The user shell runs on tenant hosts and calls the tenant a workspace:
 | `/admin/access` | tenant owner | people by organizations matrix |
 | `/admin/audit` | tenant owner | activity in sentences, filtered by kind and person |
 | `/admin/applications` | tenant owner | applications and their settings links per organization |
-| `/admin/settings` | tenant owner | the tenant's record: edit its name, legal name, country and registration number; read its reference, address and domains |
+| `/admin/settings` | tenant owner | the tenant's record: edit its name, legal name, country and registration number; read its reference, address and domains; manage contacts |
 | `/o/{slug}/overview`, `/members`, `/members/{userID}`, `/members/new`, `/teams`, `/activity` | organization owner or admin | organization pages; add member by exact address |
 | `/account/access`, `/account` | everyone | why each organization and application is open; profile |
 | `/search?q=` | everyone | people the viewer manages, for the Ctrl K dialog |
@@ -293,10 +293,24 @@ the record form (`/platform/tenants/{id}/edit`), Create tenant
 a tenant requires typing its slug. Both shells are sidebar layouts collapsible
 with Ctrl B; Ctrl K opens search.
 
-The access email of an account that never signed in can be sent again from
-the person page or, for the first owner, from the tenant page. A resend is not
-written to the tenant audit, whose account events are published to the
-applications as member changes.
+The access email of an account that never signed in can be sent again from the person
+page or, for a contact, from the tenant's Contacts tab. A resend is not written to the
+tenant audit, whose account events are published to the applications as member
+changes.
+
+A tenant's contacts are every owner and each account designated under a closed list of
+functions (`administrative`, `technical`, `security`, `privacy`). The Contacts tab,
+`/platform/tenants/{id}/contacts`, is the one platform page that names people; each
+opening is recorded with the read, and an act on any other account answers 404. From it
+the administrator adds a contact or an owner, which recovers a tenant with none, changes
+functions, suspends a contact except the last active owner, and resends the access
+email. They correct an address only until that person signs in. Replacing someone who
+has signed in takes adding an owner and suspending the old one. Their own address is
+refused. These forms follow the `member` resource. Each act enters the tenant journal
+under `urn:console:actor:platform`, and owners who have signed in receive a notice with
+no detail. A tenant owner manages contacts in `/admin/settings`, and changes another
+person's name and address on their page, never their own; a new address removes that
+person's access until they sign in with it.
 
 Each tenant has a record, whichever path created it: a generated, immutable
 reference such as `BW-2026-00042`, the name, and optional legal name, country,
@@ -336,8 +350,8 @@ other platform pages reuse the last read for up to 30 seconds; an unreachable
 application raises a banner on every platform page.
 
 A tenant's page, `/platform/tenants/{tenantID}`, shows its identity, domains,
-lifecycle (created, provisioned, observed, invited), provisioning per
-application, and platform activity. It never shows members, counts,
+lifecycle (created, provisioned, observed, invited), contacts on their own tab,
+provisioning per application, and platform activity. It never shows other members,
 organizations, quotas, or content. The core still reads
 `CONSOLE_APP_<ID>_SUPPORT_READS` for a future support mode, but no page
 renders them.
@@ -512,6 +526,7 @@ Important variables:
 | `CONSOLE_SMTP_ADDRESS` | `localhost:1025` |
 | `CONSOLE_WORKER_MAX_ATTEMPTS` | `5` |
 | `CONSOLE_ACCESS_EMAIL_RETENTION` | `720h` |
+| `CONSOLE_PRIVACY_NOTICE_URL` | empty; an `https` URL shown at sign-in and in every email |
 | `CONSOLE_ORPHAN_PRINCIPAL_RETENTION` | `720h` |
 | `CONSOLE_APPS` | empty; declared application IDs, see `.env.dist` |
 | `CONSOLE_APPSYNC_TIMEOUT` | `10s`; one second through one minute |

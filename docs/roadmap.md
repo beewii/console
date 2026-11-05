@@ -360,6 +360,24 @@ wrote the first owner's address blind. The inventory it comes from is in
   available while an application keeps it reserved; the limit noted in slice 2
   stands.
 
+## Slice 10: tenant contacts
+
+Status: step 2 of [Tenant record, contacts and owners](tenants.md), implemented on
+branch `feat/tenant-corrections`.
+
+- Outcome: the operator sees and corrects a tenant's contacts and recovers a tenant
+  with no owner, and the customer is told. A tenant owner manages contacts in
+  `/admin/settings`, and another person's name and address on their page.
+- A sign-in stamps only the tenant it entered, in `HandoffStore.Complete` and
+  `SessionStore.SelectTenant`. "Never signed in" now means it, and it decides what
+  the operator may correct. Dates written before this fix over-report sign-ins,
+  which fails safe: a correction is refused and replacement applies.
+- Migration `000024_tenant_contacts`: `tenant_contacts` under forced row security,
+  removed by cascade with its account; the outbox message type
+  `tenant_notice.send.v1`; contact facts stay out of publication; more acts allowed
+  in `record_platform_tenancy_event`.
+- `CONSOLE_PRIVACY_NOTICE_URL` appears at sign-in and in every email.
+
 ## Deviations from repository rules (to document when implemented)
 
 1. The console reads the application list dynamically (`CONSOLE_APP_<ID>_*`);

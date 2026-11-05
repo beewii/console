@@ -22,8 +22,11 @@ import (
 
 type Config struct {
 	Address, From, Username, Password, BaseURL string
-	StartTLS                                   bool
-	Timeout                                    time.Duration
+	// PrivacyNoticeURL is added to every message when set: the person may not
+	// have seen it at sign-in yet.
+	PrivacyNoticeURL string
+	StartTLS         bool
+	Timeout          time.Duration
 	// Printer formats the subject and body in the deployment's default
 	// language. It is required: New panics without it.
 	Printer *message.Printer
@@ -123,10 +126,18 @@ func (s *Sender) accessMessage(message domain.Message) (string, error) {
 	if messageIDHost == "" {
 		messageIDHost = "localhost"
 	}
-	subject := mime.QEncoding.Encode("utf-8", s.config.Printer.Sprintf("email.access.subject", message.TenantName))
+	subjectKey, bodyKey := "email.access.subject", "email.access.body"
+	if message.Type == domain.NoticeType {
+		subjectKey, bodyKey = "email.notice.subject", "email.notice.body"
+	}
+	subject := mime.QEncoding.Encode("utf-8", s.config.Printer.Sprintf(subjectKey, message.TenantName))
+	body := s.config.Printer.Sprintf(bodyKey, message.TenantName) + "\r\n" + link + "\r\n"
+	if s.config.PrivacyNoticeURL != "" {
+		body += "\r\n" + s.config.Printer.Sprintf("email.privacy_notice", s.config.PrivacyNoticeURL) + "\r\n"
+	}
 	var text strings.Builder
 	encoder := quotedprintable.NewWriter(&text)
-	if _, err := encoder.Write([]byte(s.config.Printer.Sprintf("email.access.body", message.TenantName) + "\r\n" + link + "\r\n")); err != nil {
+	if _, err := encoder.Write([]byte(body)); err != nil {
 		return "", fmt.Errorf("encode SMTP body: %w", err)
 	}
 	if err := encoder.Close(); err != nil {

@@ -67,10 +67,28 @@ func (fakePlatform) AddressAvailable(_ context.Context, _ platformdomain.Actor, 
 	}
 	return slug != "demo", nil
 }
-func (fakePlatform) InitialEmail(context.Context, platformdomain.Actor, string) (platformdomain.InitialEmail, error) {
-	return platformdomain.InitialEmail{UserID: httpUserID, Status: "failed", AccountActive: true}, nil
+func (fakePlatform) Contacts(context.Context, platformdomain.Actor, string) ([]platformdomain.Contact, error) {
+	return []platformdomain.Contact{
+		{UserID: httpUserID, Email: "owner@example.test", DisplayName: "Ada Owner", Owner: true, Status: platformdomain.StatusActive, AccessEmail: "failed"},
+		{UserID: "00000000-0000-0000-0000-000000000777", Email: "dpo@example.test", Functions: []string{platformdomain.ContactPrivacy}, Status: platformdomain.StatusActive, SignedIn: true, AccessEmail: "sent"},
+	}, nil
 }
-func (fakePlatform) RequeueInitialEmail(context.Context, platformdomain.Actor, string) error {
+func (fakePlatform) AddContact(context.Context, platformdomain.Actor, string, platformdomain.NewContact) error {
+	return nil
+}
+func (fakePlatform) AddOwner(context.Context, platformdomain.Actor, string, platformdomain.NewContact) error {
+	return nil
+}
+func (fakePlatform) SetContactFunctions(context.Context, platformdomain.Actor, string, string, []string) error {
+	return nil
+}
+func (fakePlatform) CorrectContact(context.Context, platformdomain.Actor, string, string, string, string) error {
+	return nil
+}
+func (fakePlatform) SetContactStatus(context.Context, platformdomain.Actor, string, string, platformdomain.Status) error {
+	return nil
+}
+func (fakePlatform) RequeueContactEmail(context.Context, platformdomain.Actor, string, string) error {
 	return nil
 }
 
@@ -160,6 +178,10 @@ func (f *fakeAuth) SignOutHost(context.Context, string, string, string) (string,
 type fakeTenancy struct {
 	record              tenantdomain.Record
 	recordErr           error
+	contact             tenantdomain.NewContact
+	contactUser         string
+	identity            tenantdomain.AccountIdentity
+	contactErr          error
 	tenants             map[string]tenantdomain.Tenant
 	organizations       []tenantdomain.Organization
 	resolveOrganization tenantdomain.Organization
@@ -329,11 +351,27 @@ func (f *fakeTenancy) TenantSettings(_ context.Context, actor tenantdomain.Actor
 		Tenant:  tenantdomain.Tenant{ID: httpTenantID, Slug: "demo", Name: "Demo", Status: tenantdomain.StatusActive},
 		Record:  tenantdomain.Record{Reference: "BW-2026-00001", Name: "Demo", LegalName: "Demo SAS", Country: "FR"},
 		Domains: []tenantdomain.TenantDomain{{TenantID: httpTenantID, Hostname: "demo.localhost", Status: tenantdomain.StatusActive}},
+		Contacts: []tenantdomain.Contact{
+			{UserID: httpUserID, Email: "owner@example.test", DisplayName: "Ada Owner", TenantRole: tenantdomain.TenantRoleOwner, Status: tenantdomain.StatusActive},
+			{UserID: "00000000-0000-0000-0000-000000000777", Email: "dpo@example.test", TenantRole: tenantdomain.TenantRoleMember, Functions: []string{tenantdomain.ContactPrivacy}, Status: tenantdomain.StatusActive},
+		},
 	}, nil
 }
 func (f *fakeTenancy) UpdateTenantRecord(_ context.Context, actor tenantdomain.Actor, record tenantdomain.Record) error {
 	f.gotActor, f.record = actor, record
 	return f.recordErr
+}
+func (f *fakeTenancy) DesignateContact(_ context.Context, actor tenantdomain.Actor, contact tenantdomain.NewContact) error {
+	f.gotActor, f.contact = actor, contact
+	return f.contactErr
+}
+func (f *fakeTenancy) SetContactFunctions(_ context.Context, actor tenantdomain.Actor, userID string, functions []string) error {
+	f.gotActor, f.contactUser, f.contact.Functions = actor, userID, functions
+	return f.contactErr
+}
+func (f *fakeTenancy) UpdateAccountIdentity(_ context.Context, actor tenantdomain.Actor, userID string, identity tenantdomain.AccountIdentity) error {
+	f.gotActor, f.contactUser, f.identity = actor, userID, identity
+	return f.contactErr
 }
 func (f *fakeTenancy) SetOwnLocale(_ context.Context, actor tenantdomain.Actor, locale string) error {
 	f.gotActor, f.writes = actor, f.writes+1

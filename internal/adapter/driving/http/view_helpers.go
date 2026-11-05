@@ -53,6 +53,15 @@ func signInLabel(account tenantdomain.Account) string {
 	return "invited"
 }
 
+// peopleStateLabel names a person's state in the directory: a suspended person
+// reads as suspended, whatever they did before.
+func peopleStateLabel(account tenantdomain.Account) string {
+	if account.Status == tenantdomain.StatusSuspended {
+		return string(account.Status)
+	}
+	return signInLabel(account)
+}
+
 func workspaceRole(ctx context.Context, role tenantdomain.TenantRole) string {
 	if role == tenantdomain.TenantRoleOwner {
 		return t(ctx, "workspace_role.owner")
@@ -180,8 +189,11 @@ func tenantsHref(view, query string, page int) string {
 }
 
 func tenantTabHref(tenantID, tab string) string {
-	if tab == "" {
+	switch tab {
+	case "":
 		return "/platform/tenants/" + tenantID
+	case "contacts":
+		return "/platform/tenants/" + tenantID + "/contacts"
 	}
 	return "/platform/tenants/" + tenantID + "?tab=" + url.QueryEscape(tab)
 }
@@ -219,3 +231,12 @@ func bindingNames(bindings []appsyncdomain.Binding) string {
 // regexpQuote escapes a slug for an HTML pattern attribute. Slugs hold only
 // letters, digits, and hyphens, of which only the hyphen needs care.
 func regexpQuote(value string) string { return regexp.QuoteMeta(value) }
+
+// contactFunctionNames lists a contact's functions as one line of text.
+func contactFunctionNames(ctx context.Context, functions []string) string {
+	names := make([]string, 0, len(functions))
+	for _, function := range functions {
+		names = append(names, t(ctx, "contact.function."+function))
+	}
+	return strings.Join(names, ", ")
+}

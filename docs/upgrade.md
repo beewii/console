@@ -1,10 +1,10 @@
 # Tenant feature: product inventory, GDPR and slicing
 
 Status: proposal, 2026-11-02. [Tenant record, contacts and owners](tenants.md)
-replaces slice 9 below and reverses decision C: the record of its step 1 is
-implemented on branch `feat/tenant-corrections`, and the blind correction this page
-describes was removed. Nothing else here is implemented. The decisions below are
-recommendations until they are settled.
+replaces slices 9 and 10 below and part of slice 13, and reverses decision C and
+filter 4. Its steps 1 and 2 are implemented on branch `feat/tenant-corrections`, and
+the blind correction this page once described is gone. Nothing else here is
+implemented. The other decisions are recommendations until they are settled.
 Approved slices move to [Roadmap](roadmap.md), and a settled decision that changes
 an invariant amends [Vision](vision.md).
 
@@ -74,8 +74,9 @@ Line numbers are as of the date above.
    console.
 3. **Resource ownership.** Every write goes through `requireConsoleWrites`. In
    `managed` mode, the higher control plane writes.
-4. **Shell separation.** The administrator shell shows no member, count or
-   organization.
+4. **Shell separation.** The administrator shell shows no organization and names
+   only owners and designated contacts, on one recorded tab. This reverses the first
+   version of this filter, which allowed no person at all.
 
 ### GDPR qualification (assumption to validate, see decision A)
 
@@ -156,7 +157,7 @@ This act is a takeover power, to be stated openly:
 | R2 | P0 | Per-tenant export | First `provision export --tenant <id>` for the operator. Then, as P1, self-service download for the owner through a job (`docs/background-jobs.md`): the platform administrator must not see members. Art. 28.3.g |
 | R3 | P0 | Erasure propagated to applications | See decision B. Art. 17, 19 and 28.3.g |
 | R7 | P0 | Automatic retention in standalone | The worker runs `prune_change_history`, as in managed mode. Art. 5.1.e |
-| R1 | P1 | Minimal customer record | Legal name, country, privacy contact, security contact, opaque contract reference. Role addresses recommended. Never sent to applications, events or logs. Purged with the tenant. Art. 30.2.a and 33.2. See decision D |
+| R1 | P1 | Minimal customer record | Replaced by steps 1 and 2 of [tenants.md](tenants.md): a record that reaches no application, and contacts who are accounts of the tenant |
 | R4 | P1 | Link to the privacy notice | `CONSOLE_PRIVACY_NOTICE_URL` for the operator, a URL per tenant for the customer. Shown at sign-in and in the access email, the first communication to pre-provisioned people. Art. 13 and 14.3.b |
 | R5 | P1 | Platform acts visible to the customer | Copied into `tenancy_events` with a URI actor (`urn:console:actor:platform`), without the administrator's identity. Today `/admin/audit` reads the tenant journal only. Art. 28.3.h |
 | R8 | P1 | Per-tenant application activation | No activation, no write. Deactivation suspends, with the existing machinery. Opt-in for new tenants, everything stays active for existing ones. This is not billing. Art. 5.1.c, 25.2 and 28.2 |
@@ -178,8 +179,8 @@ This act is a takeover power, to be stated openly:
   (`vision.md:101-104`).
 - **Per-tenant SSO or identity provider**: non-goal (`vision.md:95`). If the need
   arises, it needs its own vision review.
-- **Member list for the platform administrator**: contrary to the administrator
-  shell.
+- **Full member list for the platform administrator**: the operator is a processor
+  for members who are not contacts, so it sees contacts only.
 - **Free-text notes on a tenant**: a free field ends up holding personal data
   (Art. 5.1.c). A closed list and an opaque reference are enough.
 - **Per-tenant retention, per-tenant residency, branding, tags, clone, merge**:
@@ -209,9 +210,10 @@ invariant.** Recommendation: yes.
   directly from the application and transmit the digest or a waiver. To design
   with `app-covenant` before estimating slice 12.
 
-**C. Owner visibility in the administrator shell.** Recommendation: keep the
-invariant. O1 and O2 write blind, O3 exposes a state, R1 provides a contact that
-is not an account. A small amendment to `vision.md` allows the state.
+**C. Owner visibility in the administrator shell.** Reversed by
+[Tenant record, contacts and owners](tenants.md). Writing blind left the operator
+unable to follow a customer or recover a tenant. Contacts are now accounts the
+operator reads, under legitimate interest, each read recorded.
 
 **D. Where the customer record lives.** Recommendation: in the console in
 standalone, never in managed. If a CRM is already authoritative, keep only the
@@ -231,43 +233,19 @@ continues [Roadmap](roadmap.md).
 
 | Slice | Content | Outcome | Days |
 |---|---|---|---|
-| 9 Correct a tenant | T1, O1, O3, address defect | Removes the reported blocker, with no new personal data | 3-4 |
-| 10 Owner recovery | O2, start of R5 and E1 | No more orphan tenants | 2-3 |
+| 9 Tenant record | Step 1 of [tenants.md](tenants.md) | Implemented | 3-4 |
+| 10 Contacts and owner recovery | Step 2 of [tenants.md](tenants.md) | Implemented | 6-7 |
 | 11 Standalone offboarding | T4, R2 in the CLI, R7 | A tenant is deleted without SQL, with proof | 4-5 |
 | 12 Application erasure | R3, per decision B | End of contract reaches the applications | to estimate |
-| 13 Customer record and information | R1, R4, end of R5, self-service R2 | Contacts, notice, visible journal | 4-5 |
+| 13 Customer information | Self-service R2, what remains of R4 and R5 | Self-service export, what steps 1 and 2 left out | to estimate |
 | 14 Per-application activation | R8 | Data only goes to the applications in use | 3-4 |
 | 15 Explained suspension | T3, T4 cancellation, end of E1 | Customer informed, reversible grace period | 2 |
 | 16 Addresses | D1, D3, T2 | Domains and slug can be changed | 4-5 |
 | Later | E3, R6, O4, D2, E2 | As needed | - |
 
-### Slice 9 in detail
+### Slices 9 and 10 in detail
 
-- **Domain:** `UpdateTenant` and owner correction in `internal/core/platform`,
-  reusing `NormalizeCreate` for the name and email rules.
-- **Write:** `LockLifecycleWrites` and `RequireLiveResource` as in
-  `SetTenantStatus` (`persistence/platform_store.go:178`), with no effect when
-  nothing changes.
-- **Publication:** the publication trigger already covers `tenant.updated` for
-  `platform_events`. Migration `000022` keeps `tenant.owner_corrected` out of it.
-  For owner correction, reuse the behavior of `EnsureUser`
-  (`persistence/user_store.go:171`), which unlinks the principal when the email
-  changes.
-- **HTTP:**
-  - `GET /platform/tenants/{id}/edit`, `POST /platform/tenants/{id}/name` and
-    `POST /platform/tenants/{id}/owner`;
-  - on the tenant side, `GET`/`POST /admin/settings` with a new `manage_tenant`
-    permission;
-  - all these writes go through `requireConsoleWrites`. Check that the catalogue
-    addition stays compatible with the `console-v1` profile.
-- **Owner signal:** replace the outbox join in `platformTenantSelect` with a
-  narrow function that returns a state only, and revisit `Readiness` and
-  `lifecycle` in `http/platform.go`.
-- **Address:** `AddressTaken` also reads the hostnames of `app_tenant_sync`.
-  `tenant_domain_history` holds tenant IDs only, so it cannot help here.
-- **i18n and documentation:** keys in `en.json` and every catalogue, then
-  `README.md`, `internal/core/platform/doc.go`, `docs/vision.md` (decision C) and
-  `docs/roadmap.md`.
+See [Tenant record, contacts and owners](tenants.md).
 
 ### To check before slice 11
 

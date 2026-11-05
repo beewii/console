@@ -106,6 +106,8 @@ func (s *UserStore) ResolvePrincipal(ctx context.Context, claims domain.Claims, 
 	return principal, accesses, nil
 }
 
+// RecordPrincipalSignIn stamps the person and the identity they used. Which tenant
+// they entered is known later: see stampAccountSignIn.
 func (s *UserStore) RecordPrincipalSignIn(ctx context.Context, principalID, issuer, subject string, at time.Time) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -124,18 +126,6 @@ func (s *UserStore) RecordPrincipalSignIn(ctx context.Context, principalID, issu
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit principal sign-in stamp: %w", err)
-	}
-	accesses, err := s.ListPrincipalTenants(ctx, principalID)
-	if err != nil {
-		return err
-	}
-	for _, access := range accesses {
-		if err := withTenant(ctx, s.pool, access.TenantID, func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, `UPDATE users SET first_login_at = COALESCE(first_login_at, $3), last_login_at = $3 WHERE tenant_id = $1 AND id = $2`, access.TenantID, access.UserID, at)
-			return err
-		}); err != nil {
-			return fmt.Errorf("stamp tenant account sign-in: %w", err)
-		}
 	}
 	return nil
 }

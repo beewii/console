@@ -28,9 +28,22 @@ type Store interface {
 	// domain the hostname, or an application still reserves the slug through a
 	// hostname it received.
 	AddressTaken(ctx context.Context, slug, hostname string) (bool, error)
-	// InitialEmail reads the first owner's account and access email state.
-	InitialEmail(ctx context.Context, tenantID string) (domain.InitialEmail, error)
-	// RequeueInitialEmail queues the first owner's access email again when
-	// domain.InitialEmail.CanRequeue allows it, else returns ErrRefused.
-	RequeueInitialEmail(ctx context.Context, actor domain.Actor, tenantID string) error
+	// Contacts reads a tenant's contacts and records the read under the actor in
+	// one transaction, or returns domain.ErrNotFound. A read that cannot be
+	// recorded returns nothing.
+	Contacts(ctx context.Context, actor domain.Actor, tenantID string) ([]domain.Contact, error)
+	// Each act below locks the tenant's owners, writes its audit records in one
+	// transaction, and queues a notice to the owners unless nothing changed. It
+	// returns ErrNotFound for an account that is not a contact, ErrConflict when
+	// another account holds an address, ErrOwnAddress for the actor's own address,
+	// ErrLastOwner for the last active owner, and ErrRefused when the state of the
+	// tenant or the contact does not allow it.
+	AddContact(ctx context.Context, actor domain.Actor, tenantID string, contact domain.NewContact) error
+	AddOwner(ctx context.Context, actor domain.Actor, tenantID string, contact domain.NewContact) error
+	SetContactFunctions(ctx context.Context, actor domain.Actor, tenantID, userID string, functions []string) error
+	CorrectContact(ctx context.Context, actor domain.Actor, tenantID, userID, email, displayName string) error
+	SetContactStatus(ctx context.Context, actor domain.Actor, tenantID, userID string, status domain.Status) error
+	// RequeueContactEmail queues the access email again when domain.Contact.CanResend
+	// allows it. It tells no owner and writes no tenant journal record.
+	RequeueContactEmail(ctx context.Context, actor domain.Actor, tenantID, userID string) error
 }

@@ -84,7 +84,7 @@ func accessEmailWorker(ctx context.Context, cfg config.Config, logger *slog.Logg
 	if !ok {
 		return fmt.Errorf("default locale %q is not supported", cfg.DefaultLocale)
 	}
-	sender := smtpadapter.New(smtpadapter.Config{Address: cfg.SMTPAddress, From: cfg.SMTPFrom, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, StartTLS: cfg.SMTPStartTLS, BaseURL: cfg.BaseURL, Timeout: 15 * time.Second, Printer: locales.Printer(locale)})
+	sender := smtpadapter.New(smtpadapter.Config{Address: cfg.SMTPAddress, From: cfg.SMTPFrom, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword, StartTLS: cfg.SMTPStartTLS, BaseURL: cfg.BaseURL, PrivacyNoticeURL: cfg.PrivacyNoticeURL, Timeout: 15 * time.Second, Printer: locales.Printer(locale)})
 	worker, err := mailservice.New(persistence.NewAccessEmailStore(pool), sender, logger, cfg.WorkerPollInterval, cfg.WorkerLease, cfg.WorkerMaxAttempts, cfg.AccessEmailRetention, cfg.OrphanPrincipalRetention)
 	if err != nil {
 		return err

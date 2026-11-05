@@ -90,6 +90,18 @@ func (f *fakeTenancyStore) TenantRecord(context.Context, string) (tenantdomain.R
 func (f *fakeTenancyStore) ListTenantDomains(context.Context, string) ([]tenantdomain.TenantDomain, error) {
 	return nil, nil
 }
+func (f *fakeTenancyStore) ListContacts(context.Context, string) ([]tenantdomain.Contact, error) {
+	return nil, nil
+}
+func (f *fakeTenancyStore) DesignateContact(context.Context, tenantdomain.Actor, tenantdomain.NewContact) error {
+	return nil
+}
+func (f *fakeTenancyStore) SetContactFunctions(context.Context, tenantdomain.Actor, string, []string) error {
+	return nil
+}
+func (f *fakeTenancyStore) UpdateAccountIdentity(context.Context, tenantdomain.Actor, string, tenantdomain.AccountIdentity) error {
+	return nil
+}
 func (f *fakeTenancyStore) UpdateTenantRecord(context.Context, tenantdomain.Actor, tenantdomain.Record) error {
 	return nil
 }

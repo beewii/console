@@ -2,7 +2,6 @@ package persistence
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -70,16 +69,6 @@ func (s *PlatformStore) AddressTaken(ctx context.Context, slug, hostname string)
 	return taken, nil
 }
 
-// initialEmailSelect reads the tenant's first account, the owner the platform
-// created it with, and the state of its access email. It runs inside the
-// tenant's row security context, which users require.
-const initialEmailSelect = `
-		SELECT u.id, COALESCE(q.status, 'not_queued'), u.disabled_at IS NULL AND u.deleted_at IS NULL, u.first_login_at IS NOT NULL
-		FROM users u LEFT JOIN access_email_outbox q
-		  ON q.tenant_id = u.tenant_id AND q.user_id = u.id AND q.message_type = 'access_email.send.v1'
-		WHERE u.tenant_id = $1
-		ORDER BY u.created_at, u.id LIMIT 1`
-
 // withTenantContext runs operation in a transaction scoped to one tenant, as
 // CreateTenant does for the rows it writes.
 func (s *PlatformStore) withTenantContext(ctx context.Context, tenantID string, operation func(pgx.Tx) error) error {
@@ -95,49 +84,4 @@ func (s *PlatformStore) withTenantContext(ctx context.Context, tenantID string, 
 		return err
 	}
 	return tx.Commit(ctx)
-}
-
-func scanInitialEmail(row pgx.Row) (platformdomain.InitialEmail, error) {
-	var email platformdomain.InitialEmail
-	err := row.Scan(&email.UserID, &email.Status, &email.AccountActive, &email.SignedIn)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return platformdomain.InitialEmail{}, platformdomain.ErrNotFound
-	}
-	return email, err
-}
-
-func (s *PlatformStore) InitialEmail(ctx context.Context, tenantID string) (platformdomain.InitialEmail, error) {
-	var email platformdomain.InitialEmail
-	err := s.withTenantContext(ctx, tenantID, func(tx pgx.Tx) error {
-		var err error
-		email, err = scanInitialEmail(tx.QueryRow(ctx, initialEmailSelect, tenantID))
-		return err
-	})
-	if err != nil && !errors.Is(err, platformdomain.ErrNotFound) {
-		return platformdomain.InitialEmail{}, fmt.Errorf("read initial account: %w", err)
-	}
-	return email, err
-}
-
-// RequeueInitialEmail resets the first owner's access email after locking
-// their account, under the same condition as the tenant console's resend.
-func (s *PlatformStore) RequeueInitialEmail(ctx context.Context, actor platformdomain.Actor, tenantID string) error {
-	err := s.withTenantContext(ctx, tenantID, func(tx pgx.Tx) error {
-		email, err := scanInitialEmail(tx.QueryRow(ctx, initialEmailSelect+` FOR UPDATE OF u`, tenantID))
-		if err != nil {
-			return err
-		}
-		if !email.CanRequeue() {
-			return platformdomain.ErrRefused
-		}
-		requeued, err := requeueAccessEmail(ctx, tx, tenantID, email.UserID)
-		if err == nil && !requeued {
-			return platformdomain.ErrRefused
-		}
-		return err
-	})
-	if err != nil && !errors.Is(err, platformdomain.ErrNotFound) && !errors.Is(err, platformdomain.ErrRefused) {
-		return fmt.Errorf("requeue initial access email: %w", err)
-	}
-	return err
 }

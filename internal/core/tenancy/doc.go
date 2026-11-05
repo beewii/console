@@ -25,6 +25,13 @@
 // domains, which every application host depends on, nor the tenant's status, and
 // it never reads the operator's external reference.
 //
+// A contact is an account someone can reach about the tenant: every owner, and every
+// account designated under a closed list of functions. manage_tenant lets a tenant
+// owner designate and withdraw them; a designation is recorded and never published.
+// manage_accounts lets them change another person's name and address, published as
+// member.updated. A new address detaches the account from whoever signed in with it,
+// and a tenant owner cannot do this to themselves.
+//
 // Every mutation records an audit event in the same transaction as the change,
 // so a tenant owner that grants itself a membership to reach an organization's
 // contents leaves a visible trace rather than a silent one. Standalone tenant

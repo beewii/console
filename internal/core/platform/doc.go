@@ -14,8 +14,18 @@
 // time, domains and platform audit for the administrator shell, never its
 // contents. AddressAvailable checks a slug and its default hostname before
 // creation, and with CreateTenant refuses a slug an application still reserves
-// through a hostname it received; RequeueInitialEmail sends the first owner's
-// access email again while they have never signed in, and is not audited.
+// through a hostname it received.
+// Contacts are the only people this context can name: every owner, and every account
+// designated under a closed list of functions. Contacts records each read in the same
+// transaction. AddContact, AddOwner, SetContactFunctions, CorrectContact and
+// SetContactStatus each enter the tenant journal under urn:console:actor:platform and
+// queue a notice with no detail for owners who have signed in; an act on any other
+// account returns ErrNotFound. CorrectContact applies only until the person signs in:
+// replacing someone who has takes adding an owner and suspending the old one. An
+// administrator's own address returns ErrOwnAddress, and the last active owner
+// ErrLastOwner. RequeueContactEmail changes no account, so only the platform audit
+// keeps it. AddOwner recovers a tenant with no owner, and reactivates a suspended
+// account at that address.
 // Each tenant has a record, whichever path created it: a generated, immutable
 // reference, the name, and optional legal name, country, registration number and
 // external reference. UpdateRecord changes it and TenantRecord reads it. Only the

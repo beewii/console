@@ -79,3 +79,53 @@ func TestNormalizeCreateKeepsItsRulesAfterExtraction(t *testing.T) {
 		}
 	}
 }
+
+func TestContactActsFollowItsState(t *testing.T) {
+	for _, test := range []struct {
+		contact        Contact
+		correct, again bool
+	}{
+		{Contact{Status: StatusActive, AccessEmail: "failed"}, true, true},
+		{Contact{Status: StatusActive, AccessEmail: "sent"}, true, true},
+		{Contact{Status: StatusActive, AccessEmail: "not_queued"}, true, true},
+		{Contact{Status: StatusActive, AccessEmail: "pending"}, true, false},
+		{Contact{Status: StatusActive, AccessEmail: "processing"}, false, false},
+		{Contact{Status: StatusActive, AccessEmail: "failed", SignedIn: true}, false, false},
+		{Contact{Status: StatusSuspended, AccessEmail: "failed"}, false, false},
+	} {
+		if got := test.contact.CanCorrect(); got != test.correct {
+			t.Errorf("%+v CanCorrect=%t", test.contact, got)
+		}
+		if got := test.contact.CanResend(); got != test.again {
+			t.Errorf("%+v CanResend=%t", test.contact, got)
+		}
+	}
+}
+
+func TestNormalizeContactFunctions(t *testing.T) {
+	got, err := NormalizeContactFunctions([]string{ContactPrivacy, ContactAdministrative, ContactPrivacy})
+	if err != nil || len(got) != 2 || got[0] != ContactAdministrative || got[1] != ContactPrivacy {
+		t.Fatalf("got=%v err=%v", got, err)
+	}
+	if got, err := NormalizeContactFunctions(nil); err != nil || len(got) != 0 {
+		t.Fatalf("none: got=%v err=%v", got, err)
+	}
+	var validation *ValidationError
+	if _, err := NormalizeContactFunctions([]string{"billing"}); !errors.As(err, &validation) || validation.Field != "functions" {
+		t.Fatalf("unknown function: %v", err)
+	}
+}
+
+func TestNormalizeContactAddress(t *testing.T) {
+	email, name, err := NormalizeContactAddress(" Ada@Example.COM ", " Ada ")
+	if err != nil || email != "ada@example.com" || name != "Ada" {
+		t.Fatalf("email=%q name=%q err=%v", email, name, err)
+	}
+	var validation *ValidationError
+	if _, _, err := NormalizeContactAddress("not-an-address", ""); !errors.As(err, &validation) || validation.Field != "email" {
+		t.Fatalf("bad address: %v", err)
+	}
+	if _, _, err := NormalizeContactAddress("a@example.com", strings.Repeat("a", 201)); !errors.As(err, &validation) || validation.Field != "display_name" {
+		t.Fatalf("long name: %v", err)
+	}
+}

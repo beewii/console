@@ -68,6 +68,35 @@ purpose rather than retaining personal data indefinitely.
 The points below are engineering recommendations to evaluate against the actual
 purposes, data, people, and jurisdictions.
 
+## Tenant contacts
+
+This is guidance for the controller and its DPO to validate, not legal advice.
+
+The operator acts as controller for contacts, and as processor for every other member
+of a tenant (Art. 28), whose data it does not reuse. The candidate basis for contacts
+is legitimate interest (Art. 6.1.f), which needs a written balancing test before
+production:
+
+- **Purposes:** customer relationship, service quality, security.
+- **Necessity:** only owners and designated people, with a name, an address, a role, a
+  closed-list function and a state. There is no phone number and no free text.
+- **Safeguards:** every read is recorded in the same transaction, and a read that
+  cannot be recorded returns nothing; acts enter the tenant journal under
+  `urn:console:actor:platform`, and owners who have signed in receive a notice with no
+  detail; no act can target an account that is not a contact.
+- **Information (Art. 13 and 14):** set `CONSOLE_PRIVACY_NOTICE_URL`, shown at sign-in
+  and in every email. It is empty by default, and the interest does not hold without
+  that information. Include the contact purposes in the notice.
+- **Objection (Art. 21):** withdraw the designation, which stops the operator reading
+  the person. An owner stays a contact, so the customer must first replace them.
+- **Retention:** a designation lasts while it and the tenant live, then goes by cascade
+  with the account. A notice follows `CONSOLE_ACCESS_EMAIL_RETENTION`. Audit rows hold
+  identifiers only, under the existing retention. Export functions before an
+  offboarding attestation once that exists.
+
+A contact is a member, so an account created for one reaches every declared application
+(Art. 28.2 and 28.4 for third parties). A role address such as `dpo@` goes too.
+
 ## Provisioning export data
 
 `provision export --output <new-file>` is an explicit operator export of account
@@ -106,10 +135,13 @@ it is not an authenticity signature. See [adoption](provisioning-adoption.md).
 - [ ] A platform administrator and a tenant owner can edit a tenant's record. A
       legal name or registration number can identify a person, such as a sole
       trader: include the record in the data inventory. It is purged with the tenant
-      and never sent to an application. The administrator's acts are recorded under
-      the administrator in the platform audit and under `urn:console:actor:platform`
-      in the tenant journal; an external reference stays out of that journal, because
-      the tenant owner cannot see it. Keep customer data out of that field.
+      and never sent to an application. An external reference stays out of the
+      tenant journal, because the tenant owner cannot see it. Keep customer data out
+      of that field.
+- [ ] A platform administrator reads a tenant's contacts, under the conditions of the
+      section below. Review `tenant.contacts_read` in the platform audit: designating
+      an address and reading the tab reveals the name, role and state of any account
+      at that address, and only that record and the notice deter it.
 - [ ] Secrets never enter Git, images, or logs.
 - [ ] Inputs, sizes, formats, and uploads are bounded on the server.
 - [ ] State-changing requests have cross-origin protection and explicit

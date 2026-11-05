@@ -197,7 +197,7 @@ func TestLocaleSwitchIsOfferedEverywhere(t *testing.T) {
 
 // dynamicPrefixes are the key groups completed at runtime, from a state word,
 // a role or a date part; the other keys must appear literally in the code.
-var dynamicPrefixes = []string{"status.", "role.", "role_label.", "role_help.", "date.weekday.", "date.month.", "locale.", "email."}
+var dynamicPrefixes = []string{"contact.function.", "status.", "role.", "role_label.", "role_help.", "date.weekday.", "date.month.", "locale.", "email."}
 
 var (
 	translateCall  = regexp.MustCompile(`\bt\((?:ctx|r\.Context\(\)), "([^"]*)"`)

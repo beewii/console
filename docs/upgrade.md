@@ -2,7 +2,7 @@
 
 Status: proposal, 2026-11-02. [Tenant record, contacts and owners](tenants.md)
 replaces slices 9 and 10 below and part of slice 13, and reverses decision C and
-filter 4. Its steps 1 and 2 are implemented on branch `feat/tenant-corrections`, and
+filter 4. Its steps 1 to 3 are implemented on branch `feat/tenant-corrections`, and
 the blind correction this page once described is gone. Nothing else here is
 implemented. The other decisions are recommendations until they are settled.
 Approved slices move to [Roadmap](roadmap.md), and a settled decision that changes
@@ -74,9 +74,10 @@ Line numbers are as of the date above.
    console.
 3. **Resource ownership.** Every write goes through `requireConsoleWrites`. In
    `managed` mode, the higher control plane writes.
-4. **Shell separation.** The administrator shell shows no organization and names
-   only owners and designated contacts, on one recorded tab. This reverses the first
-   version of this filter, which allowed no person at all.
+4. **Shell separation.** The administrator shell names only owners and designated
+   contacts, on one recorded tab. It counts other members and organizations and never
+   names them. This reverses the first version of this filter, which allowed no person
+   and no count at all.
 
 ### GDPR qualification (assumption to validate, see decision A)
 

@@ -57,11 +57,14 @@ it already has. On restart the console catches up from its own change feed.
   every application has synced and observed it.
 - Tenant page: a platform administrator opens a tenant and sees its record,
   domains, lifecycle, and provisioning in each application (sync, observation,
-  drift, errors, service bindings). The administrator shell shows no organization,
-  quota, budget, or content of a tenant. It names people on one tab only, its
-  Contacts, under legitimate interest: customer relationship, service quality and
+  drift, errors, service bindings). The administrator shell shows no organization by
+  name, and no quota, budget, or content of a tenant. It names people on one tab only,
+  its Contacts, under legitimate interest: customer relationship, service quality and
   security. Each opening is recorded with the read. Every other member stays out of
   reach, and no act can target one.
+- Follow-up: an administrator judges a tenant's adoption from counts of users and
+  organizations and its last sign-in, in the tenant list and on a Follow-up tab that
+  names nobody.
 - Operator's acts: an administrator corrects the record, adds a contact or an owner,
   corrects the address of a contact who never signed in, suspends a contact except
   the last active owner, and recovers a tenant with no owner. They never rewrite the

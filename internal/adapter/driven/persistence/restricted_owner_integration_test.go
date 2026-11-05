@@ -166,6 +166,16 @@ func TestRestrictedOwnerSignIn(t *testing.T) {
 	if !stamped(second) {
 		t.Fatal("selecting a tenant did not stamp it")
 	}
+	// The follow-up scopes itself to each tenant it counts.
+	tenants, err := f.store.ListTenants(ctx)
+	if err != nil || len(tenants) != 2 {
+		t.Fatalf("tenants=%+v %v", tenants, err)
+	}
+	for _, tenant := range tenants {
+		if got := tenant.FollowUp; got.ActiveUsers != 1 || got.NeverSignedInUsers != 0 || got.Organizations != 1 || got.LastSignInAt.IsZero() {
+			t.Fatalf("%s follow-up=%+v", tenant.Slug, got)
+		}
+	}
 }
 
 // Maintenance deletes a true orphan and nothing else, on both worker paths.
@@ -406,14 +416,12 @@ func TestRestrictedOwnerMigrationRollsBack(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	policies := `SELECT count(*) FROM pg_policy WHERE polrelid = 'users'::regclass AND polname IN ('users_owner_read', 'users_owner_attach')`
-	if err := engine.Steps(-1); err != nil {
-		t.Fatalf("roll back 000025: %v", err)
-	}
+	migrateToVersion(t, engine, 24)
 	if got := f.count(t, policies); got != 0 {
 		t.Fatalf("policies left=%d", got)
 	}
-	if err := engine.Steps(1); err != nil {
-		t.Fatalf("apply 000025: %v", err)
+	if err := engine.Up(); err != nil {
+		t.Fatalf("apply 000025 and later: %v", err)
 	}
 	if got := f.count(t, policies); got != 2 {
 		t.Fatalf("policies=%d", got)

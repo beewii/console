@@ -84,7 +84,7 @@ func TestPlatformContactsTabNamesContactsAndRecordsTheOpening(t *testing.T) {
 	}
 	// Every other page leaves them unread.
 	platform.reads = 0
-	for _, page := range []string{base, base + "?tab=domains", base + "?tab=activity", base + "?tab=provisioning", base + "/provisioning"} {
+	for _, page := range []string{base, base + "?tab=follow-up", base + "?tab=domains", base + "?tab=activity", base + "?tab=provisioning", base + "/provisioning"} {
 		if body := get(t, handler, page, false).Body.String(); strings.Contains(body, "@example.test") {
 			t.Fatalf("%s names a person", page)
 		}

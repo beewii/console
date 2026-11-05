@@ -147,6 +147,8 @@ templ platformTenantsMain(state tenantsPageState) {
 						<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "platform.tenants.col.state") }</th>
 						<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "nav.applications") }</th>
 						<th scope="col" class="hidden px-4 py-2 font-medium xl:table-cell">{ t(ctx, "platform.tenants.col.owner") }</th>
+						<th scope="col" class="hidden px-4 py-2 font-medium xl:table-cell">{ t(ctx, "platform.tenants.col.users") }</th>
+						<th scope="col" class="hidden px-4 py-2 font-medium xl:table-cell">{ t(ctx, "platform.tenants.col.last_sign_in") }</th>
 					</tr>
 				</thead>
 				<tbody class="divide-y">
@@ -179,6 +181,8 @@ templ platformTenantsMain(state tenantsPageState) {
 							<td class="hidden px-4 xl:table-cell">
 								@ui.StatusBadge(string(row.Tenant.OwnerState))
 							</td>
+							<td class="hidden px-4 tabular-nums xl:table-cell">{ strconv.Itoa(row.Tenant.FollowUp.ActiveUsers) }</td>
+							<td class="hidden whitespace-nowrap px-4 text-xs text-muted-foreground xl:table-cell">{ ago(ctx, row.Tenant.FollowUp.LastSignInAt) }</td>
 						</tr>
 					}
 				</tbody>
@@ -293,6 +297,8 @@ templ tenantMain(state tenantPageState) {
 	switch state.Tab {
 		case "contacts":
 			@tenantContacts(state)
+		case "follow-up":
+			@tenantFollowUp(state)
 		case "provisioning":
 			@tenantProvisioning(state)
 		case "domains":
@@ -365,6 +371,31 @@ templ tenantOverview(state tenantPageState) {
 	</div>
 }
 
+// tenantFollowUp shows how a tenant is adopted, in counts. Nobody is named here: sign-in
+// dates per person stay on the Contacts tab, whose every opening is recorded.
+templ tenantFollowUp(state tenantPageState) {
+	{{ tenant := state.Row.Tenant }}
+	{{ followUp := tenant.FollowUp }}
+	@ui.Section("follow-up-title", t(ctx, "platform.tenant.tab.follow_up")) {
+		<p class="mb-4 text-sm text-muted-foreground">{ t(ctx, "platform.follow_up.lead") }</p>
+		<div class="mb-4">
+			<p class="mb-1 flex justify-between text-sm">
+				<span>{ t(ctx, "platform.follow_up.signed_in") }</span>
+				<span class="tabular-nums">{ strconv.Itoa(followUp.SignedInUsers()) + " / " + strconv.Itoa(followUp.ActiveUsers) }</span>
+			</p>
+			<span class="block h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true"><span class={ "block h-full rounded-full bg-success", barWidth(followUp.SignedInUsers(), followUp.ActiveUsers) }></span></span>
+		</div>
+		<dl class="grid gap-3 text-sm sm:grid-cols-2">
+			<div><dt class="text-muted-foreground">{ t(ctx, "platform.follow_up.active_users") }</dt><dd class="tabular-nums">{ strconv.Itoa(followUp.ActiveUsers) }</dd></div>
+			<div><dt class="text-muted-foreground">{ t(ctx, "platform.follow_up.never_signed_in") }</dt><dd class="tabular-nums">{ strconv.Itoa(followUp.NeverSignedInUsers) }</dd></div>
+			<div><dt class="text-muted-foreground">{ t(ctx, "platform.follow_up.suspended_users") }</dt><dd class="tabular-nums">{ strconv.Itoa(followUp.SuspendedUsers) }</dd></div>
+			<div><dt class="text-muted-foreground">{ t(ctx, "platform.follow_up.organizations") }</dt><dd class="tabular-nums">{ strconv.Itoa(followUp.Organizations) }</dd></div>
+			<div><dt class="text-muted-foreground">{ t(ctx, "platform.follow_up.last_sign_in") }</dt><dd>{ ago(ctx, followUp.LastSignInAt) }</dd></div>
+		</dl>
+		<p class="mt-4 text-sm"><a href={ templ.SafeURL(tenantTabHref(tenant.ID, "contacts")) } class="font-medium underline underline-offset-4">{ t(ctx, "platform.tenant.identity.see_contacts") }</a></p>
+	}
+}
+
 // tenantContacts names the people the operator may read, and what they may do
 // about them. A form is hidden when the same act would be refused.
 templ tenantContacts(state tenantPageState) {
@@ -399,6 +430,9 @@ templ tenantContacts(state tenantPageState) {
 							</div>
 							if len(contact.Functions) > 0 {
 								<p class="text-sm text-muted-foreground">{ contactFunctionNames(ctx, contact.Functions) }</p>
+							}
+							if contact.SignedIn {
+								<p class="text-xs text-muted-foreground">{ t(ctx, "platform.contacts.sign_ins", ago(ctx, contact.FirstSignInAt), ago(ctx, contact.LastSignInAt)) }</p>
 							}
 							if canAct {
 								<details class="text-sm">

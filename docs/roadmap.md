@@ -378,6 +378,16 @@ branch `feat/tenant-corrections`.
   in `record_platform_tenancy_event`.
 - `CONSOLE_PRIVACY_NOTICE_URL` appears at sign-in and in every email.
 
+## Slice 10b: tenant follow-up
+
+Status: step 3 of [Tenant record, contacts and owners](tenants.md), implemented on
+branch `feat/tenant-corrections`.
+
+- Outcome: the operator judges a tenant's adoption without seeing its members, in the
+  tenant list and on a Follow-up tab. The Contacts tab adds each contact's sign-in dates.
+- Migration `000026_tenant_volumes`: `tenant_follow_up` adds active, suspended and
+  never-signed-in accounts, the organization count and the last sign-in.
+
 ## Deviations from repository rules (to document when implemented)
 
 1. The console reads the application list dynamically (`CONSOLE_APP_<ID>_*`);

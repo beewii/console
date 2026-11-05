@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -16,7 +17,7 @@ import (
 const contactSelect = `
 	SELECT u.id, u.email, COALESCE(u.display_name, ''), u.tenant_role,
 		CASE WHEN u.disabled_at IS NULL THEN 'active' ELSE 'suspended' END,
-		u.first_login_at IS NOT NULL, COALESCE(q.status, 'not_queued'),
+		u.first_login_at IS NOT NULL, u.first_login_at, u.last_login_at, COALESCE(q.status, 'not_queued'),
 		COALESCE(array_agg(c.function ORDER BY c.function) FILTER (WHERE c.function IS NOT NULL), '{}')
 	FROM users u
 	LEFT JOIN tenant_contacts c ON c.tenant_id = u.tenant_id AND c.user_id = u.id
@@ -29,6 +30,7 @@ const contactSelect = `
 type contactRow struct {
 	UserID, Email, DisplayName, TenantRole, Status string
 	SignedIn                                       bool
+	FirstSignInAt, LastSignInAt                    *time.Time
 	AccessEmail                                    string
 	Functions                                      []string
 }
@@ -42,7 +44,7 @@ func readContacts(ctx context.Context, tx pgx.Tx, tenantID string) ([]contactRow
 	var result []contactRow
 	for rows.Next() {
 		var item contactRow
-		if err := rows.Scan(&item.UserID, &item.Email, &item.DisplayName, &item.TenantRole, &item.Status, &item.SignedIn, &item.AccessEmail, &item.Functions); err != nil {
+		if err := rows.Scan(&item.UserID, &item.Email, &item.DisplayName, &item.TenantRole, &item.Status, &item.SignedIn, &item.FirstSignInAt, &item.LastSignInAt, &item.AccessEmail, &item.Functions); err != nil {
 			return nil, err
 		}
 		result = append(result, item)

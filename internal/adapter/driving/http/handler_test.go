@@ -28,16 +28,18 @@ type fakeReadiness struct{ err error }
 
 func (f fakeReadiness) Ping(context.Context) error { return f.err }
 
+var demoFollowUp = platformdomain.FollowUp{ActiveUsers: 5, SuspendedUsers: 1, NeverSignedInUsers: 2, Organizations: 3, LastSignInAt: time.Date(2026, 3, 2, 10, 30, 0, 0, time.UTC)}
+
 type fakePlatform struct{}
 
 func (fakePlatform) ListTenants(context.Context, platformdomain.Actor) ([]platformdomain.Tenant, error) {
-	return []platformdomain.Tenant{{ID: httpTenantID, Name: "Demo", Slug: "demo", Reference: "BW-2026-00001", Status: platformdomain.StatusActive}}, nil
+	return []platformdomain.Tenant{{ID: httpTenantID, Name: "Demo", Slug: "demo", Reference: "BW-2026-00001", Status: platformdomain.StatusActive, FollowUp: demoFollowUp}}, nil
 }
 func (fakePlatform) Tenant(_ context.Context, _ platformdomain.Actor, tenantID string) (platformdomain.Tenant, error) {
 	if tenantID != httpTenantID {
 		return platformdomain.Tenant{}, platformdomain.ErrNotFound
 	}
-	return platformdomain.Tenant{ID: httpTenantID, Name: "Demo", Slug: "demo", Domain: "demo.localhost", Reference: "BW-2026-00001", Status: platformdomain.StatusActive, OwnerEmailStatus: "failed", OwnerState: platformdomain.OwnerNeverSignedIn}, nil
+	return platformdomain.Tenant{ID: httpTenantID, Name: "Demo", Slug: "demo", Domain: "demo.localhost", Reference: "BW-2026-00001", Status: platformdomain.StatusActive, OwnerEmailStatus: "failed", OwnerState: platformdomain.OwnerNeverSignedIn, FollowUp: demoFollowUp}, nil
 }
 
 func (fakePlatform) CreateTenant(context.Context, platformdomain.Actor, platformdomain.CreateTenant) (platformdomain.Tenant, error) {
@@ -70,7 +72,7 @@ func (fakePlatform) AddressAvailable(_ context.Context, _ platformdomain.Actor, 
 func (fakePlatform) Contacts(context.Context, platformdomain.Actor, string) ([]platformdomain.Contact, error) {
 	return []platformdomain.Contact{
 		{UserID: httpUserID, Email: "owner@example.test", DisplayName: "Ada Owner", Owner: true, Status: platformdomain.StatusActive, AccessEmail: "failed"},
-		{UserID: "00000000-0000-0000-0000-000000000777", Email: "dpo@example.test", Functions: []string{platformdomain.ContactPrivacy}, Status: platformdomain.StatusActive, SignedIn: true, AccessEmail: "sent"},
+		{UserID: "00000000-0000-0000-0000-000000000777", Email: "dpo@example.test", Functions: []string{platformdomain.ContactPrivacy}, Status: platformdomain.StatusActive, SignedIn: true, FirstSignInAt: time.Date(2026, 1, 15, 9, 0, 0, 0, time.UTC), LastSignInAt: time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC), AccessEmail: "sent"},
 	}, nil
 }
 func (fakePlatform) AddContact(context.Context, platformdomain.Actor, string, platformdomain.NewContact) error {

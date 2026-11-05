@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-migrate/migrate/v4"
 	"github.com/jackc/pgx/v5"
 
 	platformdomain "github.com/beewii/console/internal/core/platform/domain"
@@ -434,7 +433,7 @@ func restrictedFunctionOwner(t *testing.T, f recordFixture, functions ...string)
 	})
 	for _, statement := range []string{
 		`GRANT USAGE ON SCHEMA public TO ` + role,
-		`GRANT SELECT ON users, tenants, tenant_profiles, access_email_outbox TO ` + role,
+		`GRANT SELECT ON users, tenants, tenant_profiles, organizations, access_email_outbox TO ` + role,
 		`GRANT INSERT ON tenant_profiles, tenancy_events TO ` + role,
 		`GRANT USAGE ON SEQUENCE tenant_reference_sequence TO ` + role,
 		`GRANT EXECUTE ON FUNCTION next_tenant_reference(timestamptz) TO ` + role,
@@ -472,11 +471,15 @@ func TestRecordFunctionsWorkUnderARestrictedOwner(t *testing.T) {
 	}, scope string) {
 		t.Helper()
 		var reference, state, email string
-		if err := q.QueryRow(ctx, `SELECT reference, owner_state, owner_email_status FROM tenant_follow_up($1)`, scope).Scan(&reference, &state, &email); err != nil {
+		var active, never, organizations int
+		if err := q.QueryRow(ctx, `SELECT reference, owner_state, owner_email_status, active_users, never_signed_in_users, organization_count FROM tenant_follow_up($1)`, scope).Scan(&reference, &state, &email, &active, &never, &organizations); err != nil {
 			t.Fatal(err)
 		}
 		if !referencePattern.MatchString(reference) || state != "never_signed_in" || email != "pending" {
 			t.Fatalf("reference=%q state=%q email=%q", reference, state, email)
+		}
+		if active != 1 || never != 1 || organizations != 1 {
+			t.Fatalf("active=%d never=%d organizations=%d", active, never, organizations)
 		}
 	}
 	// With no scope, then with another tenant's scope, which it leaves as found.
@@ -532,9 +535,7 @@ func TestTenantRecordMigrationBackfillsAndRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if err := engine.Steps(-3); err != nil {
-		t.Fatalf("roll back 000023: %v", err)
-	}
+	migrateToVersion(t, engine, 22)
 	// The rollback restores what 000022 left, for a binary of that version.
 	if got := f.count(t, `SELECT count(*) FROM pg_proc WHERE proname IN ('tenant_owner_signal', 'record_platform_account_update')`); got != 2 {
 		t.Fatalf("restored functions=%d", got)
@@ -543,8 +544,8 @@ func TestTenantRecordMigrationBackfillsAndRollsBack(t *testing.T) {
 		t.Fatalf("functions left=%d", got)
 	}
 	f.exec(t, `INSERT INTO tenants (id, slug, name, created_at) VALUES ('11111111-0000-4000-8000-000000000001', 'older', 'Older', '2019-06-01T00:00:00Z'), ('11111111-0000-4000-8000-000000000002', 'newer', 'Newer', '2024-06-01T00:00:00Z')`)
-	if err := engine.Steps(3); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		t.Fatalf("apply 000023: %v", err)
+	if err := engine.Up(); err != nil {
+		t.Fatalf("apply 000023 and later: %v", err)
 	}
 	var older, newer string
 	if err := f.owner.QueryRow(`SELECT reference FROM tenant_profiles WHERE tenant_id = '11111111-0000-4000-8000-000000000001'`).Scan(&older); err != nil {
@@ -563,6 +564,117 @@ func TestTenantRecordMigrationBackfillsAndRollsBack(t *testing.T) {
 		t.Fatalf("wide=%s %v", wide, err)
 	}
 	f.exec(t, `DELETE FROM tenants WHERE id IN ('11111111-0000-4000-8000-000000000001', '11111111-0000-4000-8000-000000000002')`)
+}
+
+func assertFollowUp(t *testing.T, got platformdomain.Tenant, active, suspended, never, organizations int, lastSignIn time.Time) {
+	t.Helper()
+	f := got.FollowUp
+	if f.ActiveUsers != active || f.SuspendedUsers != suspended || f.NeverSignedInUsers != never || f.Organizations != organizations || !f.LastSignInAt.Equal(lastSignIn) {
+		t.Fatalf("%s: follow-up=%+v, want active=%d suspended=%d never=%d organizations=%d last=%v", got.Slug, f, active, suspended, never, organizations, lastSignIn)
+	}
+}
+
+func TestFollowUpCountsWithoutMixingTenants(t *testing.T) {
+	f := newRecordFixture(t)
+	ctx := t.Context()
+	tenantID, ownerID := f.tenant(t, "adopted", "owner@adopted.test")
+	other, _ := f.tenant(t, "other", "owner@other.test")
+	read := func(id string) platformdomain.Tenant {
+		t.Helper()
+		tenant, err := f.store.Tenant(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tenant
+	}
+	listed := func(id string) platformdomain.Tenant {
+		t.Helper()
+		tenants, err := f.store.ListTenants(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tenant := range tenants {
+			if tenant.ID == id {
+				return tenant
+			}
+		}
+		t.Fatalf("tenant %s is not listed", id)
+		return platformdomain.Tenant{}
+	}
+	// A new tenant has one owner who never came, its Home organization, and no sign-in.
+	assertFollowUp(t, read(tenantID), 1, 0, 1, 1, time.Time{})
+
+	signedIn := time.Date(2026, 3, 2, 10, 30, 0, 0, time.UTC)
+	f.exec(t, `UPDATE users SET first_login_at = $1, last_login_at = $1 WHERE id = $2`, signedIn, ownerID)
+	f.member(t, tenantID, ownerID, "never@adopted.test")
+	// A suspended account counts only as suspended, even if it never signed in.
+	suspended := f.member(t, tenantID, ownerID, "suspended@adopted.test")
+	f.exec(t, `UPDATE users SET disabled_at = now() WHERE id = $1`, suspended)
+	// A member pending deletion counts nowhere, and neither does their later sign-in.
+	gone := f.member(t, tenantID, ownerID, "gone@adopted.test")
+	f.exec(t, `UPDATE users SET first_login_at = $1, last_login_at = $1 WHERE id = $2`, signedIn.Add(time.Hour), gone)
+	life := NewLifecycleStore(journalPool(t, f.platformStoreFixture, "console_provisioner"))
+	if _, err := life.ScheduleDeletion(ctx, journalActor, "member", tenantID, gone, nil, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	store := NewTenancyStore(f.store.pool)
+	actor := tenantdomain.Actor{TenantID: tenantID, UserID: ownerID, TenantRole: tenantdomain.TenantRoleOwner}
+	if _, err := store.CreateOrganization(ctx, actor, tenantdomain.Organization{Slug: "kept", Name: "Kept"}); err != nil {
+		t.Fatal(err)
+	}
+	dropped, err := store.CreateOrganization(ctx, actor, tenantdomain.Organization{Slug: "dropped", Name: "Dropped"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := life.ScheduleDeletion(ctx, journalActor, "organization", tenantID, dropped.ID, nil, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	for _, tenant := range []platformdomain.Tenant{read(tenantID), listed(tenantID)} {
+		assertFollowUp(t, tenant, 2, 1, 1, 2, signedIn)
+	}
+	for _, tenant := range []platformdomain.Tenant{read(other), listed(other)} {
+		assertFollowUp(t, tenant, 1, 0, 1, 1, time.Time{})
+	}
+	// Dates per person belong to contacts, and only once they signed in.
+	if err := f.store.AddContact(ctx, f.admin, tenantID, platformdomain.NewContact{Email: "dpo@adopted.test", Functions: []string{platformdomain.ContactPrivacy}}); err != nil {
+		t.Fatal(err)
+	}
+	contacts, err := f.store.Contacts(ctx, f.admin, tenantID)
+	if err != nil || len(contacts) != 2 {
+		t.Fatalf("contacts=%+v %v", contacts, err)
+	}
+	if owner := contacts[0]; !owner.FirstSignInAt.Equal(signedIn) || !owner.LastSignInAt.Equal(signedIn) {
+		t.Fatalf("owner=%+v", owner)
+	}
+	if contact := contacts[1]; contact.SignedIn || !contact.FirstSignInAt.IsZero() || !contact.LastSignInAt.IsZero() {
+		t.Fatalf("contact=%+v", contact)
+	}
+}
+
+func TestTenantVolumesMigrationRollsBack(t *testing.T) {
+	f := newRecordFixture(t)
+	tenantID, _ := f.tenant(t, "volumes", "owner@volumes.test")
+	engine, db, err := newMigrationEngine(t.Context(), f.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	migrateToVersion(t, engine, 25)
+	var reference string
+	if err := f.owner.QueryRow(`SELECT reference FROM tenant_follow_up($1)`, tenantID).Scan(&reference); err != nil || !referencePattern.MatchString(reference) {
+		t.Fatalf("reference=%q %v", reference, err)
+	}
+	if _, err := f.owner.Exec(`SELECT active_users FROM tenant_follow_up($1)`, tenantID); !pgCode(err, "42703") {
+		t.Fatalf("the new column survived the rollback: %v", err)
+	}
+	if err := engine.Up(); err != nil {
+		t.Fatalf("apply 000026 and later: %v", err)
+	}
+	tenant, err := f.store.Tenant(t.Context(), tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFollowUp(t, tenant, 1, 0, 1, 1, time.Time{})
 }
 
 // console_app writes the fixed platform URI through the function, and no other.

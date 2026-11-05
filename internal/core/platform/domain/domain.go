@@ -55,8 +55,21 @@ type Tenant struct {
 	// OwnerEmailStatus is the best access email state among active owners.
 	OwnerEmailStatus string
 	OwnerState       OwnerState
+	FollowUp         FollowUp
 	CreatedAt        time.Time
 }
+
+// FollowUp says how a tenant is adopted, in counts and never by person: for members
+// who are not contacts, the operator is a processor. Counts leave out accounts and
+// organizations pending deletion. A suspended account counts only as suspended.
+type FollowUp struct {
+	ActiveUsers, SuspendedUsers, NeverSignedInUsers, Organizations int
+	// LastSignInAt is zero when nobody has signed in.
+	LastSignInAt time.Time
+}
+
+// SignedInUsers counts the active accounts someone has signed in with.
+func (f FollowUp) SignedInUsers() int { return f.ActiveUsers - f.NeverSignedInUsers }
 
 // Record is what the console keeps about a tenant as a customer. Reference is
 // generated and never written from here. Only Name reaches applications, and

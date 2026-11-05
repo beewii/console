@@ -91,6 +91,8 @@
 // neither a superuser nor BYPASSRLS. No other function needs it: each filters by tenant
 // and sets its own scope. A superuser hides this class of defect, so the
 // TestRestrictedOwner tests run against postgres-test-restricted.
+// Migration 000026 adds adoption counts to tenant_follow_up, which still scopes itself
+// to one tenant. Accounts and organizations pending deletion count nowhere.
 // The member ETags of migration 000021 (app_member_sync) are RLS-free sync
 // bookkeeping too, holding identifiers and opaque versions only; a foreign key
 // to users drops them with a purged member, and SaveMemberETag records nothing

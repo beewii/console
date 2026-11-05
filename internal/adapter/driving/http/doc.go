@@ -75,6 +75,7 @@
 // tenant. /platform/tenants/{tenantID}/contacts is the one platform page that names
 // people: owners and designated contacts, each opening recorded with the read. Its
 // forms follow the member resource, and an act on any other account answers 404.
+// The Follow-up tab and the tenant list show adoption in counts and name nobody.
 // /admin/settings lets a tenant owner read the record, without the operator's
 // external reference, and change it, read the address and domains, and manage
 // contacts. /admin/accounts/{userID}/identity changes another person's name and

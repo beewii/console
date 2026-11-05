@@ -3,6 +3,7 @@ package domain
 import (
 	"slices"
 	"strings"
+	"time"
 )
 
 // Contact functions, a closed list. An owner is a contact without holding one.
@@ -24,7 +25,9 @@ type Contact struct {
 	Functions                  []string
 	Status                     Status
 	SignedIn                   bool
-	AccessEmail                string
+	// FirstSignInAt and LastSignInAt are zero until the person signs in.
+	FirstSignInAt, LastSignInAt time.Time
+	AccessEmail                 string
 }
 
 // CanCorrect allows replacing the address of an active contact who has never

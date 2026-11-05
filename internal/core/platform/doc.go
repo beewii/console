@@ -26,6 +26,9 @@
 // ErrLastOwner. RequeueContactEmail changes no account, so only the platform audit
 // keeps it. AddOwner recovers a tenant with no owner, and reactivates a suspended
 // account at that address.
+// Tenant.FollowUp says how a tenant is adopted, in counts and never by person, since
+// the operator is a processor for members who are not contacts. Sign-in dates per person
+// exist only on Contact, whose every read is recorded.
 // Each tenant has a record, whichever path created it: a generated, immutable
 // reference, the name, and optional legal name, country, registration number and
 // external reference. UpdateRecord changes it and TenantRecord reads it. Only the

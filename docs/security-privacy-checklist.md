@@ -79,7 +79,8 @@ production:
 
 - **Purposes:** customer relationship, service quality, security.
 - **Necessity:** only owners and designated people, with a name, an address, a role, a
-  closed-list function and a state. There is no phone number and no free text.
+  closed-list function, a state and their sign-in dates. There is no phone number and no
+  free text.
 - **Safeguards:** every read is recorded in the same transaction, and a read that
   cannot be recorded returns nothing; acts enter the tenant journal under
   `urn:console:actor:platform`, and owners who have signed in receive a notice with no
@@ -93,6 +94,13 @@ production:
   with the account. A notice follows `CONSOLE_ACCESS_EMAIL_RETENTION`. Audit rows hold
   identifiers only, under the existing retention. Export functions before an
   offboarding attestation once that exists.
+
+For every other member, the operator reads counts only: active, suspended and
+never-signed-in accounts, organizations, and the tenant's last sign-in. Producing them is
+still a reuse of data it holds as a processor, which the CNIL frames: authorize these
+counts in the processing agreement. They name nobody, so they are not recorded per read.
+A very small tenant makes a count and a last sign-in easier to tie to one person, so keep
+that in mind for the balancing test.
 
 A contact is a member, so an account created for one reaches every declared application
 (Art. 28.2 and 28.4 for third parties). A role address such as `dpo@` goes too.

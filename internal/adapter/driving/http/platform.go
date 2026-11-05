@@ -20,7 +20,8 @@ import (
 // answers (Applications). Every read is the console's own record of a tenant or
 // the application's own state. No page reads a tenant's contents or declared
 // support reads, and the Contacts tab alone names people: owners and designated
-// contacts, each read recorded. Other members appear nowhere.
+// contacts, each read recorded. Other members appear only as counts, on the Follow-up
+// tab and in the tenant list.
 
 type platformManager interface {
 	ListTenants(context.Context, platformdomain.Actor) ([]platformdomain.Tenant, error)
@@ -275,6 +276,7 @@ type tenantPageState struct {
 var tenantTabs = []struct{ Key, Label string }{
 	{"", "nav.overview"},
 	{"contacts", "platform.tenant.tab.contacts"},
+	{"follow-up", "platform.tenant.tab.follow_up"},
 	{"provisioning", "platform.tenant.tab.provisioning"},
 	{"domains", "platform.tenant.tab.domains"},
 	{"activity", "nav.activity"},

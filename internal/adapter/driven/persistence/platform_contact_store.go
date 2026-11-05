@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -31,7 +32,7 @@ func (s *PlatformStore) Contacts(ctx context.Context, actor platformdomain.Actor
 			return err
 		}
 		for _, row := range rows {
-			result = append(result, platformdomain.Contact{UserID: row.UserID, Email: row.Email, DisplayName: row.DisplayName, Owner: row.TenantRole == string(tenantdomain.TenantRoleOwner), Functions: row.Functions, Status: platformdomain.Status(row.Status), SignedIn: row.SignedIn, AccessEmail: row.AccessEmail})
+			result = append(result, platformdomain.Contact{UserID: row.UserID, Email: row.Email, DisplayName: row.DisplayName, Owner: row.TenantRole == string(tenantdomain.TenantRoleOwner), Functions: row.Functions, Status: platformdomain.Status(row.Status), SignedIn: row.SignedIn, FirstSignInAt: timeOrZero(row.FirstSignInAt), LastSignInAt: timeOrZero(row.LastSignInAt), AccessEmail: row.AccessEmail})
 		}
 		return nil
 	})
@@ -277,4 +278,11 @@ func (s *PlatformStore) RequeueContactEmail(ctx context.Context, actor platformd
 		return recordPlatformTenantEvent(ctx, tx, actor, "tenant.contact_email_resent", tenantID)
 	})
 	return platformContactError(err)
+}
+
+func timeOrZero(at *time.Time) time.Time {
+	if at == nil {
+		return time.Time{}
+	}
+	return *at
 }

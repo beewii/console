@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -20,20 +21,30 @@ var _ platformdriven.Store = (*PlatformStore)(nil)
 func NewPlatformStore(pool *pgxpool.Pool) *PlatformStore { return &PlatformStore{pool: pool} }
 
 // platformTenantSelect reads a tenant with its first console domain and what
-// tenant_follow_up reports: its reference and the state of its owners.
+// tenant_follow_up reports: its reference, the state of its owners, and how it is
+// adopted, in counts.
 const platformTenantSelect = `
 		SELECT t.id, t.slug, t.name,
 			CASE WHEN t.deleted_at IS NOT NULL THEN 'deleted' WHEN t.disabled_at IS NULL THEN 'active' ELSE 'suspended' END,
-			COALESCE(d.hostname, ''), s.reference, s.owner_email_status, s.owner_state, t.created_at
+			COALESCE(d.hostname, ''), s.reference, s.owner_email_status, s.owner_state, t.created_at,
+			s.active_users, s.suspended_users, s.never_signed_in_users, s.organization_count, s.last_sign_in_at
 		FROM tenants t
 		LEFT JOIN LATERAL (
 			SELECT hostname FROM tenant_domains WHERE tenant_id = t.id ORDER BY created_at, hostname LIMIT 1
 		) d ON true
 		CROSS JOIN LATERAL tenant_follow_up(t.id) s`
 
-func (s *PlatformStore) Tenant(ctx context.Context, tenantID string) (platformdomain.Tenant, error) {
+func scanPlatformTenant(row pgx.Row) (platformdomain.Tenant, error) {
 	var item platformdomain.Tenant
-	err := s.pool.QueryRow(ctx, platformTenantSelect+` WHERE t.id = $1`, tenantID).Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.Reference, &item.OwnerEmailStatus, &item.OwnerState, &item.CreatedAt)
+	var lastSignIn *time.Time
+	err := row.Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.Reference, &item.OwnerEmailStatus, &item.OwnerState, &item.CreatedAt,
+		&item.FollowUp.ActiveUsers, &item.FollowUp.SuspendedUsers, &item.FollowUp.NeverSignedInUsers, &item.FollowUp.Organizations, &lastSignIn)
+	item.FollowUp.LastSignInAt = timeOrZero(lastSignIn)
+	return item, err
+}
+
+func (s *PlatformStore) Tenant(ctx context.Context, tenantID string) (platformdomain.Tenant, error) {
+	item, err := scanPlatformTenant(s.pool.QueryRow(ctx, platformTenantSelect+` WHERE t.id = $1`, tenantID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return platformdomain.Tenant{}, platformdomain.ErrNotFound
 	}
@@ -51,8 +62,8 @@ func (s *PlatformStore) ListTenants(ctx context.Context) ([]platformdomain.Tenan
 	defer rows.Close()
 	var result []platformdomain.Tenant
 	for rows.Next() {
-		var item platformdomain.Tenant
-		if err := rows.Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.Domain, &item.Reference, &item.OwnerEmailStatus, &item.OwnerState, &item.CreatedAt); err != nil {
+		item, err := scanPlatformTenant(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan platform tenant: %w", err)
 		}
 		result = append(result, item)

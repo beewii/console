@@ -17,8 +17,6 @@ func TestPlatformDirectoryRequiresThePlatformRole(t *testing.T) {
 		"domains": func() error { _, err := service.TenantDomains(ctx, actor, platformTenant); return err },
 		"events":  func() error { _, err := service.TenantEvents(ctx, actor, platformTenant); return err },
 		"address": func() error { _, err := service.AddressAvailable(ctx, actor, "acme"); return err },
-		"requeue": func() error { return service.RequeueInitialEmail(ctx, actor, platformTenant) },
-		"email":   func() error { _, err := service.InitialEmail(ctx, actor, platformTenant); return err },
 	} {
 		if err := call(); !errors.Is(err, domain.ErrForbidden) {
 			t.Errorf("%s: error=%v, want forbidden", name, err)
@@ -55,25 +53,5 @@ func TestTenantEventsAreBounded(t *testing.T) {
 	}
 	if store.read != platformTenant || store.limit != maxTenantEvents {
 		t.Fatalf("read=%q limit=%d", store.read, store.limit)
-	}
-}
-
-func TestInitialEmailCanRequeue(t *testing.T) {
-	tests := []struct {
-		email domain.InitialEmail
-		want  bool
-	}{
-		{domain.InitialEmail{Status: "failed", AccountActive: true}, true},
-		{domain.InitialEmail{Status: "sent", AccountActive: true}, true},
-		{domain.InitialEmail{Status: "not_queued", AccountActive: true}, true},
-		{domain.InitialEmail{Status: "pending", AccountActive: true}, false},
-		{domain.InitialEmail{Status: "processing", AccountActive: true}, false},
-		{domain.InitialEmail{Status: "failed", AccountActive: true, SignedIn: true}, false},
-		{domain.InitialEmail{Status: "failed"}, false},
-	}
-	for _, tt := range tests {
-		if got := tt.email.CanRequeue(); got != tt.want {
-			t.Errorf("%+v: got %v, want %v", tt.email, got, tt.want)
-		}
 	}
 }

@@ -50,6 +50,45 @@ func authorizeOrganization(actor domain.Actor, access domain.OrganizationAccess,
 	return actor, nil
 }
 
+// TenantSettings reads what a tenant owner can see of the tenant: its record, its
+// contacts, and the address and domains only the platform changes.
+func (s *Service) TenantSettings(ctx context.Context, actor domain.Actor) (domain.Settings, error) {
+	actor, err := authorizeTenant(actor, domain.PermissionManageTenant)
+	if err != nil {
+		return domain.Settings{}, err
+	}
+	var settings domain.Settings
+	if settings.Tenant, err = s.store.Tenant(ctx, actor.TenantID); err != nil {
+		return domain.Settings{}, fmt.Errorf("read tenant settings: %w", err)
+	}
+	if settings.Record, err = s.store.TenantRecord(ctx, actor.TenantID); err != nil {
+		return domain.Settings{}, fmt.Errorf("read tenant record: %w", err)
+	}
+	if settings.Domains, err = s.store.ListTenantDomains(ctx, actor.TenantID); err != nil {
+		return domain.Settings{}, fmt.Errorf("read tenant domains: %w", err)
+	}
+	if settings.Contacts, err = s.store.ListContacts(ctx, actor.TenantID); err != nil {
+		return domain.Settings{}, fmt.Errorf("read tenant contacts: %w", err)
+	}
+	return settings, nil
+}
+
+// UpdateTenantRecord changes the tenant's record. The name follows the same rules
+// as provisioning, so no application refuses the value the console accepted.
+func (s *Service) UpdateTenantRecord(ctx context.Context, actor domain.Actor, record domain.Record) error {
+	actor, err := authorizeTenant(actor, domain.PermissionManageTenant)
+	if err != nil {
+		return err
+	}
+	if record, err = domain.NormalizeRecord(record); err != nil {
+		return err
+	}
+	if err := s.store.UpdateTenantRecord(ctx, actor, record); err != nil {
+		return fmt.Errorf("update tenant record: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) ListTenantOrganizations(ctx context.Context, actor domain.Actor) ([]domain.Organization, error) {
 	actor, err := authorizeTenant(actor, domain.PermissionManageOrganizations)
 	if err != nil {

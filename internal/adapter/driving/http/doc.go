@@ -64,13 +64,31 @@
 // Local administration additionally mounts /platform for the current global
 // admin:platform permission. Tenant/domain mutations check their own resource;
 // bootstrap requires all five resource families to be local, and tenant
-// creation and its address check are offered only then. Suspending a tenant
-// requires the form to repeat its slug. Views hide forms using the same policy
+// creation and its address check are offered only then. POST /platform/tenants/new
+// validates one creation step and shows the next, carrying what was typed as hidden
+// fields and never in a URL; nothing is stored until POST /platform/tenants.
+// Suspending a tenant requires the form to repeat its slug, and suspending a domain
+// its hostname. Views hide forms using the same policy
 // as the corresponding route, including HTMX fragments. The platform pages
-// read only the console's records of a tenant (identity, domains, lifecycle,
-// sync and observation per application, the first owner's access email
-// state) and the applications' own state; they never show members, counts,
-// organizations, or declared support reads. /platform/applications and each
+// read only the console's records of a tenant (its record, contacts, domains,
+// lifecycle, sync and observation per application, the owners' access email state,
+// and whether owners can reach the tenant) and the applications' own state; they
+// never show other members, organizations, or declared support reads.
+// /platform/tenants/{tenantID}/edit changes the record while the console owns the
+// tenant. /platform/tenants/{tenantID}/contacts is the one platform page that names
+// people: owners and designated contacts, each opening recorded with the read. Its
+// forms follow the member resource, and an act on any other account answers 404.
+// The Follow-up tab and the tenant list show adoption in counts and name nobody.
+// An owner's own page offers to remove their role only while another active owner
+// exists, and doing so redirects to / because the admin pages close to them. The store's
+// last-owner guard still decides. /admin/organizations/{slug}/members appoints an owner
+// through the same membership route as any other membership.
+// /admin/settings lets a tenant owner read the record, without the operator's
+// external reference, and change it, read the address and domains, and manage
+// contacts. /admin/accounts/{userID}/identity changes another person's name and
+// address, never one's own.
+// A conflict page means a value is taken; a refusal page means the record's state
+// does not allow the act. /platform/applications and each
 // /platform/applications/{appID} read every application within a 20-second
 // budget below the server write timeout; the other platform pages reuse that
 // overview for up to 30 seconds. A failed sync status read shows a notice

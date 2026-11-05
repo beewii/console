@@ -76,6 +76,109 @@ func (h *handler) adminOverview(w http.ResponseWriter, r *http.Request) {
 	h.renderUser(w, r, http.StatusOK, shell, overviewMain(state))
 }
 
+// settingsState is the tenant owner's view of the tenant's record, holding what
+// was typed after a refusal. The reference, address and domains are read-only:
+// they are generated, or the platform's, since they reach every application host.
+type settingsState struct {
+	Settings tenantdomain.Settings
+	Record   tenantdomain.Record
+	Error    string
+	Field    string
+	Notice   string
+	Writable bool
+	// ContactsWritable follows the member resource.
+	ContactsWritable bool
+	ContactError     string
+	ContactForm      contactForm
+}
+
+func (h *handler) renderSettings(w http.ResponseWriter, r *http.Request, status int, state settingsState) {
+	ctx := r.Context()
+	shell := h.userShell(r, "settings", t(ctx, "nav.settings"), ui.Crumb{Label: t(ctx, "nav.group.workspace")}, ui.Crumb{Label: t(ctx, "nav.settings")})
+	h.renderUser(w, r, status, shell, settingsMain(state))
+}
+
+func (h *handler) adminSettings(w http.ResponseWriter, r *http.Request) {
+	settings, err := h.tenancy.TenantSettings(r.Context(), actorFromRequest(r))
+	if err != nil {
+		h.tenancyFailure(w, r, "read tenant settings", err)
+		return
+	}
+	h.renderSettings(w, r, http.StatusOK, settingsState{Settings: settings, Record: settings.Record, Notice: r.URL.Query().Get("notice"), Writable: h.localResource("tenant"), ContactsWritable: h.localResource("member")})
+}
+
+func (h *handler) adminUpdateRecord(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse tenant settings", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	actor := actorFromRequest(r)
+	typed := tenantdomain.Record{Name: r.PostFormValue("name"), LegalName: r.PostFormValue("legal_name"), Country: r.PostFormValue("country"), RegistrationNumber: r.PostFormValue("registration_number")}
+	err := h.tenancy.UpdateTenantRecord(r.Context(), actor, typed)
+	var validation *tenantdomain.ValidationError
+	switch {
+	case err == nil:
+		http.Redirect(w, r, "/admin/settings?notice=saved", http.StatusSeeOther)
+	case errors.As(err, &validation) && recordFieldMessage(r.Context(), validation.Field) != "":
+		settings, readErr := h.tenancy.TenantSettings(r.Context(), actor)
+		if readErr != nil {
+			h.tenancyFailure(w, r, "read tenant settings", readErr)
+			return
+		}
+		typed.Reference = settings.Record.Reference
+		h.renderSettings(w, r, http.StatusBadRequest, settingsState{Settings: settings, Record: typed, Error: recordFieldMessage(r.Context(), validation.Field), Field: validation.Field, Writable: true, ContactsWritable: h.localResource("member")})
+	default:
+		h.tenancyFailure(w, r, "update tenant record", err)
+	}
+}
+
+// finishContactChange answers one change to the tenant's contacts: back to the page
+// with a notice, or the page again with the refusal and what was typed.
+func (h *handler) finishContactChange(w http.ResponseWriter, r *http.Request, err error, form contactForm) {
+	if err == nil {
+		http.Redirect(w, r, "/admin/settings?notice=contact-saved", http.StatusSeeOther)
+		return
+	}
+	ctx := r.Context()
+	var validation *tenantdomain.ValidationError
+	status, message := 0, ""
+	switch {
+	case errors.As(err, &validation):
+		status, message = http.StatusBadRequest, contactFieldMessage(ctx, validation.Field)
+	case errors.Is(err, tenantdomain.ErrConflict):
+		status, message = http.StatusConflict, t(ctx, "contact.address_taken")
+	}
+	if message == "" {
+		h.tenancyFailure(w, r, "change tenant contact", err)
+		return
+	}
+	settings, readErr := h.tenancy.TenantSettings(ctx, actorFromRequest(r))
+	if readErr != nil {
+		h.tenancyFailure(w, r, "read tenant settings", readErr)
+		return
+	}
+	h.renderSettings(w, r, status, settingsState{Settings: settings, Record: settings.Record, Writable: h.localResource("tenant"), ContactsWritable: true, ContactError: message, ContactForm: form})
+}
+
+func (h *handler) adminAddContact(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse tenant contact", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	form := contactForm{Kind: "contact", Email: r.PostFormValue("email"), DisplayName: r.PostFormValue("display_name"), Functions: r.PostForm["function"]}
+	err := h.tenancy.DesignateContact(r.Context(), actorFromRequest(r), tenantdomain.NewContact{Email: form.Email, DisplayName: form.DisplayName, Functions: form.Functions})
+	h.finishContactChange(w, r, err, form)
+}
+
+func (h *handler) adminSetContactFunctions(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse tenant contact", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	err := h.tenancy.SetContactFunctions(r.Context(), actorFromRequest(r), r.PathValue("userID"), r.PostForm["function"])
+	h.finishContactChange(w, r, err, contactForm{})
+}
+
 type peopleRow struct {
 	Account tenantdomain.Account
 	Orgs    []ui.Org
@@ -192,16 +295,71 @@ type personState struct {
 	Notice        string
 	ShowActivity  bool
 	ShowOrgAccess bool
+	// The identity form holds what was typed after a refusal.
+	IdentityName, IdentityEmail, IdentityError string
+	// Viewer is the person reading, whom a notice can send to their own page.
+	Viewer string
+	// AnotherActiveOwner anticipates the last-owner guard on one's own page. The
+	// store still decides, under the owner lock.
+	AnotherActiveOwner bool
 }
 
 func (h *handler) adminAccount(w http.ResponseWriter, r *http.Request) {
+	h.renderPerson(w, r, http.StatusOK, nil)
+}
+
+// adminUpdateIdentity changes another person's name and address. A refusal shows
+// the page again with what was typed.
+func (h *handler) adminUpdateIdentity(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.tenancyFailure(w, r, "parse account identity", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
+		return
+	}
+	ctx := r.Context()
+	userID, displayName, email := r.PathValue("userID"), r.PostFormValue("display_name"), r.PostFormValue("email")
+	err := h.tenancy.UpdateAccountIdentity(ctx, actorFromRequest(r), userID, tenantdomain.AccountIdentity{DisplayName: displayName, Email: email})
+	var validation *tenantdomain.ValidationError
+	status, message := 0, ""
+	switch {
+	case err == nil:
+		http.Redirect(w, r, "/admin/accounts/"+url.PathEscape(userID)+"?notice=identity-saved", http.StatusSeeOther)
+		return
+	case errors.As(err, &validation):
+		status, message = http.StatusBadRequest, contactFieldMessage(ctx, validation.Field)
+	case errors.Is(err, tenantdomain.ErrConflict):
+		status, message = http.StatusConflict, t(ctx, "contact.address_taken")
+	}
+	if message == "" {
+		h.tenancyFailure(w, r, "update account identity", err)
+		return
+	}
+	h.renderPerson(w, r, status, func(state *personState) {
+		state.IdentityName, state.IdentityEmail, state.IdentityError = displayName, email, message
+	})
+}
+
+// renderPerson reads a person's page. adjust, when set, changes the state just
+// before rendering.
+func (h *handler) renderPerson(w http.ResponseWriter, r *http.Request, status int, adjust func(*personState)) {
 	actor := actorFromRequest(r)
 	account, err := h.tenancy.Account(r.Context(), actor, r.PathValue("userID"))
 	if err != nil {
 		h.tenancyFailure(w, r, "read account", err)
 		return
 	}
-	state := personState{Account: account, Writable: h.localResource("member"), Self: account.UserID == actor.UserID, Notice: r.URL.Query().Get("notice")}
+	state := personState{Account: account, Writable: h.localResource("member"), Self: account.UserID == actor.UserID, Notice: r.URL.Query().Get("notice"), IdentityName: account.DisplayName, IdentityEmail: account.Email, Viewer: actor.UserID}
+	if state.Writable && state.Self && account.TenantRole == tenantdomain.TenantRoleOwner {
+		accounts, err := h.tenancy.ListTenantAccounts(r.Context(), actor)
+		if err != nil {
+			h.tenancyFailure(w, r, "list tenant accounts", err)
+			return
+		}
+		for _, other := range accounts {
+			if other.UserID != actor.UserID && other.TenantRole == tenantdomain.TenantRoleOwner && other.Status == tenantdomain.StatusActive {
+				state.AnotherActiveOwner = true
+			}
+		}
+	}
 	state.CanResend = state.Writable && tenantdomain.CanRequeueAccessEmail(account)
 	if state.Teams, err = h.tenancy.ListAccountTeams(r.Context(), actor, account.UserID); err != nil {
 		h.tenancyFailure(w, r, "list account teams", err)
@@ -243,7 +401,10 @@ func (h *handler) adminAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	name := accountName(account)
 	shell := h.userShell(r, "people", name, ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.people"), Href: "/admin/accounts"}, ui.Crumb{Label: name})
-	h.renderUser(w, r, http.StatusOK, shell, personMain(state))
+	if adjust != nil {
+		adjust(&state)
+	}
+	h.renderUser(w, r, status, shell, personMain(state))
 }
 
 func (h *handler) adminRequeueAccessEmail(w http.ResponseWriter, r *http.Request) {
@@ -290,9 +451,14 @@ func (h *handler) adminSetAccountRole(w http.ResponseWriter, r *http.Request) {
 		h.tenancyFailure(w, r, "parse account role form", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
 		return
 	}
-	role := tenantdomain.TenantRole(r.PostFormValue("tenant_role"))
-	if _, err := h.tenancy.SetAccountTenantRole(r.Context(), actorFromRequest(r), r.PathValue("userID"), role); err != nil {
+	role, actor, userID := tenantdomain.TenantRole(r.PostFormValue("tenant_role")), actorFromRequest(r), r.PathValue("userID")
+	if _, err := h.tenancy.SetAccountTenantRole(r.Context(), actor, userID, role); err != nil {
 		h.tenancyFailure(w, r, "set account tenant role", err)
+		return
+	}
+	// Someone who removed their own owner role no longer reaches these pages.
+	if userID == actor.UserID && role != tenantdomain.TenantRoleOwner {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, returnPath(r, "/admin/accounts"), http.StatusSeeOther)
@@ -656,11 +822,31 @@ type tenantOrganizationState struct {
 	// Joined reports that the viewer already holds a membership, so the
 	// organization's own pages are open to them.
 	Joined bool
+	// Candidates can be appointed owner of this organization: active accounts that
+	// are not active owners of it yet, members or not.
+	Candidates []tenantdomain.Account
+	// CanAppoint reports that the viewer may use the form, candidates or not.
+	CanAppoint bool
 }
 
 // adminOrganizationMembers is a tenant owner's view of one organization. It
 // lists the members without opening the organization's contents; joining is
 // the escalation path and is recorded like any membership change.
+// ownerCandidates lists the active accounts that are not active owners of an
+// organization yet. Someone who is not a member joins it by being appointed.
+func ownerCandidates(accounts []tenantdomain.Account, members []tenantdomain.OrganizationMember) []tenantdomain.Account {
+	var candidates []tenantdomain.Account
+	for _, account := range accounts {
+		owner := slices.ContainsFunc(members, func(member tenantdomain.OrganizationMember) bool {
+			return member.UserID == account.UserID && member.Role == tenantdomain.OrganizationRoleOwner && member.Status == tenantdomain.StatusActive
+		})
+		if account.Status == tenantdomain.StatusActive && !owner {
+			candidates = append(candidates, account)
+		}
+	}
+	return candidates
+}
+
 func (h *handler) adminOrganizationMembers(w http.ResponseWriter, r *http.Request) {
 	actor := actorFromRequest(r)
 	organization, members, err := h.tenancy.ListTenantOrganizationMembers(r.Context(), actor, r.PathValue("organizationSlug"))
@@ -673,6 +859,15 @@ func (h *handler) adminOrganizationMembers(w http.ResponseWriter, r *http.Reques
 		if member.UserID == actor.UserID && member.Status == tenantdomain.StatusActive {
 			state.Joined = true
 		}
+	}
+	if state.Writable && organization.Status == tenantdomain.StatusActive && actor.TenantRole.Permits(tenantdomain.PermissionManageAccounts) {
+		accounts, err := h.tenancy.ListTenantAccounts(r.Context(), actor)
+		if err != nil {
+			h.tenancyFailure(w, r, "list tenant accounts", err)
+			return
+		}
+		state.CanAppoint = true
+		state.Candidates = ownerCandidates(accounts, members)
 	}
 	shell := h.userShell(r, "organizations", organization.Name, ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.organizations"), Href: "/admin/organizations"}, ui.Crumb{Label: organization.Name})
 	h.renderUser(w, r, http.StatusOK, shell, tenantOrganizationMain(state))

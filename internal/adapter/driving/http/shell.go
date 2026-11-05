@@ -110,6 +110,7 @@ func canFor(role tenantdomain.TenantRole) ui.Can {
 		ManageOrganizations: role.Permits(tenantdomain.PermissionManageOrganizations),
 		ManageAccounts:      role.Permits(tenantdomain.PermissionManageAccounts),
 		ViewAuditLog:        role.Permits(tenantdomain.PermissionViewAuditLog),
+		ManageTenant:        role.Permits(tenantdomain.PermissionManageTenant),
 	}
 }
 

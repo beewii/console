@@ -54,6 +54,9 @@ templ UserShell(s Shell) {
 							if s.Can.ManageOrganizations {
 								@navItem("/admin/applications", t(ctx, "nav.applications"), icon.LayoutGrid, s.Section == "applications", 0)
 							}
+							if s.Can.ManageTenant {
+								@navItem("/admin/settings", t(ctx, "nav.settings"), icon.Settings, s.Section == "settings", 0)
+							}
 						}
 					}
 				}

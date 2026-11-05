@@ -162,6 +162,88 @@ func (s *TenancyStore) ListEvents(ctx context.Context, tenantID string, limit in
 	return result, nil
 }
 
+func (s *TenancyStore) Tenant(ctx context.Context, tenantID string) (domain.Tenant, error) {
+	var item domain.Tenant
+	err := withTenantReadOnly(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id, slug, name, `+statusExpression+`, updated_at FROM tenants WHERE id = $1`, tenantID).
+			Scan(&item.ID, &item.Slug, &item.Name, &item.Status, &item.UpdatedAt)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Tenant{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Tenant{}, fmt.Errorf("query tenant: %w", err)
+	}
+	return item, nil
+}
+
+// TenantRecord leaves out the external reference, which belongs to the operator.
+func (s *TenancyStore) TenantRecord(ctx context.Context, tenantID string) (domain.Record, error) {
+	var record domain.Record
+	err := withTenantReadOnly(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT p.reference, t.name, COALESCE(p.legal_name, ''), COALESCE(p.country, ''), COALESCE(p.registration_number, '')
+			FROM tenant_profiles p JOIN tenants t ON t.id = p.tenant_id WHERE p.tenant_id = $1`, tenantID).
+			Scan(&record.Reference, &record.Name, &record.LegalName, &record.Country, &record.RegistrationNumber)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Record{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Record{}, fmt.Errorf("query tenant record: %w", err)
+	}
+	return record, nil
+}
+
+func (s *TenancyStore) ListTenantDomains(ctx context.Context, tenantID string) ([]domain.TenantDomain, error) {
+	var result []domain.TenantDomain
+	err := withTenantReadOnly(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT tenant_id, hostname, `+statusExpression+` FROM tenant_domains WHERE tenant_id = $1 ORDER BY created_at, hostname`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item domain.TenantDomain
+			if err := rows.Scan(&item.TenantID, &item.Hostname, &item.Status); err != nil {
+				return err
+			}
+			result = append(result, item)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("query tenant domains: %w", err)
+	}
+	return result, nil
+}
+
+func (s *TenancyStore) UpdateTenantRecord(ctx context.Context, actor domain.Actor, record domain.Record) error {
+	err := withTenant(ctx, s.pool, actor.TenantID, func(tx pgx.Tx) error {
+		if err := RequireLiveResource(ctx, tx, "tenant", actor.TenantID, actor.TenantID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE tenants SET name = $2, updated_at = now() WHERE id = $1 AND name IS DISTINCT FROM $2`, actor.TenantID, record.Name)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 1 {
+			if err := recordEvent(ctx, tx, actor, domain.EventTenantUpdated, domain.SubjectTenant, actor.TenantID); err != nil {
+				return err
+			}
+		}
+		changed, err := updateProfileFields(ctx, tx, actor.TenantID, record.LegalName, record.Country, record.RegistrationNumber)
+		if err != nil || !changed {
+			return err
+		}
+		return recordEvent(ctx, tx, actor, domain.EventTenantRecordUpdated, domain.SubjectTenant, actor.TenantID)
+	})
+	if err != nil && !errors.Is(err, domain.ErrDeleted) {
+		return fmt.Errorf("update tenant record: %w", err)
+	}
+	return err
+}
+
 func (s *TenancyStore) CreateOrganization(ctx context.Context, actor domain.Actor, item domain.Organization) (domain.Organization, error) {
 	err := withTenant(ctx, s.pool, actor.TenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `

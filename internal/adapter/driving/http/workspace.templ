@@ -1,6 +1,8 @@
 package httpadapter
 
 import (
+	"strconv"
+
 	"github.com/axadrn/shadcn-templ/v2/components/alertdialog"
 	"github.com/axadrn/shadcn-templ/v2/components/button"
 	"github.com/axadrn/shadcn-templ/v2/components/icon"
@@ -51,6 +53,168 @@ templ overviewMain(state overviewState) {
 				}
 			}
 		</div>
+	</div>
+}
+
+// settingsMain shows the tenant's record. The reference is generated, and only
+// the platform may change the address and domains every application host depends
+// on.
+templ settingsMain(state settingsState) {
+	@pageHeader(t(ctx, "nav.settings"), t(ctx, "settings.lead"))
+	if state.Notice == "saved" {
+		@ui.Notice("success") {
+			{ t(ctx, "settings.notice.saved") }
+		}
+	}
+	if state.Notice == "contact-saved" {
+		@ui.Notice("success") {
+			{ t(ctx, "settings.notice.contact_saved") }
+		}
+	}
+	if !state.Writable {
+		@readOnlyNotice()
+	}
+	<div class="max-w-[720px]">
+		@ui.Section("settings-identity-title", t(ctx, "settings.identity_heading")) {
+			if state.Writable {
+				<form method="post" action="/admin/settings" hx-boost="false" class="grid gap-3">
+					if state.Error != "" {
+						<p role="alert" class="bw-veil-danger rounded-xl border px-4 py-3 text-sm">{ state.Error }</p>
+					}
+					<label class="grid gap-1 text-sm">
+						{ t(ctx, "field.name") }
+						@input.Input(input.Props{Name: "name", Value: state.Record.Name, Required: true, Attributes: templ.Attributes{"maxlength": "200", "aria-describedby": "settings-name-help", "aria-invalid": strconv.FormatBool(state.Field == "name")}})
+					</label>
+					<p id="settings-name-help" class="text-xs text-muted-foreground">{ t(ctx, "settings.name_help") }</p>
+					@recordFields(state.Record.LegalName, state.Record.Country, state.Record.RegistrationNumber, state.Field)
+					<div>
+						@button.Button(button.Props{Type: button.TypeSubmit}) {
+							{ t(ctx, "settings.save") }
+						}
+					</div>
+				</form>
+			}
+			<dl class={ "grid gap-3 text-sm", templ.KV("mt-4 border-t pt-4", state.Writable) }>
+				if !state.Writable {
+					<div><dt class="text-muted-foreground">{ t(ctx, "field.name") }</dt><dd>{ state.Record.Name }</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.legal_name") }</dt><dd>{ displayOr(state.Record.LegalName, t(ctx, "profile.not_provided")) }</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.country") }</dt><dd>{ displayOr(state.Record.Country, t(ctx, "profile.not_provided")) }</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.registration_number") }</dt><dd>{ displayOr(state.Record.RegistrationNumber, t(ctx, "profile.not_provided")) }</dd></div>
+				}
+				<div>
+					<dt class="text-muted-foreground">{ t(ctx, "record.reference") }</dt>
+					<dd class="font-mono text-xs">{ state.Record.Reference }</dd>
+				</div>
+				<div>
+					<dt class="text-muted-foreground">{ t(ctx, "settings.address") }</dt>
+					<dd class="font-mono text-xs">{ state.Settings.Tenant.Slug }</dd>
+				</div>
+				if len(state.Settings.Domains) > 0 {
+					<div>
+						<dt class="text-muted-foreground">{ t(ctx, "settings.domains") }</dt>
+						<dd>
+							<ul class="grid gap-1">
+								for _, domain := range state.Settings.Domains {
+									<li class="flex flex-wrap items-center gap-2">
+										<span class="font-mono text-xs">{ domain.Hostname }</span>
+										@ui.StatusBadge(string(domain.Status))
+									</li>
+								}
+							</ul>
+						</dd>
+					</div>
+				}
+			</dl>
+			<p class="mt-2 text-xs text-muted-foreground">{ t(ctx, "settings.address_help") }</p>
+		}
+		@settingsContacts(state)
+	</div>
+}
+
+// settingsContacts lists who can be reached about the workspace. The tenant owner
+// edits a person's name and address on their own page.
+templ settingsContacts(state settingsState) {
+	<div class="mt-6 grid gap-6">
+		if state.ContactError != "" {
+			<p role="alert" class="bw-veil-danger rounded-xl border px-4 py-3 text-sm">{ state.ContactError }</p>
+		}
+		@ui.Section("settings-contacts-title", t(ctx, "settings.contacts_heading")) {
+			<p class="mb-4 text-sm text-muted-foreground">{ t(ctx, "settings.contacts_lead") }</p>
+			if len(state.Settings.Contacts) == 0 {
+				<p class="text-sm text-muted-foreground">{ t(ctx, "contact.none") }</p>
+			} else {
+				<ul class="divide-y">
+					for _, contact := range state.Settings.Contacts {
+						<li class="grid gap-2 py-3 first:pt-0 last:pb-0">
+							<div class="flex flex-wrap items-center gap-2">
+								<a href={ templ.SafeURL("/admin/accounts/" + contact.UserID) } class="font-medium hover:underline">{ displayOr(contact.DisplayName, contact.Email) }</a>
+								if contact.DisplayName != "" {
+									<span class="text-sm text-muted-foreground">{ contact.Email }</span>
+								}
+								if contact.TenantRole == tenantdomain.TenantRoleOwner {
+									<span class="rounded-full bg-secondary px-2 text-xs">{ t(ctx, "role_label.owner") }</span>
+								}
+								@ui.StatusBadge(string(contact.Status))
+							</div>
+							if len(contact.Functions) > 0 {
+								<p class="text-sm text-muted-foreground">{ contactFunctionNames(ctx, contact.Functions) }</p>
+							}
+							if state.ContactsWritable {
+								<details class="text-sm">
+									<summary class="cursor-pointer font-medium">{ t(ctx, "contact.functions_legend") }</summary>
+									<form method="post" action={ templ.SafeURL("/admin/settings/contacts/" + contact.UserID + "/functions") } hx-boost="false" class="mt-3 grid gap-2">
+										@contactFunctionFields(contact.Functions)
+										<p class="text-xs text-muted-foreground">{ t(ctx, "contact.withdraw_help") }</p>
+										<div>
+											@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+												{ t(ctx, "contact.functions_save") }
+											}
+										</div>
+									</form>
+								</details>
+							}
+						</li>
+					}
+				</ul>
+			}
+		}
+		if state.ContactsWritable {
+			@ui.Section("settings-contact-add-title", t(ctx, "contact.add_heading")) {
+				@addContactForm("/admin/settings/contacts", state.ContactForm.Email, state.ContactForm.DisplayName, state.ContactForm.Functions, state.ContactForm.Kind == "contact")
+			}
+		}
+	</div>
+}
+
+// appointOwnerForm answers the single-owner signal: a tenant owner names a second owner
+// here, whether that person already belongs to the organization or not.
+templ appointOwnerForm(state tenantOrganizationState) {
+	<div class="mb-6">
+		@ui.Section("appoint-owner-title", t(ctx, "tenant_org.appoint_heading")) {
+			if len(state.Candidates) == 0 {
+				<p class="text-sm text-muted-foreground">
+					{ t(ctx, "tenant_org.no_candidate") }
+					<a href="/admin/accounts" class="ml-1 font-medium underline underline-offset-4">{ t(ctx, "nav.people") }</a>
+				</p>
+			} else {
+				<form method="post" action={ templ.SafeURL("/admin/organizations/" + state.Organization.Slug + "/members") } hx-boost="false" class="flex flex-wrap items-end gap-3">
+					<input type="hidden" name="role" value="owner"/>
+					<input type="hidden" name="status" value="active"/>
+					<label class="grid gap-1 text-sm">
+						{ t(ctx, "tenant_org.appoint_person") }
+						<select name="user_id" required class="h-9 rounded-md border bg-background px-2 text-sm">
+							for _, candidate := range state.Candidates {
+								<option value={ candidate.UserID }>{ accountName(candidate) }</option>
+							}
+						</select>
+					</label>
+					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
+						{ t(ctx, "tenant_org.appoint_save") }
+					}
+				</form>
+				<p class="mt-2 text-xs text-muted-foreground">{ t(ctx, "tenant_org.appoint_help") }</p>
+			}
+		}
 	</div>
 }
 
@@ -142,7 +306,7 @@ templ peopleMain(state peopleState) {
 									}
 								</td>
 								<td class="px-4">
-									@ui.StatusBadge(signInLabel(row.Account))
+									@ui.StatusBadge(peopleStateLabel(row.Account))
 								</td>
 							</tr>
 						}
@@ -199,16 +363,20 @@ templ personMain(state personState) {
 				@ui.StatusBadge(string(state.Account.Status))
 			</p>
 		</div>
+		if state.Writable && state.Self && state.AnotherActiveOwner {
+			@removeOwnOwnerDialog(state)
+		}
 		if state.Writable && state.Account.Status != tenantdomain.StatusDeleted && !state.Self {
 			<div class="flex flex-wrap gap-2">
 				<form method="post" action={ templ.SafeURL("/admin/accounts/" + state.Account.UserID + "/role") } hx-boost="false">
-					<input type="hidden" name="return" value={ "/admin/accounts/" + state.Account.UserID }/>
 					if state.Account.TenantRole == tenantdomain.TenantRoleOwner {
+						<input type="hidden" name="return" value={ "/admin/accounts/" + state.Account.UserID }/>
 						<input type="hidden" name="tenant_role" value="member"/>
 						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
 							{ t(ctx, "person.remove_owner") }
 						}
 					} else {
+						<input type="hidden" name="return" value={ "/admin/accounts/" + state.Account.UserID + "?notice=owner-added" }/>
 						<input type="hidden" name="tenant_role" value="owner"/>
 						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
 							{ t(ctx, "bulk.make_owner") }
@@ -233,6 +401,26 @@ templ personMain(state personState) {
 		@ui.Notice("success") {
 			{ t(ctx, "person.notice.requeued") }
 		}
+	}
+	if state.Notice == "owner-added" {
+		@ui.Notice("success") {
+			{ t(ctx, "person.notice.owner_added") }
+			<a href={ templ.SafeURL("/admin/accounts/" + state.Viewer) } class="ml-1 font-medium underline underline-offset-4">{ t(ctx, "person.notice.owner_added_link") }</a>
+		}
+	}
+	if state.Writable && state.Self && state.Account.TenantRole == tenantdomain.TenantRoleOwner && !state.AnotherActiveOwner {
+		@ui.Notice("info") {
+			{ t(ctx, "person.last_owner_note") }
+			<a href="/admin/accounts" class="ml-1 font-medium underline underline-offset-4">{ t(ctx, "nav.people") }</a>
+		}
+	}
+	if state.Notice == "identity-saved" {
+		@ui.Notice("success") {
+			{ t(ctx, "person.notice.identity_saved") }
+		}
+	}
+	if state.IdentityError != "" {
+		<p role="alert" class="bw-veil-danger mb-6 rounded-xl border px-4 py-3 text-sm">{ state.IdentityError }</p>
 	}
 	<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
 		<div class="grid content-start gap-6">
@@ -281,12 +469,63 @@ templ personMain(state personState) {
 				}
 				<p class="mt-4 text-xs text-muted-foreground">{ t(ctx, "person.provider_note") }</p>
 			}
+			if state.Writable && !state.Self && state.Account.Status != tenantdomain.StatusDeleted {
+				@ui.Section("person-identity-title", t(ctx, "person.identity_heading")) {
+					<form method="post" action={ templ.SafeURL("/admin/accounts/" + state.Account.UserID + "/identity") } hx-boost="false" class="grid gap-3">
+						<label class="grid gap-1 text-sm">
+							{ t(ctx, "field.name") }
+							@input.Input(input.Props{Name: "display_name", Value: state.IdentityName, Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off"}})
+						</label>
+						<label class="grid gap-1 text-sm">
+							{ t(ctx, "field.email") }
+							@input.Input(input.Props{Type: "email", Name: "email", Value: state.IdentityEmail, Required: true, Attributes: templ.Attributes{"maxlength": "320", "autocomplete": "off"}})
+						</label>
+						<p class="text-xs text-muted-foreground">{ t(ctx, "person.identity_help") }</p>
+						<div>
+							@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+								{ t(ctx, "person.identity_save") }
+							}
+						</div>
+					</form>
+				}
+			}
 		</div>
 	</div>
 }
 
 // suspendPersonDialog shows what suspension cuts before it happens. Nothing
 // is deleted: applications receive a suspended status.
+// removeOwnOwnerDialog is the last step of handing a workspace over. It says what the
+// person loses before they lose it.
+templ removeOwnOwnerDialog(state personState) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: "remove-own-owner"}) {
+		@button.Button(button.Props{Variant: button.VariantOutline, Attributes: alertdialog.Trigger(ctx)}) {
+			{ t(ctx, "person.remove_own_owner.button") }
+		}
+		@alertdialog.Content() {
+			<form method="post" action={ templ.SafeURL("/admin/accounts/" + state.Account.UserID + "/role") } hx-boost="false">
+				<input type="hidden" name="tenant_role" value="member"/>
+				@alertdialog.Header() {
+					@alertdialog.Title() {
+						{ t(ctx, "person.remove_own_owner.title") }
+					}
+					@alertdialog.Description() {
+						{ t(ctx, "person.remove_own_owner.description") }
+					}
+				}
+				@alertdialog.Footer() {
+					@alertdialog.Cancel() {
+						{ t(ctx, "workspace.cancel") }
+					}
+					@alertdialog.Action(alertdialog.ActionProps{Variant: button.VariantDestructive, Attributes: templ.Attributes{"type": "submit"}}) {
+						{ t(ctx, "person.remove_own_owner.button") }
+					}
+				}
+			</form>
+		}
+	}
+}
+
 templ suspendPersonDialog(state personState) {
 	{{ name := accountName(state.Account) }}
 	@alertdialog.AlertDialog(alertdialog.Props{ID: "suspend-person"}) {
@@ -493,6 +732,9 @@ templ tenantOrganizationMain(state tenantOrganizationState) {
 	}
 	if !state.Writable {
 		@readOnlyNotice()
+	}
+	if state.CanAppoint {
+		@appointOwnerForm(state)
 	}
 	if len(state.Members) == 0 {
 		@ui.EmptyState(t(ctx, "tenant_org.empty.title"), t(ctx, "tenant_org.empty.description"))

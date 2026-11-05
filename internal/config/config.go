@@ -66,6 +66,8 @@ type Config struct {
 	SessionTTL     time.Duration `env:"SESSION_TTL" envDefault:"336h"`
 	TenantCacheTTL time.Duration `env:"TENANT_CACHE_TTL" envDefault:"5s"`
 	DefaultLocale  string        `env:"DEFAULT_LOCALE" envDefault:"en"`
+	// PrivacyNoticeURL is shown at sign-in and in every email when set.
+	PrivacyNoticeURL string `env:"PRIVACY_NOTICE_URL"`
 
 	AuthGitHubClientID               string        `env:"AUTH_GITHUB_CLIENT_ID"`
 	AuthGitHubClientSecret           string        `env:"AUTH_GITHUB_CLIENT_SECRET"`
@@ -287,6 +289,12 @@ func (c Config) Validate() error {
 	}
 	if c.DatabaseMaxConns < 0 {
 		errs = append(errs, errors.New("database max connections must be zero (pgx default) or positive"))
+	}
+	if c.PrivacyNoticeURL != "" {
+		notice, err := url.Parse(c.PrivacyNoticeURL)
+		if err != nil || notice.Scheme != "https" || notice.Host == "" || notice.User != nil {
+			errs = append(errs, errors.New("privacy notice URL must be an absolute https URL without credentials"))
+		}
 	}
 
 	baseURL, err := url.Parse(c.BaseURL)

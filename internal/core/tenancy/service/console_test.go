@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/beewii/console/internal/core/tenancy/domain"
@@ -58,6 +59,22 @@ func TestConsoleRefusesAMemberWithoutTouchingTheStore(t *testing.T) {
 		{name: "set account tenant role", call: func(s *Service, a domain.Actor) error {
 			_, err := s.SetAccountTenantRole(ctx, a, testUser, domain.TenantRoleOwner)
 			return err
+		}},
+		{name: "read tenant settings", call: func(s *Service, a domain.Actor) error {
+			_, err := s.TenantSettings(ctx, a)
+			return err
+		}},
+		{name: "update tenant record", call: func(s *Service, a domain.Actor) error {
+			return s.UpdateTenantRecord(ctx, a, domain.Record{Name: "Renamed"})
+		}},
+		{name: "designate contact", call: func(s *Service, a domain.Actor) error {
+			return s.DesignateContact(ctx, a, domain.NewContact{Email: "a@example.test", Functions: []string{domain.ContactTechnical}})
+		}},
+		{name: "set contact functions", call: func(s *Service, a domain.Actor) error {
+			return s.SetContactFunctions(ctx, a, testUser, nil)
+		}},
+		{name: "update account identity", call: func(s *Service, a domain.Actor) error {
+			return s.UpdateAccountIdentity(ctx, a, testUser, domain.AccountIdentity{Email: "a@example.test"})
 		}},
 	}
 	for _, tt := range tests {
@@ -216,5 +233,101 @@ func TestLastOwnerSentinelSurvivesWrapping(t *testing.T) {
 	}
 	if _, err := service.SetTenantOrganizationMembership(ctx, tenantOwner(), "main", testUser, domain.OrganizationRoleMember, domain.StatusActive); !errors.Is(err, domain.ErrLastOwner) {
 		t.Fatalf("membership error=%v", err)
+	}
+}
+
+func TestUpdateTenantRecordNormalizesAndValidates(t *testing.T) {
+	ctx := context.Background()
+	owner := domain.Actor{TenantID: testTenant, UserID: testUser, TenantRole: domain.TenantRoleOwner}
+	store := &recordingStore{}
+	service := New(store)
+	if err := service.UpdateTenantRecord(ctx, owner, domain.Record{Name: "  Renamed  ", LegalName: " Acme SAS ", Country: "fr", RegistrationNumber: " 123 "}); err != nil {
+		t.Fatal(err)
+	}
+	if want := (domain.Record{Name: "Renamed", LegalName: "Acme SAS", Country: "FR", RegistrationNumber: "123"}); store.record != want || store.actor.TenantID != testTenant {
+		t.Fatalf("record=%+v actor=%+v", store.record, store.actor)
+	}
+	calls := store.calls
+	for field, record := range map[string]domain.Record{
+		"name":                {Name: "bad\x00name"},
+		"legal_name":          {Name: "A", LegalName: strings.Repeat("a", 201)},
+		"country":             {Name: "A", Country: "FRA"},
+		"registration_number": {Name: "A", RegistrationNumber: strings.Repeat("1", 65)},
+	} {
+		var validation *domain.ValidationError
+		if err := service.UpdateTenantRecord(ctx, owner, record); !errors.As(err, &validation) || validation.Field != field {
+			t.Fatalf("field=%s error=%v", field, err)
+		}
+	}
+	for _, name := range []string{"", "   ", strings.Repeat("a", 201)} {
+		var validation *domain.ValidationError
+		if err := service.UpdateTenantRecord(ctx, owner, domain.Record{Name: name}); !errors.As(err, &validation) || validation.Field != "name" {
+			t.Fatalf("name=%q error=%v", name, err)
+		}
+	}
+	if store.calls != calls {
+		t.Fatalf("an invalid record reached the store: %d calls", store.calls-calls)
+	}
+	settings, err := service.TenantSettings(ctx, owner)
+	if err != nil || settings.Tenant.ID != testTenant || settings.Record.Reference != "BW-2026-00001" || len(settings.Domains) != 1 || store.listTenant != testTenant {
+		t.Fatalf("settings=%+v %v", settings, err)
+	}
+	store.err = errors.New("store failed")
+	if _, err := service.TenantSettings(ctx, owner); !errors.Is(err, store.err) {
+		t.Fatalf("store failure lost: %v", err)
+	}
+}
+
+func TestDesignateContactNormalizesAndNeedsAFunction(t *testing.T) {
+	ctx := context.Background()
+	owner := domain.Actor{TenantID: testTenant, UserID: testUser, TenantRole: domain.TenantRoleOwner}
+	store := &recordingStore{}
+	service := New(store)
+	err := service.DesignateContact(ctx, owner, domain.NewContact{Email: " DPO@Example.TEST ", DisplayName: " Ada ", Functions: []string{domain.ContactPrivacy, domain.ContactAdministrative}})
+	if err != nil || store.contact.Email != "dpo@example.test" || store.contact.DisplayName != "Ada" || len(store.contact.Functions) != 2 || store.contact.Functions[0] != domain.ContactAdministrative {
+		t.Fatalf("contact=%+v err=%v", store.contact, err)
+	}
+	calls := store.calls
+	for field, contact := range map[string]domain.NewContact{
+		"email":        {Email: "nope", Functions: []string{domain.ContactPrivacy}},
+		"display_name": {Email: "a@example.test", DisplayName: strings.Repeat("a", 201), Functions: []string{domain.ContactPrivacy}},
+		"functions":    {Email: "a@example.test"},
+	} {
+		var validation *domain.ValidationError
+		if err := service.DesignateContact(ctx, owner, contact); !errors.As(err, &validation) || validation.Field != field {
+			t.Fatalf("field=%s err=%v", field, err)
+		}
+	}
+	var validation *domain.ValidationError
+	if err := service.SetContactFunctions(ctx, owner, testUser, []string{"billing"}); !errors.As(err, &validation) || validation.Field != "functions" {
+		t.Fatalf("unknown function: %v", err)
+	}
+	if store.calls != calls {
+		t.Fatal("an invalid contact reached the store")
+	}
+	// No function withdraws a designation.
+	if err := service.SetContactFunctions(ctx, owner, testUser, nil); err != nil || store.contactUser != testUser || len(store.contact.Functions) != 0 {
+		t.Fatalf("withdraw: %+v %v", store.contact, err)
+	}
+}
+
+func TestUpdateAccountIdentityRefusesOneself(t *testing.T) {
+	ctx := context.Background()
+	owner := domain.Actor{TenantID: testTenant, UserID: testUser, TenantRole: domain.TenantRoleOwner}
+	store := &recordingStore{}
+	service := New(store)
+	if err := service.UpdateAccountIdentity(ctx, owner, testUser, domain.AccountIdentity{Email: "new@example.test"}); !errors.Is(err, domain.ErrForbidden) || store.calls != 0 {
+		t.Fatalf("self: %v calls=%d", err, store.calls)
+	}
+	other := "00000000-0000-0000-0000-000000000999"
+	if err := service.UpdateAccountIdentity(ctx, owner, other, domain.AccountIdentity{Email: " New@Example.TEST ", DisplayName: " Ada "}); err != nil {
+		t.Fatal(err)
+	}
+	if store.contactUser != other || store.identity.Email != "new@example.test" || store.identity.DisplayName != "Ada" {
+		t.Fatalf("user=%s identity=%+v", store.contactUser, store.identity)
+	}
+	var validation *domain.ValidationError
+	if err := service.UpdateAccountIdentity(ctx, owner, other, domain.AccountIdentity{Email: "nope"}); !errors.As(err, &validation) || validation.Field != "email" {
+		t.Fatalf("bad address: %v", err)
 	}
 }

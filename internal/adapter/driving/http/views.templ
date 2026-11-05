@@ -44,6 +44,24 @@ templ noticeCard(heading, message string) {
 	</main>
 }
 
+// lastOwnerPage leads to People, where another owner is appointed, when the viewer
+// can open it.
+templ lastOwnerPage(people bool) {
+	@layout(t(ctx, "notice.last_owner.title")) {
+		@lastOwnerMain(people)
+	}
+}
+
+templ lastOwnerMain(people bool) {
+	<title>{ t(ctx, "notice.last_owner.title") }</title>
+	@noticeCard("notice.last_owner.title", "notice.last_owner.message") {
+		if people {
+			<a class="text-sm font-medium underline underline-offset-4" href="/admin/accounts">{ t(ctx, "nav.people") }</a>
+		}
+		<a class="text-sm font-medium underline underline-offset-4" href="/">{ t(ctx, "common.return_home") }</a>
+	}
+}
+
 templ noticePage(title, heading, message string) {
 	@layout(t(ctx, title)) {
 		@noticeMain(title, heading, message)

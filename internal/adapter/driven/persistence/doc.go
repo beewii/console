@@ -64,6 +64,35 @@
 // horizon with it. A page that caught up moves observed_until, the horizon,
 // to the database time taken before its request, never back; RestartEvents
 // stamps restarted_at, before which no sync counts as observed.
+// Migration 000023 adds the tenant record and removes the blind owner correction
+// of migration 000022. tenant_profiles is separate from
+// tenants so that editing it leaves tenants.updated_at, the source of the
+// application ETag, alone; it is under forced row security, and console_app has no
+// write grant on its generated reference. A trigger gives every new tenant a row,
+// whichever path created it. tenant_follow_up scopes itself to one tenant to read
+// the reference, the owner state and the best email state among active owners, and
+// restores the caller's scope. record_platform_tenancy_event writes the tenant
+// journal under the fixed urn:console:actor:platform, the only URI console_app can
+// write, for a closed list of acts and only inside the same tenant's scope.
+// tenant.record_updated is never published. A rename is published once, by its
+// tenant journal row, and platform_events publishes a positive list of actions.
+// Migration 000024 adds tenant_contacts under forced row security, removed by cascade
+// with its account, so purges need no change. A designation is journaled on its
+// account, which a member purge erases, and stays out of publication. Reading contacts
+// in the platform shell writes its audit record in the same transaction. Changing an
+// address goes through updateAccountIdentity, which detaches the account and clears
+// its sign-in dates. stampAccountSignIn writes those dates on the account of the tenant
+// a session enters, never on the person's other accounts. The outbox also carries
+// tenant_notice.send.v1, for active owners who have signed in; Claim drops one whose
+// recipient is no longer such an owner.
+// Migration 000025 lets the owner read and update users with no tenant in scope,
+// which list_active_principal_tenants, resolve_active_principal_account,
+// attach_principal_accounts and delete_orphan_principals need under an owner that is
+// neither a superuser nor BYPASSRLS. No other function needs it: each filters by tenant
+// and sets its own scope. A superuser hides this class of defect, so the
+// TestRestrictedOwner tests run against postgres-test-restricted.
+// Migration 000026 adds adoption counts to tenant_follow_up, which still scopes itself
+// to one tenant. Accounts and organizations pending deletion count nowhere.
 // The member ETags of migration 000021 (app_member_sync) are RLS-free sync
 // bookkeeping too, holding identifiers and opaque versions only; a foreign key
 // to users drops them with a purged member, and SaveMemberETag records nothing

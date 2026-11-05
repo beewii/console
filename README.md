@@ -116,7 +116,10 @@ make verify
 
 `make test-integration` owns an isolated `postgres-test` Compose service with a
 tmpfs data directory and fixed test-only roles. It always removes the service.
-Both integration packages share that database, so they run one at a time. The
+Both integration packages share that database, so they run one at a time. There
+`console` is a superuser, which row security never binds, so a second service,
+`postgres-test-restricted`, runs the same migrations under the production owner for
+the `TestRestrictedOwner` tests. The
 `internal/cli` resilience test runs the real application sync worker against a
 controlled mTLS App Covenant server: the application keeps its state while the
 worker is stopped, a member added meanwhile stays pending and arrives after the
@@ -280,6 +283,7 @@ The user shell runs on tenant hosts and calls the tenant a workspace:
 | `/admin/access` | tenant owner | people by organizations matrix |
 | `/admin/audit` | tenant owner | activity in sentences, filtered by kind and person |
 | `/admin/applications` | tenant owner | applications and their settings links per organization |
+| `/admin/settings` | tenant owner | the tenant's record: edit its name, legal name, country and registration number; read its reference, address and domains; manage contacts |
 | `/o/{slug}/overview`, `/members`, `/members/{userID}`, `/members/new`, `/teams`, `/activity` | organization owner or admin | organization pages; add member by exact address |
 | `/account/access`, `/account` | everyone | why each organization and application is open; profile |
 | `/search?q=` | everyone | people the viewer manages, for the Ctrl K dialog |
@@ -287,14 +291,52 @@ The user shell runs on tenant hosts and calls the tenant a workspace:
 The administrator shell runs on the base host under `/platform` with the
 `admin:platform` permission in standalone mode: Operations (`/platform`),
 Tenants (`/platform/tenants`, with views and search), a tenant page with tabs,
-Create tenant (`/platform/tenants/new`, with a live address check), and
-Applications. Suspending a tenant requires typing its slug. Both shells are
-sidebar layouts collapsible with Ctrl B; Ctrl K opens search.
+the record form (`/platform/tenants/{id}/edit`), Create tenant
+(`/platform/tenants/new`), and Applications. Creation goes through server-rendered
+steps: identity, with a live address check and a slug suggested from the name; first
+owner and up to three contacts; address; review. Values travel between steps in POST
+bodies and nothing is stored before the last one, which writes everything in one
+transaction. Suspending a tenant requires typing its slug, and suspending a domain its
+hostname. Both shells are sidebar layouts collapsible with Ctrl B; Ctrl K opens search.
 
-The access email of an account that never signed in can be sent again from
-the person page or, for the first owner, from the tenant page. A resend is not
-written to the tenant audit, whose account events are published to the
-applications as member changes.
+An owner hands a tenant over in two steps. They appoint another owner from that person's
+page, then remove their own role from their own page, which offers this only while
+another active owner exists and returns them to `/`. The last-owner guard in the store
+still decides. A tenant owner appoints an organization's owner from
+`/admin/organizations/{slug}/members`.
+
+The access email of an account that never signed in can be sent again from the person
+page or, for a contact, from the tenant's Contacts tab. A resend is not written to the
+tenant audit, whose account events are published to the applications as member
+changes.
+
+A tenant's contacts are every owner and each account designated under a closed list of
+functions (`administrative`, `technical`, `security`, `privacy`). The Contacts tab,
+`/platform/tenants/{id}/contacts`, is the one platform page that names people; each
+opening is recorded with the read, and an act on any other account answers 404. From it
+the administrator adds a contact or an owner, which recovers a tenant with none, changes
+functions, suspends a contact except the last active owner, and resends the access
+email. They correct an address only until that person signs in. Replacing someone who
+has signed in takes adding an owner and suspending the old one. Their own address is
+refused. These forms follow the `member` resource. Each act enters the tenant journal
+under `urn:console:actor:platform`, and owners who have signed in receive a notice with
+no detail. A tenant owner manages contacts in `/admin/settings`, and changes another
+person's name and address on their page, never their own; a new address removes that
+person's access until they sign in with it.
+
+Each tenant has a record, whichever path created it: a generated, immutable
+reference such as `BW-2026-00042`, the name, and optional legal name, country,
+registration number and external reference. Both shells edit it, except that the
+external reference belongs to the operator and the tenant owner never sees it. Only
+a new name reaches applications; the rest stays in the console, so editing it moves
+neither the ETag nor the change feed. Lists and search find a tenant by its
+reference. The tenant owner reads the platform's acts in `/admin/audit` under
+`urn:console:actor:platform`, including the tenant's creation. The tenant page shows
+whether owners can reach the tenant as a state (`active`, `never_signed_in`,
+`no_active_owner`), which migration `000023_tenant_record` reads one tenant at a
+time, never who they are. A tenant whose owners never came and have no access
+email on its way needs attention, even once that email's record has reached its
+retention.
 
 ## Application registry
 
@@ -320,9 +362,12 @@ other platform pages reuse the last read for up to 30 seconds; an unreachable
 application raises a banner on every platform page.
 
 A tenant's page, `/platform/tenants/{tenantID}`, shows its identity, domains,
-lifecycle (created, provisioned, observed, invited), provisioning per
-application, and platform activity. It never shows members, counts,
-organizations, quotas, or content. The core still reads
+lifecycle (created, provisioned, observed, invited), contacts on their own tab with
+their sign-in dates, a follow-up tab, provisioning per application, and platform
+activity. The follow-up tab and the tenant list count active, suspended and
+never-signed-in accounts and organizations, and show the last sign-in, naming nobody.
+No page names another member or an organization, or shows quotas or content. The core
+still reads
 `CONSOLE_APP_<ID>_SUPPORT_READS` for a future support mode, but no page
 renders them.
 
@@ -439,7 +484,10 @@ generated templ or compiled CSS.
 
 The database role names are fixed:
 
-- `console` owns and runs migrations;
+- `console` owns and runs migrations, and should be `NOSUPERUSER NOBYPASSRLS`, so
+  that forced row security also binds what it runs. Migration
+  `000025_principal_accounts` gives it one exception: reading and attaching accounts
+  across tenants, which the functions behind sign-in and orphan maintenance need;
 - `console_app` runs the public data plane and is `NOBYPASSRLS`;
 - `console_provisioner` runs the control plane and CLI and is `NOBYPASSRLS`;
 - `console_webhook` runs managed delivery and is `NOBYPASSRLS`, without access
@@ -496,6 +544,7 @@ Important variables:
 | `CONSOLE_SMTP_ADDRESS` | `localhost:1025` |
 | `CONSOLE_WORKER_MAX_ATTEMPTS` | `5` |
 | `CONSOLE_ACCESS_EMAIL_RETENTION` | `720h` |
+| `CONSOLE_PRIVACY_NOTICE_URL` | empty; an `https` URL shown at sign-in and in every email |
 | `CONSOLE_ORPHAN_PRINCIPAL_RETENTION` | `720h` |
 | `CONSOLE_APPS` | empty; declared application IDs, see `.env.dist` |
 | `CONSOLE_APPSYNC_TIMEOUT` | `10s`; one second through one minute |

@@ -239,12 +239,9 @@ func TestPlatformTenantPagesAndTypedConfirmation(t *testing.T) {
 	platform := &statusPlatform{}
 	handler := newStandaloneTestHandler(auth, tenancy, platform)
 	base := "http://app.localhost:8080/platform/tenants/" + httpTenantID
-	expectPage(t, handler, base, http.StatusOK, "Lifecycle", "Created", "Suspend Demo?", `name="confirm"`, "Members, organizations, quotas, and application content are not shown here.", `action="/platform/tenants/`+httpTenantID+`/access-email"`)
-	// The resend follows the first owner's account, not the tenant: once they
-	// have signed in it is not offered.
-	platform.signedIn = true
-	if body := get(t, handler, base, false).Body.String(); strings.Contains(body, "/access-email") {
-		t.Fatal("resend offered after the first owner signed in")
+	expectPage(t, handler, base, http.StatusOK, "Lifecycle", "Created", "Suspend Demo?", `name="confirm"`, "members who are not contacts are not shown here.", `href="/platform/tenants/`+httpTenantID+`/contacts"`)
+	if body := get(t, handler, base, false).Body.String(); strings.Contains(body, "@example.test") {
+		t.Fatal("the overview names a person")
 	}
 	expectPage(t, handler, base+"?tab=domains", http.StatusOK, "demo.localhost", "Suspend domain")
 	expectPage(t, handler, base+"?tab=activity", http.StatusOK, "Tenant created")
@@ -285,11 +282,6 @@ func TestPlatformRefusalNamesThePermission(t *testing.T) {
 type statusPlatform struct {
 	fakePlatform
 	statuses int
-	signedIn bool
-}
-
-func (p *statusPlatform) InitialEmail(context.Context, platformdomain.Actor, string) (platformdomain.InitialEmail, error) {
-	return platformdomain.InitialEmail{UserID: httpUserID, Status: "sent", AccountActive: true, SignedIn: p.signedIn}, nil
 }
 
 func (p *statusPlatform) SetTenantStatus(context.Context, platformdomain.Actor, string, platformdomain.Status) error {

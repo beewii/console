@@ -13,17 +13,37 @@ type Store interface {
 	Tenant(ctx context.Context, tenantID string) (domain.Tenant, error)
 	CreateTenant(context.Context, domain.Actor, domain.CreateTenant) (domain.Tenant, error)
 	SetTenantStatus(context.Context, domain.Actor, string, domain.Status) error
+	// TenantRecord reads one tenant's record, or returns domain.ErrNotFound.
+	TenantRecord(ctx context.Context, tenantID string) (domain.Record, error)
+	// UpdateRecord writes the record's editable fields and their audit records
+	// in one transaction. Unchanged fields write nothing. A deleted tenant
+	// returns ErrRefused.
+	UpdateRecord(ctx context.Context, actor domain.Actor, tenantID string, record domain.Record) error
 	SetDomainStatus(context.Context, domain.Actor, string, string, domain.Status) error
 	TenantDomains(ctx context.Context, tenantID string) ([]domain.Domain, error)
 	// TenantEvents returns the platform audit records of one tenant and its
 	// domains, newest first.
 	TenantEvents(ctx context.Context, tenantID string, limit int) ([]domain.Event, error)
 	// AddressTaken reports whether a tenant already uses the slug or a tenant
-	// domain the hostname.
+	// domain the hostname, or an application still reserves the slug through a
+	// hostname it received.
 	AddressTaken(ctx context.Context, slug, hostname string) (bool, error)
-	// InitialEmail reads the first owner's account and access email state.
-	InitialEmail(ctx context.Context, tenantID string) (domain.InitialEmail, error)
-	// RequeueInitialEmail queues the first owner's access email again when
-	// domain.InitialEmail.CanRequeue allows it, else returns ErrConflict.
-	RequeueInitialEmail(ctx context.Context, actor domain.Actor, tenantID string) error
+	// Contacts reads a tenant's contacts and records the read under the actor in
+	// one transaction, or returns domain.ErrNotFound. A read that cannot be
+	// recorded returns nothing.
+	Contacts(ctx context.Context, actor domain.Actor, tenantID string) ([]domain.Contact, error)
+	// Each act below locks the tenant's owners, writes its audit records in one
+	// transaction, and queues a notice to the owners unless nothing changed. It
+	// returns ErrNotFound for an account that is not a contact, ErrConflict when
+	// another account holds an address, ErrOwnAddress for the actor's own address,
+	// ErrLastOwner for the last active owner, and ErrRefused when the state of the
+	// tenant or the contact does not allow it.
+	AddContact(ctx context.Context, actor domain.Actor, tenantID string, contact domain.NewContact) error
+	AddOwner(ctx context.Context, actor domain.Actor, tenantID string, contact domain.NewContact) error
+	SetContactFunctions(ctx context.Context, actor domain.Actor, tenantID, userID string, functions []string) error
+	CorrectContact(ctx context.Context, actor domain.Actor, tenantID, userID, email, displayName string) error
+	SetContactStatus(ctx context.Context, actor domain.Actor, tenantID, userID string, status domain.Status) error
+	// RequeueContactEmail queues the access email again when domain.Contact.CanResend
+	// allows it. It tells no owner and writes no tenant journal record.
+	RequeueContactEmail(ctx context.Context, actor domain.Actor, tenantID, userID string) error
 }

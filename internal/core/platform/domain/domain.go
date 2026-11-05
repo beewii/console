@@ -14,7 +14,15 @@ import (
 var (
 	ErrForbidden = errors.New("platform permission required")
 	ErrNotFound  = errors.New("platform record not found")
-	ErrConflict  = errors.New("platform record conflicts with existing data")
+	// ErrConflict means a value is already taken, and only that.
+	ErrConflict = errors.New("platform record conflicts with existing data")
+	// ErrRefused means the record's current state does not allow the act, such
+	// as a tenant pending deletion.
+	ErrRefused = errors.New("platform record does not allow this in its current state")
+	// ErrOwnAddress refuses an administrator naming their own address.
+	ErrOwnAddress = errors.New("platform administrator named their own address")
+	// ErrLastOwner protects a tenant's only active owner.
+	ErrLastOwner = errors.New("platform record is the tenant's last active owner")
 )
 
 type ValidationError struct{ Field, Message string }
@@ -31,11 +39,56 @@ const (
 	StatusSuspended Status = "suspended"
 )
 
+// OwnerState says whether a tenant's owners can reach it. It is a state, never
+// an identity or a count: the administrator shell shows no member.
+type OwnerState string
+
+const (
+	OwnerActive        OwnerState = "active"
+	OwnerNeverSignedIn OwnerState = "never_signed_in"
+	OwnerMissing       OwnerState = "no_active_owner"
+)
+
 type Tenant struct {
-	ID, Slug, Name, Domain string
-	Status                 Status
-	InitialEmailStatus     string
-	CreatedAt              time.Time
+	ID, Slug, Name, Domain, Reference string
+	Status                            Status
+	// OwnerEmailStatus is the best access email state among active owners.
+	OwnerEmailStatus string
+	OwnerState       OwnerState
+	FollowUp         FollowUp
+	CreatedAt        time.Time
+}
+
+// FollowUp says how a tenant is adopted, in counts and never by person: for members
+// who are not contacts, the operator is a processor. Counts leave out accounts and
+// organizations pending deletion. A suspended account counts only as suspended.
+type FollowUp struct {
+	ActiveUsers, SuspendedUsers, NeverSignedInUsers, Organizations int
+	// LastSignInAt is zero when nobody has signed in.
+	LastSignInAt time.Time
+}
+
+// SignedInUsers counts the active accounts someone has signed in with.
+func (f FollowUp) SignedInUsers() int { return f.ActiveUsers - f.NeverSignedInUsers }
+
+// Record is what the console keeps about a tenant as a customer. Reference is
+// generated and never written from here. Only Name reaches applications, and
+// ExternalReference is the operator's own: the tenant owner never sees it.
+type Record struct {
+	Reference, Name, LegalName, Country, RegistrationNumber, ExternalReference string
+}
+
+// OwnerNeedsAttention reports a tenant nobody can administer and nothing is
+// about to fix: no active owner, or an owner who never signed in with no access
+// email on its way. A sent email leaves the owner time to come.
+func (t Tenant) OwnerNeedsAttention() bool {
+	switch t.OwnerState {
+	case OwnerMissing:
+		return true
+	case OwnerNeverSignedIn:
+		return t.OwnerEmailStatus == "failed" || t.OwnerEmailStatus == "not_queued"
+	}
+	return false
 }
 
 // Domain is one console hostname of a tenant.
@@ -51,27 +104,18 @@ type Event struct {
 	OccurredAt        time.Time
 }
 
-// InitialEmail is the delivery state of a tenant's first owner's access email,
-// with what is needed to decide whether it may be sent again.
-type InitialEmail struct {
-	UserID        string
-	Status        string
-	AccountActive bool
-	SignedIn      bool
-}
-
-// CanRequeue mirrors the tenant console rule: an active owner who has never
-// signed in and whose message is not being delivered.
-func (e InitialEmail) CanRequeue() bool {
-	return e.AccountActive && !e.SignedIn && e.Status != "pending" && e.Status != "processing"
-}
-
 const (
 	InitialOrganizationSlug = "home"
 	InitialOrganizationName = "Home"
 )
 
-type CreateTenant struct{ Slug, Name, Domain, OwnerEmail string }
+// CreateTenant holds what one creation writes atomically. Record's Name and Reference
+// are ignored: the name is Name, and the reference is generated.
+type CreateTenant struct {
+	Slug, Name, Domain, OwnerEmail, OwnerName string
+	Record                                    Record
+	Contacts                                  []NewContact
+}
 
 func Authorize(actor Actor) error {
 	if actor.PlatformRole != "admin:platform" || !canonicalUUID(actor.PrincipalID) {
@@ -90,8 +134,16 @@ func NormalizeID(value string) (string, error) {
 	return value, nil
 }
 
+// NormalizeUserID accepts only the canonical lowercase UUID form.
+func NormalizeUserID(value string) (string, error) {
+	if !canonicalUUID(value) {
+		return "", &ValidationError{Field: "user_id", Message: "must be a canonical lowercase UUID"}
+	}
+	return value, nil
+}
+
 func NormalizeHostname(value string) (string, error) {
-	input, err := NormalizeCreate(CreateTenant{Slug: "valid", Name: "valid", Domain: value, OwnerEmail: "x@example.test"})
+	input, err := NormalizeCreateDomain(CreateTenant{Domain: value})
 	if err != nil {
 		return "", err
 	}
@@ -123,19 +175,116 @@ func NormalizeSlug(value string) (string, error) {
 	return value, nil
 }
 
+// NormalizeName returns a tenant name as stored.
+func NormalizeName(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 200 || !utf8.ValidString(value) || hasControl(value) {
+		return "", &ValidationError{Field: "name", Message: "must contain 1 to 200 printable UTF-8 bytes"}
+	}
+	return value, nil
+}
+
+// NormalizeRecord returns a record's editable fields as stored. Only the name is
+// required, since a tenant created over mTLS or before records existed has
+// nothing else.
+func NormalizeRecord(input Record) (Record, error) {
+	var err error
+	if input.Name, err = NormalizeName(input.Name); err != nil {
+		return Record{}, err
+	}
+	if input.LegalName, err = normalizeOptional("legal_name", input.LegalName, 200); err != nil {
+		return Record{}, err
+	}
+	if input.RegistrationNumber, err = normalizeOptional("registration_number", input.RegistrationNumber, 64); err != nil {
+		return Record{}, err
+	}
+	if input.ExternalReference, err = normalizeOptional("external_reference", input.ExternalReference, 64); err != nil {
+		return Record{}, err
+	}
+	input.Country = strings.ToUpper(strings.TrimSpace(input.Country))
+	if input.Country != "" && (len(input.Country) != 2 || input.Country[0] < 'A' || input.Country[0] > 'Z' || input.Country[1] < 'A' || input.Country[1] > 'Z') {
+		return Record{}, &ValidationError{Field: "country", Message: "must be a two-letter country code"}
+	}
+	return input, nil
+}
+
+func normalizeOptional(field, value string, limit int) (string, error) {
+	value = strings.TrimSpace(value)
+	if len(value) > limit || !utf8.ValidString(value) || hasControl(value) {
+		return "", &ValidationError{Field: field, Message: fmt.Sprintf("must contain at most %d printable UTF-8 bytes", limit)}
+	}
+	return value, nil
+}
+
+// NormalizeOwnerEmail returns an owner's address as stored.
+func NormalizeOwnerEmail(value string) (string, error) {
+	return normalizeEmail("owner_email", value)
+}
+
+// NormalizeCreate checks everything a creation writes. Its three parts are what each
+// step of the creation form validates.
 func NormalizeCreate(input CreateTenant) (CreateTenant, error) {
+	input, err := NormalizeCreateIdentity(input)
+	if err != nil {
+		return CreateTenant{}, err
+	}
+	if input, err = NormalizeCreateOwner(input); err != nil {
+		return CreateTenant{}, err
+	}
+	return NormalizeCreateDomain(input)
+}
+
+// NormalizeCreateIdentity checks the slug, the name and the rest of the record.
+func NormalizeCreateIdentity(input CreateTenant) (CreateTenant, error) {
 	var err error
 	if input.Slug, err = NormalizeSlug(input.Slug); err != nil {
 		return CreateTenant{}, err
 	}
-	input.Name = strings.TrimSpace(input.Name)
-	if input.Name == "" || len(input.Name) > 200 || !utf8.ValidString(input.Name) || hasControl(input.Name) {
-		return CreateTenant{}, &ValidationError{Field: "name", Message: "must contain 1 to 200 printable UTF-8 bytes"}
+	if input.Name, err = NormalizeName(input.Name); err != nil {
+		return CreateTenant{}, err
 	}
-	input.OwnerEmail = strings.ToLower(strings.TrimSpace(input.OwnerEmail))
-	if input.OwnerEmail == "" || len(input.OwnerEmail) > 320 || !strings.Contains(input.OwnerEmail, "@") || hasControl(input.OwnerEmail) {
-		return CreateTenant{}, &ValidationError{Field: "owner_email", Message: "must be a normalized email address"}
+	input.Record.Name = input.Name
+	if input.Record, err = NormalizeRecord(input.Record); err != nil {
+		return CreateTenant{}, err
 	}
+	return input, nil
+}
+
+// NormalizeCreateOwner checks the first owner and the contacts. Each contact needs at
+// least one function, and an address only once: the first owner's may be repeated, which
+// gives the owner those functions.
+func NormalizeCreateOwner(input CreateTenant) (CreateTenant, error) {
+	var err error
+	if input.OwnerEmail, err = NormalizeOwnerEmail(input.OwnerEmail); err != nil {
+		return CreateTenant{}, err
+	}
+	if input.OwnerName, err = normalizeOptional("owner_name", input.OwnerName, 200); err != nil {
+		return CreateTenant{}, err
+	}
+	var contacts []NewContact
+	for _, contact := range input.Contacts {
+		if contact.Email, contact.DisplayName, err = NormalizeContactAddress(contact.Email, contact.DisplayName); err != nil {
+			return CreateTenant{}, err
+		}
+		if contact.Functions, err = NormalizeContactFunctions(contact.Functions); err != nil {
+			return CreateTenant{}, err
+		}
+		if len(contact.Functions) == 0 {
+			return CreateTenant{}, &ValidationError{Field: "functions", Message: "must name at least one contact function"}
+		}
+		for _, previous := range contacts {
+			if previous.Email == contact.Email {
+				return CreateTenant{}, &ValidationError{Field: "contacts", Message: "must not repeat an address"}
+			}
+		}
+		contacts = append(contacts, contact)
+	}
+	input.Contacts = contacts
+	return input, nil
+}
+
+// NormalizeCreateDomain checks the optional console hostname.
+func NormalizeCreateDomain(input CreateTenant) (CreateTenant, error) {
 	input.Domain = strings.ToLower(strings.TrimSpace(input.Domain))
 	if input.Domain != "" {
 		if len(input.Domain) > 253 || net.ParseIP(input.Domain) != nil || strings.ContainsAny(input.Domain, "/:@?#[]") || strings.HasSuffix(input.Domain, ".") {

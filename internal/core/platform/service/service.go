@@ -68,6 +68,13 @@ func (s *Service) CreateTenant(ctx context.Context, actor domain.Actor, input do
 	if input.Domain != "" && input.Domain == s.reservedHostname {
 		return domain.Tenant{}, &domain.ValidationError{Field: "domain", Message: "is reserved by the shared application origin"}
 	}
+	taken, err := s.store.AddressTaken(ctx, input.Slug, input.Domain)
+	if err != nil {
+		return domain.Tenant{}, fmt.Errorf("check tenant address: %w", err)
+	}
+	if taken {
+		return domain.Tenant{}, domain.ErrConflict
+	}
 	item, err := s.store.CreateTenant(ctx, actor, input)
 	if err != nil {
 		return domain.Tenant{}, fmt.Errorf("create platform tenant: %w", err)
@@ -90,6 +97,42 @@ func (s *Service) SetTenantStatus(ctx context.Context, actor domain.Actor, tenan
 	}
 	return nil
 }
+
+// TenantRecord reads what the console keeps about one tenant as a customer.
+func (s *Service) TenantRecord(ctx context.Context, actor domain.Actor, tenantID string) (domain.Record, error) {
+	if err := domain.Authorize(actor); err != nil {
+		return domain.Record{}, err
+	}
+	tenantID, err := domain.NormalizeID(tenantID)
+	if err != nil {
+		return domain.Record{}, err
+	}
+	record, err := s.store.TenantRecord(ctx, tenantID)
+	if err != nil {
+		return domain.Record{}, fmt.Errorf("read platform tenant record: %w", err)
+	}
+	return record, nil
+}
+
+// UpdateRecord changes a tenant's record. The change feed carries a new name to
+// every application; the other fields stay in the console.
+func (s *Service) UpdateRecord(ctx context.Context, actor domain.Actor, tenantID string, record domain.Record) error {
+	if err := domain.Authorize(actor); err != nil {
+		return err
+	}
+	var err error
+	if tenantID, err = domain.NormalizeID(tenantID); err != nil {
+		return err
+	}
+	if record, err = domain.NormalizeRecord(record); err != nil {
+		return err
+	}
+	if err := s.store.UpdateRecord(ctx, actor, tenantID, record); err != nil {
+		return fmt.Errorf("update platform tenant record: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) SetDomainStatus(ctx context.Context, actor domain.Actor, tenantID, hostname string, status domain.Status) error {
 	if err := domain.Authorize(actor); err != nil {
 		return err
@@ -163,35 +206,4 @@ func (s *Service) AddressAvailable(ctx context.Context, actor domain.Actor, slug
 		return false, fmt.Errorf("check tenant address: %w", err)
 	}
 	return !taken, nil
-}
-
-func (s *Service) RequeueInitialEmail(ctx context.Context, actor domain.Actor, tenantID string) error {
-	if err := domain.Authorize(actor); err != nil {
-		return err
-	}
-	tenantID, err := domain.NormalizeID(tenantID)
-	if err != nil {
-		return err
-	}
-	if err := s.store.RequeueInitialEmail(ctx, actor, tenantID); err != nil {
-		return fmt.Errorf("requeue initial access email: %w", err)
-	}
-	return nil
-}
-
-// InitialEmail reports where the first owner's access email stands, with what
-// decides whether it may be sent again.
-func (s *Service) InitialEmail(ctx context.Context, actor domain.Actor, tenantID string) (domain.InitialEmail, error) {
-	if err := domain.Authorize(actor); err != nil {
-		return domain.InitialEmail{}, err
-	}
-	tenantID, err := domain.NormalizeID(tenantID)
-	if err != nil {
-		return domain.InitialEmail{}, err
-	}
-	email, err := s.store.InitialEmail(ctx, tenantID)
-	if err != nil {
-		return domain.InitialEmail{}, fmt.Errorf("read initial access email: %w", err)
-	}
-	return email, nil
 }

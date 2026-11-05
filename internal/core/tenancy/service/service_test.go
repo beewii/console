@@ -31,6 +31,10 @@ type recordingStore struct {
 	listOrg      string
 	email        string
 	locale       domain.LocaleChange
+	record       domain.Record
+	contact      domain.NewContact
+	contactUser  string
+	identity     domain.AccountIdentity
 	calls        int
 	err          error
 }
@@ -102,6 +106,46 @@ func (s *recordingStore) RequeueAccessEmail(_ context.Context, actor domain.Acto
 func (s *recordingStore) ListOrganizationMembers(_ context.Context, tenantID, organizationID string) ([]domain.OrganizationMember, error) {
 	s.calls, s.listTenant = s.calls+1, tenantID
 	return nil, s.err
+}
+func (s *recordingStore) Tenant(_ context.Context, tenantID string) (domain.Tenant, error) {
+	s.calls++
+	s.listTenant = tenantID
+	return domain.Tenant{ID: tenantID, Slug: "demo", Name: "Demo", Status: domain.StatusActive}, s.err
+}
+func (s *recordingStore) TenantRecord(_ context.Context, tenantID string) (domain.Record, error) {
+	s.calls++
+	s.listTenant = tenantID
+	return domain.Record{Reference: "BW-2026-00001", Name: "Demo"}, s.err
+}
+func (s *recordingStore) ListTenantDomains(_ context.Context, tenantID string) ([]domain.TenantDomain, error) {
+	s.calls++
+	s.listTenant = tenantID
+	return []domain.TenantDomain{{TenantID: tenantID, Hostname: "demo.example.com", Status: domain.StatusActive}}, s.err
+}
+func (s *recordingStore) ListContacts(_ context.Context, tenantID string) ([]domain.Contact, error) {
+	s.calls++
+	s.listTenant = tenantID
+	return []domain.Contact{{UserID: testUser, Email: "owner@example.test", TenantRole: domain.TenantRoleOwner, Status: domain.StatusActive}}, s.err
+}
+func (s *recordingStore) DesignateContact(_ context.Context, actor domain.Actor, contact domain.NewContact) error {
+	s.calls++
+	s.actor, s.contact = actor, contact
+	return s.err
+}
+func (s *recordingStore) SetContactFunctions(_ context.Context, actor domain.Actor, userID string, functions []string) error {
+	s.calls++
+	s.actor, s.contactUser, s.contact.Functions = actor, userID, functions
+	return s.err
+}
+func (s *recordingStore) UpdateAccountIdentity(_ context.Context, actor domain.Actor, userID string, identity domain.AccountIdentity) error {
+	s.calls++
+	s.actor, s.contactUser, s.identity = actor, userID, identity
+	return s.err
+}
+func (s *recordingStore) UpdateTenantRecord(_ context.Context, actor domain.Actor, record domain.Record) error {
+	s.calls++
+	s.actor, s.record = actor, record
+	return s.err
 }
 func (s *recordingStore) ListEvents(_ context.Context, tenantID string, limit int) ([]domain.Event, error) {
 	s.calls, s.listTenant, s.eventLimit = s.calls+1, tenantID, limit

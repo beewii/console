@@ -54,6 +54,11 @@ func (s *HandoffStore) Complete(ctx context.Context, input domain.HandoffComplet
 		return fmt.Errorf("begin handoff completion: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if input.TenantID != "" {
+		if err := LockLifecycleWrites(ctx, tx); err != nil {
+			return fmt.Errorf("lock lifecycle writes: %w", err)
+		}
+	}
 	var principalID string
 	err = tx.QueryRow(ctx, `SELECT principal_id FROM session_handoffs WHERE target_hostname=$1 AND token_hash=$2 AND browser_binding_hash=$3 AND expires_at>$4 AND active_tenant_id IS NOT DISTINCT FROM NULLIF($5, '')::uuid`, input.Hostname, input.CodeHash, input.BindingHash, input.Now, input.TenantID).Scan(&principalID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -79,6 +84,14 @@ func (s *HandoffStore) Complete(ctx context.Context, input domain.HandoffComplet
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO sessions(principal_id,hostname,active_tenant_id,provider_id,token_hash,expires_at) VALUES ($1,$2,NULLIF($3,'')::uuid,$4,$5,$6)`, principalID, input.Hostname, input.TenantID, providerID, input.TokenHash, input.ExpiresAt); err != nil {
 		return fmt.Errorf("insert handoff session: %w", err)
+	}
+	if input.TenantID != "" {
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, input.TenantID); err != nil {
+			return fmt.Errorf("set session tenant context: %w", err)
+		}
+		if err := stampAccountSignIn(ctx, tx, input.TenantID, principalID, input.Now); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit handoff session: %w", err)

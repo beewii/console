@@ -13,12 +13,13 @@ type Can struct {
 	ManageOrganizations bool
 	ManageAccounts      bool
 	ViewAuditLog        bool
+	ManageTenant        bool
 }
 
 // Workspace reports whether any entry of the Workspace navigation group is
 // permitted.
 func (c Can) Workspace() bool {
-	return c.ManageOrganizations || c.ManageAccounts || c.ViewAuditLog
+	return c.ManageOrganizations || c.ManageAccounts || c.ViewAuditLog || c.ManageTenant
 }
 
 // Org is an organization the viewer belongs to, with the role it holds there

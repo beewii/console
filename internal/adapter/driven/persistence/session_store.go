@@ -73,12 +73,18 @@ func (s *SessionStore) SelectTenant(ctx context.Context, hostname string, tokenH
 	if err != nil {
 		return domain.Identity{}, fmt.Errorf("resolve selected tenant: %w", err)
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE sessions SET active_tenant_id = $4 WHERE hostname = $1 AND token_hash = $2 AND principal_id = $3 AND expires_at > $5`, hostname, tokenHash, identity.PrincipalID, tenantID, now)
+	err = withTenant(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE sessions SET active_tenant_id = $4 WHERE hostname = $1 AND token_hash = $2 AND principal_id = $3 AND expires_at > $5`, hostname, tokenHash, identity.PrincipalID, tenantID, now)
+		if err != nil {
+			return fmt.Errorf("select session tenant: %w", err)
+		}
+		if tag.RowsAffected() != 1 {
+			return domain.ErrNotFound
+		}
+		return stampAccountSignIn(ctx, tx, tenantID, identity.PrincipalID, now)
+	})
 	if err != nil {
-		return domain.Identity{}, fmt.Errorf("select session tenant: %w", err)
-	}
-	if tag.RowsAffected() != 1 {
-		return domain.Identity{}, domain.ErrNotFound
+		return domain.Identity{}, err
 	}
 	return selected, nil
 }

@@ -293,6 +293,7 @@ Outcome: proof of the out-of-band argument without a demo stack.
 | 6 Resilience | 2 | 0.5 |
 | 7 Console shells | 0-6 | - |
 | 8 Interface language across applications | 2, 4 | - |
+| 9 Correct a tenant | 7 | 3-4 |
 
 ## Slice 7: console shells
 
@@ -333,6 +334,74 @@ synchronization model are in [Interface language](locale.md) (its slice 3).
   (migration `000021_member_sync_etags`) tells its own events from a
   person's; a language chosen in an application is adopted and written to the
   other draft.3 applications with `If-Match`, never back to its origin.
+
+## Slice 9: tenant record
+
+Status: step 1 of [Tenant record, contacts and owners](tenants.md), implemented on
+branch `feat/tenant-corrections`. It replaces the first version of this slice, which
+wrote the first owner's address blind. The inventory it comes from is in
+[Tenant feature](upgrade.md).
+
+- Outcome: each tenant has a reference and a record both shells can correct, at
+  `/platform/tenants/{id}/edit` and `/admin/settings` (permission `manage_tenant`).
+  Search finds a tenant by its reference, and a conflict page no longer answers for
+  a refusal.
+- Migration `000023_tenant_record`: `tenant_profiles` under forced row security, with
+  a trigger giving every tenant a row; `tenant_follow_up` reads the reference and the
+  owner state for one tenant at a time; `record_platform_tenancy_event` writes the
+  tenant journal under the fixed `urn:console:actor:platform`, for a closed list of
+  acts. `tenant.record_updated` stays out of publication, and a rename is published
+  once, by its tenant journal row.
+- The platform pages rest on the owner state rather than the outbox: a failed
+  email no longer stops flagging a tenant when its row reaches its retention.
+- Limits: the address check reads the hostnames applications received
+  (`app_tenant_sync.hostnames`) and not `tenant_domain_history`, which holds tenant
+  IDs only. A purged tenant takes those rows with it, so its slug still reads as
+  available while an application keeps it reserved; the limit noted in slice 2
+  stands.
+
+## Slice 10: tenant contacts
+
+Status: step 2 of [Tenant record, contacts and owners](tenants.md), implemented on
+branch `feat/tenant-corrections`.
+
+- Outcome: the operator sees and corrects a tenant's contacts and recovers a tenant
+  with no owner, and the customer is told. A tenant owner manages contacts in
+  `/admin/settings`, and another person's name and address on their page.
+- A sign-in stamps only the tenant it entered, in `HandoffStore.Complete` and
+  `SessionStore.SelectTenant`. "Never signed in" now means it, and it decides what
+  the operator may correct. Dates written before this fix over-report sign-ins,
+  which fails safe: a correction is refused and replacement applies.
+- Migration `000024_tenant_contacts`: `tenant_contacts` under forced row security,
+  removed by cascade with its account; the outbox message type
+  `tenant_notice.send.v1`; contact facts stay out of publication; more acts allowed
+  in `record_platform_tenancy_event`.
+- `CONSOLE_PRIVACY_NOTICE_URL` appears at sign-in and in every email.
+
+## Slice 10b: tenant follow-up
+
+Status: step 3 of [Tenant record, contacts and owners](tenants.md), implemented on
+branch `feat/tenant-corrections`.
+
+- Outcome: the operator judges a tenant's adoption without seeing its members, in the
+  tenant list and on a Follow-up tab. The Contacts tab adds each contact's sign-in dates.
+- Migration `000026_tenant_volumes`: `tenant_follow_up` adds active, suspended and
+  never-signed-in accounts, the organization count and the last sign-in.
+
+## Slice 10c: tenant journeys
+
+Status: step 4 of [Tenant record, contacts and owners](tenants.md), implemented on
+branch `feat/tenant-corrections`.
+
+- Outcome: no dead end at creation or when changing an owner. No migration.
+- Creation goes through server-rendered steps: identity, first owner and contacts,
+  address, review. Nothing is stored before the last one, which writes the tenant, its
+  record and its contacts in one transaction.
+- Owner handover: an owner removes their own role once another active owner exists, the
+  last-owner page leads to People, and an organization page appoints an owner.
+- Suspending a domain asks for its hostname, as suspending a tenant asks for its slug.
+- Check: create a tenant with contacts, recover a tenant with no owner, and hand a
+  tenant over to another owner in a browser.
 
 ## Deviations from repository rules (to document when implemented)
 

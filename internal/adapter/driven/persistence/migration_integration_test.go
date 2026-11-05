@@ -859,6 +859,22 @@ func openRoleDB(t *testing.T, databaseURL, username, password string) *sql.DB {
 	return db
 }
 
+// migrateToVersion moves to one version, however many migrations came after it, so a
+// new migration does not shift the tests that roll back to an older one.
+func migrateToVersion(t *testing.T, engine migrationEngine, version uint) {
+	t.Helper()
+	current, dirty, err := engine.Version()
+	if err != nil || dirty {
+		t.Fatalf("version=%d dirty=%t err=%v", current, dirty, err)
+	}
+	if current == version {
+		return
+	}
+	if err := engine.Steps(int(version) - int(current)); err != nil {
+		t.Fatalf("migrate to %d from %d: %v", version, current, err)
+	}
+}
+
 func roleDatabaseURL(t *testing.T, databaseURL, username, password string) string {
 	t.Helper()
 	parsed, err := url.Parse(databaseURL)

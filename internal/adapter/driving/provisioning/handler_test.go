@@ -81,6 +81,30 @@ func (f *fakeTenancyStore) ListTenantAccounts(context.Context, string) ([]tenant
 func (f *fakeTenancyStore) ListOrganizationMembers(context.Context, string, string) ([]tenantdomain.OrganizationMember, error) {
 	return nil, nil
 }
+func (f *fakeTenancyStore) Tenant(context.Context, string) (tenantdomain.Tenant, error) {
+	return f.tenant, nil
+}
+func (f *fakeTenancyStore) TenantRecord(context.Context, string) (tenantdomain.Record, error) {
+	return tenantdomain.Record{}, nil
+}
+func (f *fakeTenancyStore) ListTenantDomains(context.Context, string) ([]tenantdomain.TenantDomain, error) {
+	return nil, nil
+}
+func (f *fakeTenancyStore) ListContacts(context.Context, string) ([]tenantdomain.Contact, error) {
+	return nil, nil
+}
+func (f *fakeTenancyStore) DesignateContact(context.Context, tenantdomain.Actor, tenantdomain.NewContact) error {
+	return nil
+}
+func (f *fakeTenancyStore) SetContactFunctions(context.Context, tenantdomain.Actor, string, []string) error {
+	return nil
+}
+func (f *fakeTenancyStore) UpdateAccountIdentity(context.Context, tenantdomain.Actor, string, tenantdomain.AccountIdentity) error {
+	return nil
+}
+func (f *fakeTenancyStore) UpdateTenantRecord(context.Context, tenantdomain.Actor, tenantdomain.Record) error {
+	return nil
+}
 func (f *fakeTenancyStore) ListEvents(context.Context, string, int) ([]tenantdomain.Event, error) {
 	return nil, nil
 }

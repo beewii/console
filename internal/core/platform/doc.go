@@ -7,14 +7,44 @@
 // separate from the platform role. A tenant created without a domain gets
 // <slug>.<shared application hostname>, so it always has a tenant host for
 // sign-in and the application launcher. Bootstrap records the tenant, its domain,
-// first account, organization and membership in the same transaction; request
-// IDs connect their facts without exposing the actor in the publication data.
+// record, first account, contacts, organization and membership in the same
+// transaction, so a refused contact undoes it all; request IDs connect their facts
+// without exposing the actor in the publication data. NormalizeCreate is made of
+// NormalizeCreateIdentity, NormalizeCreateOwner and NormalizeCreateDomain, which a
+// form with several steps can run one at a time. A contact designated during creation
+// queues no notice, since no owner has signed in yet.
 // Deleted tenants remain visible without mutation actions until scheduled purge.
 // Tenant, TenantDomains and TenantEvents read one tenant's identity, creation
 // time, domains and platform audit for the administrator shell, never its
 // contents. AddressAvailable checks a slug and its default hostname before
-// creation; RequeueInitialEmail sends the first owner's access email again
-// while they have never signed in, and is not audited.
+// creation, and with CreateTenant refuses a slug an application still reserves
+// through a hostname it received.
+// Contacts are the only people this context can name: every owner, and every account
+// designated under a closed list of functions. Contacts records each read in the same
+// transaction. AddContact, AddOwner, SetContactFunctions, CorrectContact and
+// SetContactStatus each enter the tenant journal under urn:console:actor:platform and
+// queue a notice with no detail for owners who have signed in; an act on any other
+// account returns ErrNotFound. CorrectContact applies only until the person signs in:
+// replacing someone who has takes adding an owner and suspending the old one. An
+// administrator's own address returns ErrOwnAddress, and the last active owner
+// ErrLastOwner. RequeueContactEmail changes no account, so only the platform audit
+// keeps it. AddOwner recovers a tenant with no owner, and reactivates a suspended
+// account at that address.
+// Tenant.FollowUp says how a tenant is adopted, in counts and never by person, since
+// the operator is a processor for members who are not contacts. Sign-in dates per person
+// exist only on Contact, whose every read is recorded.
+// Each tenant has a record, whichever path created it: a generated, immutable
+// reference, the name, and optional legal name, country, registration number and
+// external reference. UpdateRecord changes it and TenantRecord reads it. Only the
+// name reaches applications, through the change feed; the external reference is
+// the operator's own and the tenant owner never sees it. Each act is audited under
+// the administrator in the platform audit and, when the tenant owner can see the
+// result, in the tenant journal under urn:console:actor:platform; tenant creation
+// is journaled the same way, so the new owner does not appear as its author.
+// Tenant.OwnerState reports whether owners can reach the tenant as a state, never
+// an identity or a count, and rests on sign-ins because an access email's record
+// does not outlive its retention. ErrConflict means a value is taken, and only
+// that; ErrRefused means the tenant's current state does not allow the act.
 // The provisioning lifecycle owns deletion and export acknowledgement; platform
 // status changes never reactivate a resource pending deletion.
 package platform

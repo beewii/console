@@ -1,6 +1,7 @@
 package httpadapter
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/axadrn/shadcn-templ/v2/components/alertdialog"
@@ -145,7 +146,9 @@ templ platformTenantsMain(state tenantsPageState) {
 						<th scope="col" class="hidden px-4 py-2 font-medium xl:table-cell">{ t(ctx, "platform.tenants.col.domain") }</th>
 						<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "platform.tenants.col.state") }</th>
 						<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "nav.applications") }</th>
-						<th scope="col" class="hidden px-4 py-2 font-medium xl:table-cell">{ t(ctx, "platform.tenants.col.access_email") }</th>
+						<th scope="col" class="hidden px-4 py-2 font-medium xl:table-cell">{ t(ctx, "platform.tenants.col.owner") }</th>
+						<th scope="col" class="hidden px-4 py-2 font-medium xl:table-cell">{ t(ctx, "platform.tenants.col.users") }</th>
+						<th scope="col" class="hidden px-4 py-2 font-medium xl:table-cell">{ t(ctx, "platform.tenants.col.last_sign_in") }</th>
 					</tr>
 				</thead>
 				<tbody class="divide-y">
@@ -154,7 +157,10 @@ templ platformTenantsMain(state tenantsPageState) {
 							<td class="px-4">
 								<a href={ templ.SafeURL("/platform/tenants/" + row.Tenant.ID) } class="block rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 									<span class="block font-medium">{ row.Tenant.Name }</span>
-									<span class="block font-mono text-xs text-muted-foreground">{ row.Tenant.Slug }</span>
+									<span class="flex flex-wrap gap-x-2 font-mono text-xs text-muted-foreground">
+										<span>{ row.Tenant.Reference }</span>
+										<span>{ row.Tenant.Slug }</span>
+									</span>
 								</a>
 							</td>
 							<td class="hidden px-4 font-mono text-xs xl:table-cell">{ displayOr(row.Tenant.Domain, t(ctx, "platform.none")) }</td>
@@ -173,8 +179,10 @@ templ platformTenantsMain(state tenantsPageState) {
 								</span>
 							</td>
 							<td class="hidden px-4 xl:table-cell">
-								@ui.StatusBadge(row.Tenant.InitialEmailStatus)
+								@ui.StatusBadge(string(row.Tenant.OwnerState))
 							</td>
+							<td class="hidden px-4 tabular-nums xl:table-cell">{ strconv.Itoa(row.Tenant.FollowUp.ActiveUsers) }</td>
+							<td class="hidden whitespace-nowrap px-4 text-xs text-muted-foreground xl:table-cell">{ ago(ctx, row.Tenant.FollowUp.LastSignInAt) }</td>
 						</tr>
 					}
 				</tbody>
@@ -219,9 +227,37 @@ templ tenantNotice(state tenantPageState) {
 			@ui.Notice("danger") {
 				{ t(ctx, "platform.tenant.notice.confirm") }
 			}
-		case "email-requeued":
+		case "contact-added":
 			@ui.Notice("success") {
-				{ t(ctx, "platform.tenant.notice.email_requeued") }
+				{ t(ctx, "platform.contacts.notice.added") }
+			}
+		case "owner-added":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.contacts.notice.owner_added") }
+			}
+		case "contact-updated":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.contacts.notice.updated") }
+			}
+		case "contact-corrected":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.contacts.notice.corrected") }
+			}
+		case "contact-status":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.contacts.notice.status") }
+			}
+		case "contact-email":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.contacts.notice.email") }
+			}
+		case "domain-confirm":
+			@ui.Notice("danger") {
+				{ t(ctx, "platform.tenant.notice.domain_confirm") }
+			}
+		case "record-updated":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.tenant.notice.record_updated") }
 			}
 	}
 }
@@ -233,10 +269,16 @@ templ tenantMain(state tenantPageState) {
 		<div class="min-w-0 flex-1">
 			<h1 class="truncate text-2xl font-semibold tracking-tight">{ tenant.Name }</h1>
 			<p class="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+				<span class="font-mono">{ state.Record.Reference }</span>
 				<span class="font-mono">{ tenant.Slug }</span>
 				@ui.StatusBadge(state.Row.Readiness())
 			</p>
 		</div>
+		if state.TenantsWritable && tenant.Status != platformdomain.StatusDeleted {
+			@button.Button(button.Props{Href: "/platform/tenants/" + tenant.ID + "/edit", Variant: button.VariantOutline}) {
+				{ t(ctx, "platform.tenant.edit.action") }
+			}
+		}
 		if state.TenantsWritable && tenant.Status != platformdomain.StatusDeleted {
 			if tenant.Status == platformdomain.StatusActive {
 				@suspendTenantDialog(tenant)
@@ -257,6 +299,10 @@ templ tenantMain(state tenantPageState) {
 		}
 	</nav>
 	switch state.Tab {
+		case "contacts":
+			@tenantContacts(state)
+		case "follow-up":
+			@tenantFollowUp(state)
 		case "provisioning":
 			@tenantProvisioning(state)
 		case "domains":
@@ -304,25 +350,238 @@ templ tenantOverview(state tenantPageState) {
 		<div class="grid content-start gap-6">
 			@ui.Section("identity-title", t(ctx, "platform.tenant.identity.heading")) {
 				<dl class="grid gap-3 text-sm">
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.reference") }</dt><dd class="flex items-center gap-2 font-mono text-xs">{ state.Record.Reference } @copybutton.CopyButton(copybutton.Props{Value: state.Record.Reference, Attrs: templ.Attributes{"aria-label": t(ctx, "platform.tenant.identity.copy_reference")}})</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.legal_name") }</dt><dd>{ displayOr(state.Record.LegalName, t(ctx, "platform.none")) }</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.country") }</dt><dd>{ displayOr(state.Record.Country, t(ctx, "platform.none")) }</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.registration_number") }</dt><dd>{ displayOr(state.Record.RegistrationNumber, t(ctx, "platform.none")) }</dd></div>
+					<div><dt class="text-muted-foreground">{ t(ctx, "record.external_reference") }</dt><dd>{ displayOr(state.Record.ExternalReference, t(ctx, "platform.none")) }</dd></div>
 					<div><dt class="text-muted-foreground">{ t(ctx, "platform.tenant.identity.identifier") }</dt><dd class="flex items-center gap-2 font-mono text-xs">{ tenant.ID } @copybutton.CopyButton(copybutton.Props{Value: tenant.ID, Attrs: templ.Attributes{"aria-label": t(ctx, "platform.tenant.identity.copy_id")}})</dd></div>
 					<div><dt class="text-muted-foreground">{ t(ctx, "platform.tenant.identity.console_domain") }</dt><dd class="font-mono text-xs">{ displayOr(tenant.Domain, t(ctx, "platform.none")) }</dd></div>
 					<div>
-						<dt class="text-muted-foreground">{ t(ctx, "platform.tenant.identity.first_owner_email") }</dt>
-						<dd class="mt-1">@ui.StatusBadge(tenant.InitialEmailStatus)</dd>
+						<dt class="text-muted-foreground">{ t(ctx, "platform.tenant.identity.owner_state") }</dt>
+						<dd class="mt-1">@ui.StatusBadge(string(tenant.OwnerState))</dd>
 					</div>
+					if tenant.OwnerState != platformdomain.OwnerActive {
+						<div>
+							<dt class="text-muted-foreground">{ t(ctx, "platform.tenant.identity.owner_email") }</dt>
+							<dd class="mt-1">@ui.StatusBadge(tenant.OwnerEmailStatus)</dd>
+						</div>
+					}
 				</dl>
-				if state.CanResend {
-					<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/access-email") } hx-boost="false" class="mt-4">
-						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
-							@icon.Mail()
-							{ t(ctx, "platform.tenant.identity.resend") }
-						}
-					</form>
-				}
+				<p class="mt-4 text-sm"><a href={ templ.SafeURL(tenantTabHref(tenant.ID, "contacts")) } class="font-medium underline underline-offset-4">{ t(ctx, "platform.tenant.identity.see_contacts") }</a></p>
 				<p class="mt-4 text-xs text-muted-foreground">{ t(ctx, "platform.tenant.identity.not_shown") }</p>
 			}
 		</div>
 	</div>
+}
+
+// tenantFollowUp shows how a tenant is adopted, in counts. Nobody is named here: sign-in
+// dates per person stay on the Contacts tab, whose every opening is recorded.
+templ tenantFollowUp(state tenantPageState) {
+	{{ tenant := state.Row.Tenant }}
+	{{ followUp := tenant.FollowUp }}
+	@ui.Section("follow-up-title", t(ctx, "platform.tenant.tab.follow_up")) {
+		<p class="mb-4 text-sm text-muted-foreground">{ t(ctx, "platform.follow_up.lead") }</p>
+		<div class="mb-4">
+			<p class="mb-1 flex justify-between text-sm">
+				<span>{ t(ctx, "platform.follow_up.signed_in") }</span>
+				<span class="tabular-nums">{ strconv.Itoa(followUp.SignedInUsers()) + " / " + strconv.Itoa(followUp.ActiveUsers) }</span>
+			</p>
+			<span class="block h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true"><span class={ "block h-full rounded-full bg-success", barWidth(followUp.SignedInUsers(), followUp.ActiveUsers) }></span></span>
+		</div>
+		<dl class="grid gap-3 text-sm sm:grid-cols-2">
+			<div><dt class="text-muted-foreground">{ t(ctx, "platform.follow_up.active_users") }</dt><dd class="tabular-nums">{ strconv.Itoa(followUp.ActiveUsers) }</dd></div>
+			<div><dt class="text-muted-foreground">{ t(ctx, "platform.follow_up.never_signed_in") }</dt><dd class="tabular-nums">{ strconv.Itoa(followUp.NeverSignedInUsers) }</dd></div>
+			<div><dt class="text-muted-foreground">{ t(ctx, "platform.follow_up.suspended_users") }</dt><dd class="tabular-nums">{ strconv.Itoa(followUp.SuspendedUsers) }</dd></div>
+			<div><dt class="text-muted-foreground">{ t(ctx, "platform.follow_up.organizations") }</dt><dd class="tabular-nums">{ strconv.Itoa(followUp.Organizations) }</dd></div>
+			<div><dt class="text-muted-foreground">{ t(ctx, "platform.follow_up.last_sign_in") }</dt><dd>{ ago(ctx, followUp.LastSignInAt) }</dd></div>
+		</dl>
+		<p class="mt-4 text-sm"><a href={ templ.SafeURL(tenantTabHref(tenant.ID, "contacts")) } class="font-medium underline underline-offset-4">{ t(ctx, "platform.tenant.identity.see_contacts") }</a></p>
+	}
+}
+
+// tenantContacts names the people the operator may read, and what they may do
+// about them. A form is hidden when the same act would be refused.
+templ tenantContacts(state tenantPageState) {
+	{{ tenant := state.Row.Tenant }}
+	{{ canAct := state.ContactsWritable && tenant.Status != platformdomain.StatusDeleted }}
+	{{ canInvite := state.ContactsWritable && tenant.Status == platformdomain.StatusActive }}
+	if state.ContactError != "" {
+		<p role="alert" class="bw-veil-danger mb-6 rounded-xl border px-4 py-3 text-sm">{ state.ContactError }</p>
+	}
+	<div class="grid gap-6">
+		@ui.Section("contacts-title", t(ctx, "platform.tenant.tab.contacts")) {
+			<p class="mb-4 text-sm text-muted-foreground">{ t(ctx, "platform.contacts.lead") }</p>
+			if len(state.Contacts) == 0 {
+				<p class="text-sm text-muted-foreground">{ t(ctx, "contact.none") }</p>
+			} else {
+				<ul class="divide-y">
+					for _, contact := range state.Contacts {
+						<li class="grid gap-2 py-3 first:pt-0 last:pb-0">
+							<div class="flex flex-wrap items-center gap-2">
+								<span class="font-medium">{ displayOr(contact.DisplayName, contact.Email) }</span>
+								if contact.DisplayName != "" {
+									<span class="text-sm text-muted-foreground">{ contact.Email }</span>
+								}
+								if contact.Owner {
+									<span class="rounded-full bg-secondary px-2 text-xs">{ t(ctx, "role_label.owner") }</span>
+								}
+								@ui.StatusBadge(string(contact.Status))
+								if !contact.SignedIn {
+									@ui.StatusBadge("never_signed_in")
+									@ui.StatusBadge(contact.AccessEmail)
+								}
+							</div>
+							if len(contact.Functions) > 0 {
+								<p class="text-sm text-muted-foreground">{ contactFunctionNames(ctx, contact.Functions) }</p>
+							}
+							if contact.SignedIn {
+								<p class="text-xs text-muted-foreground">{ t(ctx, "platform.contacts.sign_ins", ago(ctx, contact.FirstSignInAt), ago(ctx, contact.LastSignInAt)) }</p>
+							}
+							if canAct {
+								<details class="text-sm">
+									<summary class="cursor-pointer font-medium">{ t(ctx, "platform.contacts.manage") }</summary>
+									<div class="mt-3 grid gap-4">
+										<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/contacts/" + contact.UserID + "/functions") } hx-boost="false" class="grid gap-2">
+											@contactFunctionFields(contact.Functions)
+											<p class="text-xs text-muted-foreground">{ t(ctx, "contact.withdraw_help") }</p>
+											<div>
+												@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+													{ t(ctx, "contact.functions_save") }
+												}
+											</div>
+										</form>
+										if canInvite && contact.CanCorrect() {
+											<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/contacts/" + contact.UserID + "/address") } hx-boost="false" class="grid gap-2">
+												<label class="grid gap-1">
+													{ t(ctx, "field.email") }
+													@input.Input(input.Props{Type: "email", Name: "email", Value: contact.Email, Required: true, Attributes: templ.Attributes{"maxlength": "320", "autocomplete": "off"}})
+												</label>
+												<label class="grid gap-1">
+													{ t(ctx, "field.name") }
+													@input.Input(input.Props{Name: "display_name", Value: contact.DisplayName, Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off"}})
+												</label>
+												<p class="text-xs text-muted-foreground">{ t(ctx, "platform.contacts.correct_help") }</p>
+												<div>
+													@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+														{ t(ctx, "platform.contacts.correct_save") }
+													}
+												</div>
+											</form>
+										}
+										<div class="flex flex-wrap gap-2">
+											if canInvite && contact.CanResend() {
+												<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/contacts/" + contact.UserID + "/access-email") } hx-boost="false">
+													@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+														@icon.Mail()
+														{ t(ctx, "person.resend") }
+													}
+												</form>
+											}
+											<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/contacts/" + contact.UserID + "/status") } hx-boost="false">
+												if contact.Status == platformdomain.StatusActive {
+													<input type="hidden" name="status" value="suspended"/>
+													@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+														{ t(ctx, "platform.contacts.suspend") }
+													}
+												} else {
+													<input type="hidden" name="status" value="active"/>
+													@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+														{ t(ctx, "person.reactivate") }
+													}
+												}
+											</form>
+										</div>
+									</div>
+								</details>
+							}
+						</li>
+					}
+				</ul>
+			}
+		}
+		if canInvite {
+			<div class="grid gap-6 lg:grid-cols-2">
+				@ui.Section("contact-add-title", t(ctx, "contact.add_heading")) {
+					@addContactForm("/platform/tenants/"+tenant.ID+"/contacts", state.ContactForm.Email, state.ContactForm.DisplayName, state.ContactForm.Functions, state.ContactForm.Kind == "contact")
+				}
+				@ui.Section("owner-add-title", t(ctx, "platform.contacts.owner_heading")) {
+					{{ typed := state.ContactForm.Kind == "owner" }}
+					<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/contacts/owner") } hx-boost="false" class="grid gap-3">
+						<label class="grid gap-1 text-sm">
+							{ t(ctx, "field.email") }
+							if typed {
+								@input.Input(input.Props{Type: "email", Name: "email", Value: state.ContactForm.Email, Required: true, Attributes: templ.Attributes{"maxlength": "320", "autocomplete": "off"}})
+							} else {
+								@input.Input(input.Props{Type: "email", Name: "email", Required: true, Attributes: templ.Attributes{"maxlength": "320", "autocomplete": "off"}})
+							}
+						</label>
+						<label class="grid gap-1 text-sm">
+							{ t(ctx, "field.name") }
+							if typed {
+								@input.Input(input.Props{Name: "display_name", Value: state.ContactForm.DisplayName, Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off"}})
+							} else {
+								@input.Input(input.Props{Name: "display_name", Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off"}})
+							}
+						</label>
+						<p class="text-xs text-muted-foreground">{ t(ctx, "platform.contacts.owner_help") }</p>
+						<div>
+							@button.Button(button.Props{Type: button.TypeSubmit}) {
+								{ t(ctx, "platform.contacts.owner_save") }
+							}
+						</div>
+					</form>
+				}
+			</div>
+		}
+	</div>
+}
+
+// addContactForm designates an account by address, in either shell. Values appear
+// only when they were typed into this form.
+templ addContactForm(action, email, displayName string, functions []string, typed bool) {
+	<form method="post" action={ templ.SafeURL(action) } hx-boost="false" class="grid gap-3">
+		<label class="grid gap-1 text-sm">
+			{ t(ctx, "field.email") }
+			if typed {
+				@input.Input(input.Props{Type: "email", Name: "email", Value: email, Required: true, Attributes: templ.Attributes{"maxlength": "320", "autocomplete": "off"}})
+			} else {
+				@input.Input(input.Props{Type: "email", Name: "email", Required: true, Attributes: templ.Attributes{"maxlength": "320", "autocomplete": "off"}})
+			}
+		</label>
+		<label class="grid gap-1 text-sm">
+			{ t(ctx, "field.name") }
+			if typed {
+				@input.Input(input.Props{Name: "display_name", Value: displayName, Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off"}})
+			} else {
+				@input.Input(input.Props{Name: "display_name", Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off"}})
+			}
+		</label>
+		if typed {
+			@contactFunctionFields(functions)
+		} else {
+			@contactFunctionFields(nil)
+		}
+		<p class="text-xs text-muted-foreground">{ t(ctx, "contact.add_help") }</p>
+		<div>
+			@button.Button(button.Props{Type: button.TypeSubmit}) {
+				{ t(ctx, "contact.add_save") }
+			}
+		</div>
+	</form>
+}
+
+// contactFunctionFields offers the closed list of functions, in either shell.
+templ contactFunctionFields(selected []string) {
+	<fieldset class="grid gap-1 text-sm">
+		<legend class="mb-1">{ t(ctx, "contact.functions_legend") }</legend>
+		for _, function := range platformdomain.ContactFunctions {
+			<label class="flex items-center gap-2">
+				<input type="checkbox" name="function" value={ function } checked?={ slices.Contains(selected, function) } class="size-4 accent-brand"/>
+				{ t(ctx, "contact.function."+function) }
+			</label>
+		}
+	</fieldset>
 }
 
 // tenantProvisioning polls itself every 3 seconds until every application has
@@ -374,28 +633,60 @@ templ tenantDomains(state tenantPageState) {
 			<p class="text-sm text-muted-foreground">{ t(ctx, "platform.tenant.domains.none") }</p>
 		} else {
 			<ul class="divide-y">
-				for _, domain := range state.Domains {
+				for index, domain := range state.Domains {
 					<li class="flex flex-wrap items-center gap-3 py-3 first:pt-0 last:pb-0">
 						<span class="flex-1 font-mono text-sm">{ domain.Hostname }</span>
 						@ui.StatusBadge(string(domain.Status))
 						if state.DomainsWritable && state.Row.Tenant.Status != platformdomain.StatusDeleted {
-							<form method="post" action={ templ.SafeURL("/platform/tenants/" + state.Row.Tenant.ID + "/domains/" + domain.Hostname + "/status") } hx-boost="false">
-								if domain.Status == platformdomain.StatusActive {
-									<input type="hidden" name="status" value="suspended"/>
-									@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
-										{ t(ctx, "platform.tenant.domains.suspend") }
-									}
-								} else {
+							if domain.Status == platformdomain.StatusActive {
+								@suspendDomainDialog(state.Row.Tenant.ID, domain.Hostname, index)
+							} else {
+								<form method="post" action={ templ.SafeURL("/platform/tenants/" + state.Row.Tenant.ID + "/domains/" + domain.Hostname + "/status") } hx-boost="false">
 									<input type="hidden" name="status" value="active"/>
 									@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
 										{ t(ctx, "platform.tenant.domains.reactivate") }
 									}
-								}
-							</form>
+								</form>
+							}
 						}
 					</li>
 				}
 			</ul>
+		}
+	}
+}
+
+// suspendDomainDialog asks for the hostname before suspending; the server checks it
+// again. The index keeps each row's dialog apart.
+templ suspendDomainDialog(tenantID, hostname string, index int) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: "suspend-domain-" + strconv.Itoa(index)}) {
+		@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: alertdialog.Trigger(ctx)}) {
+			{ t(ctx, "platform.tenant.domains.suspend") }
+		}
+		@alertdialog.Content() {
+			<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenantID + "/domains/" + hostname + "/status") } hx-boost="false">
+				<input type="hidden" name="status" value="suspended"/>
+				@alertdialog.Header() {
+					@alertdialog.Title() {
+						{ t(ctx, "platform.tenant.domains.suspend_title", hostname) }
+					}
+					@alertdialog.Description() {
+						{ t(ctx, "platform.tenant.domains.suspend_description") }
+					}
+				}
+				<label class="my-4 grid gap-1 text-sm">
+					<span>{ t(ctx, "platform.tenant.suspend.confirm_before") }<span class="font-mono font-semibold">{ hostname }</span>{ t(ctx, "platform.tenant.suspend.confirm_after") }</span>
+					@input.Input(input.Props{Name: "confirm", Required: true, Class: "font-mono", Attributes: templ.Attributes{"autocomplete": "off", "pattern": regexpQuote(hostname)}})
+				</label>
+				@alertdialog.Footer() {
+					@alertdialog.Cancel() {
+						{ t(ctx, "platform.cancel") }
+					}
+					@alertdialog.Action(alertdialog.ActionProps{Variant: button.VariantDestructive, Attributes: templ.Attributes{"type": "submit"}}) {
+						{ t(ctx, "platform.tenant.domains.suspend") }
+					}
+				}
+			</form>
 		}
 	}
 }
@@ -435,56 +726,262 @@ templ suspendTenantDialog(tenant platformdomain.Tenant) {
 	}
 }
 
+// createSteps are the stages of creation, as message keys.
+var createSteps = []string{"platform.new_tenant.step.identity", "platform.new_tenant.step.owner", "platform.new_tenant.step.domain", "platform.new_tenant.step.review"}
+
+// createTenantMain shows one step. The other steps' values stay in the form as hidden
+// fields, so nothing is stored until the last one.
 templ createTenantMain(state createTenantState) {
 	<div class="mx-auto max-w-[720px]">
 		@pageHeader(t(ctx, "search.action.create_tenant"), t(ctx, "platform.new_tenant.lead"))
+		<ol class="mb-6 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+			for index, label := range createSteps {
+				<li
+					if index+1 == state.Step {
+						aria-current="step"
+					}
+					class={ templ.KV("font-semibold", index+1 == state.Step), templ.KV("text-muted-foreground", index+1 != state.Step) }>{ t(ctx, label) }</li>
+			}
+		</ol>
 		if state.Error != "" {
 			<p role="alert" class="bw-veil-danger mb-6 rounded-xl border px-4 py-3 text-sm">{ state.Error }</p>
 		}
-		<form method="post" action="/platform/tenants" hx-boost="false" class="grid gap-6">
-			<fieldset class="grid gap-3 rounded-xl border bg-card p-4">
-				<legend class="px-1 text-sm font-semibold">{ t(ctx, "platform.new_tenant.step.identity") }</legend>
+		if state.Step == createStepReview {
+			@createTenantReview(state)
+		} else {
+			<form method="post" action="/platform/tenants/new" hx-boost="false" class="grid gap-6">
+				<input type="hidden" name="step" value={ strconv.Itoa(state.Step) }/>
+				@createTenantHidden(state)
+				switch state.Step {
+					case createStepOwner:
+						@createTenantOwnerStep(state)
+					case createStepDomain:
+						@createTenantDomainStep(state)
+					default:
+						@createTenantIdentityStep(state)
+				}
+				<div class="flex flex-wrap gap-2">
+					@button.Button(button.Props{Type: button.TypeSubmit, Attributes: templ.Attributes{"name": "action", "value": "next"}}) {
+						{ t(ctx, "platform.new_tenant.next") }
+					}
+					if state.Step > createStepIdentity {
+						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Attributes: templ.Attributes{"name": "action", "value": "back", "formnovalidate": "formnovalidate"}}) {
+							{ t(ctx, "platform.new_tenant.back") }
+						}
+					}
+					@button.Button(button.Props{Href: "/platform/tenants", Variant: button.VariantGhost}) {
+						{ t(ctx, "platform.cancel") }
+					}
+				</div>
+			</form>
+		}
+	</div>
+}
+
+templ createTenantIdentityStep(state createTenantState) {
+	<fieldset class="grid gap-3 rounded-xl border bg-card p-4">
+		<legend class="px-1 text-sm font-semibold">{ t(ctx, "platform.new_tenant.step.identity") }</legend>
+		<label class="grid gap-1 text-sm">
+			{ t(ctx, "field.name") }
+			@input.Input(input.Props{Name: "name", Value: state.Input.Name, Required: true, Attributes: templ.Attributes{"maxlength": "200", "aria-invalid": strconv.FormatBool(state.Field == "name")}})
+		</label>
+		<label class="grid gap-1 text-sm">
+			{ t(ctx, "platform.new_tenant.address") }
+			<span class="flex items-center overflow-hidden rounded-md border bg-background focus-within:outline-2 focus-within:outline-ring">
+				@input.Input(input.Props{Name: "slug", Value: state.Input.Slug, Class: "rounded-none border-0 font-mono shadow-none focus-visible:ring-0", Attributes: templ.Attributes{"maxlength": "63", "pattern": "[a-z0-9]+(?:-[a-z0-9]+)*", "aria-describedby": "slug-status slug-help", "aria-invalid": strconv.FormatBool(state.Field == "slug"), "hx-get": "/platform/tenants/address", "hx-trigger": "input changed delay:300ms", "hx-target": "#slug-status", "hx-swap": "outerHTML", "hx-params": "slug", "autocomplete": "off"}})
+				if state.SharedHostname != "" {
+					<span class="whitespace-nowrap border-l bg-muted px-2 py-1.5 font-mono text-xs text-muted-foreground">{ "." + state.SharedHostname }</span>
+				}
+			</span>
+			@addressStatus("", "")
+		</label>
+		<p id="slug-help" class="text-xs text-muted-foreground">{ t(ctx, "platform.new_tenant.slug_help") }</p>
+		@recordFields(state.Input.Record.LegalName, state.Input.Record.Country, state.Input.Record.RegistrationNumber, state.Field)
+		<label class="grid gap-1 text-sm">
+			{ t(ctx, "record.external_reference") }
+			@input.Input(input.Props{Name: "external_reference", Value: state.Input.Record.ExternalReference, Attributes: templ.Attributes{"maxlength": "64", "autocomplete": "off", "aria-describedby": "external-reference-help", "aria-invalid": strconv.FormatBool(state.Field == "external_reference")}})
+		</label>
+		<p id="external-reference-help" class="text-xs text-muted-foreground">{ t(ctx, "record.external_reference_help") }</p>
+	</fieldset>
+}
+
+templ createTenantOwnerStep(state createTenantState) {
+	<fieldset class="grid gap-3 rounded-xl border bg-card p-4">
+		<legend class="px-1 text-sm font-semibold">{ t(ctx, "platform.new_tenant.owner_heading") }</legend>
+		<label class="grid gap-1 text-sm">
+			{ t(ctx, "platform.new_tenant.email_address") }
+			@input.Input(input.Props{Type: "email", Name: "owner_email", Value: state.Input.OwnerEmail, Required: true, Attributes: templ.Attributes{"maxlength": "320", "aria-describedby": "owner-help", "aria-invalid": strconv.FormatBool(state.Field == "owner_email")}})
+		</label>
+		<label class="grid gap-1 text-sm">
+			{ t(ctx, "field.name") }
+			@input.Input(input.Props{Name: "owner_name", Value: state.Input.OwnerName, Attributes: templ.Attributes{"maxlength": "200", "aria-invalid": strconv.FormatBool(state.Field == "owner_name")}})
+		</label>
+		<p id="owner-help" class="text-xs text-muted-foreground">{ t(ctx, "platform.new_tenant.owner_help") }</p>
+	</fieldset>
+	<fieldset class="grid gap-4 rounded-xl border bg-card p-4">
+		<legend class="px-1 text-sm font-semibold">{ t(ctx, "platform.new_tenant.contacts_heading") }</legend>
+		<p class="text-xs text-muted-foreground">{ t(ctx, "platform.new_tenant.contacts_help") }</p>
+		for row, contact := range state.Input.Contacts {
+			<div class="grid gap-2 border-t pt-3">
+				<p class="text-sm font-medium">{ createContactLabel(ctx, row) }</p>
+				<label class="grid gap-1 text-sm">
+					{ t(ctx, "field.email") }
+					@input.Input(input.Props{Type: "email", Name: contactField(row, "email"), Value: contact.Email, Attributes: templ.Attributes{"maxlength": "320", "autocomplete": "off"}})
+				</label>
 				<label class="grid gap-1 text-sm">
 					{ t(ctx, "field.name") }
-					@input.Input(input.Props{Name: "name", Value: state.Input.Name, Required: true, Attributes: templ.Attributes{"maxlength": "200", "aria-invalid": strconv.FormatBool(state.Field == "name")}})
+					@input.Input(input.Props{Name: contactField(row, "name"), Value: contact.DisplayName, Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off"}})
 				</label>
-				<label class="grid gap-1 text-sm">
-					{ t(ctx, "platform.new_tenant.address") }
-					<span class="flex items-center overflow-hidden rounded-md border bg-background focus-within:outline-2 focus-within:outline-ring">
-						@input.Input(input.Props{Name: "slug", Value: state.Input.Slug, Required: true, Class: "rounded-none border-0 font-mono shadow-none focus-visible:ring-0", Attributes: templ.Attributes{"maxlength": "63", "pattern": "[a-z0-9]+(?:-[a-z0-9]+)*", "aria-describedby": "slug-status", "aria-invalid": strconv.FormatBool(state.Field == "slug"), "hx-get": "/platform/tenants/address", "hx-trigger": "input changed delay:300ms", "hx-target": "#slug-status", "hx-swap": "outerHTML", "hx-params": "slug", "autocomplete": "off"}})
-						if state.SharedHostname != "" {
-							<span class="whitespace-nowrap border-l bg-muted px-2 py-1.5 font-mono text-xs text-muted-foreground">{ "." + state.SharedHostname }</span>
+				<fieldset class="grid gap-1 text-sm">
+					<legend class="mb-1">{ t(ctx, "contact.functions_legend") }</legend>
+					for _, function := range platformdomain.ContactFunctions {
+						<label class="flex items-center gap-2">
+							<input type="checkbox" name={ contactField(row, "function") } value={ function } checked?={ slices.Contains(contact.Functions, function) } class="size-4 accent-brand"/>
+							{ t(ctx, "contact.function."+function) }
+						</label>
+					}
+				</fieldset>
+			</div>
+		}
+	</fieldset>
+}
+
+templ createTenantDomainStep(state createTenantState) {
+	<fieldset class="grid gap-3 rounded-xl border bg-card p-4">
+		<legend class="px-1 text-sm font-semibold">{ t(ctx, "platform.new_tenant.step.domain") }</legend>
+		<label class="grid gap-1 text-sm">
+			{ t(ctx, "platform.new_tenant.console_domain") }
+			@input.Input(input.Props{Name: "domain", Value: state.Input.Domain, Class: "font-mono", Attributes: templ.Attributes{"maxlength": "253", "aria-describedby": "domain-help", "aria-invalid": strconv.FormatBool(state.Field == "domain")}})
+		</label>
+		<p id="domain-help" class="text-xs text-muted-foreground">{ t(ctx, "platform.new_tenant.domain_help") }</p>
+	</fieldset>
+}
+
+// createTenantReview shows everything once more. Only this form creates the tenant.
+templ createTenantReview(state createTenantState) {
+	<form method="post" action="/platform/tenants" hx-boost="false" class="grid gap-6">
+		<input type="hidden" name="step" value={ strconv.Itoa(createStepReview) }/>
+		@createTenantHidden(state)
+		<div class="grid gap-3 rounded-xl border bg-card p-4">
+			<p class="text-sm text-muted-foreground">{ t(ctx, "platform.new_tenant.review_lead") }</p>
+			<dl class="grid gap-3 text-sm sm:grid-cols-2">
+				<div><dt class="text-muted-foreground">{ t(ctx, "field.name") }</dt><dd>{ state.Input.Name }</dd></div>
+				<div><dt class="text-muted-foreground">{ t(ctx, "platform.new_tenant.address") }</dt><dd class="font-mono text-xs">{ state.Input.Slug }</dd></div>
+				<div><dt class="text-muted-foreground">{ t(ctx, "record.legal_name") }</dt><dd>{ displayOr(state.Input.Record.LegalName, t(ctx, "platform.none")) }</dd></div>
+				<div><dt class="text-muted-foreground">{ t(ctx, "record.country") }</dt><dd>{ displayOr(state.Input.Record.Country, t(ctx, "platform.none")) }</dd></div>
+				<div><dt class="text-muted-foreground">{ t(ctx, "record.registration_number") }</dt><dd>{ displayOr(state.Input.Record.RegistrationNumber, t(ctx, "platform.none")) }</dd></div>
+				<div><dt class="text-muted-foreground">{ t(ctx, "record.external_reference") }</dt><dd>{ displayOr(state.Input.Record.ExternalReference, t(ctx, "platform.none")) }</dd></div>
+				<div><dt class="text-muted-foreground">{ t(ctx, "platform.new_tenant.console_domain") }</dt><dd class="font-mono text-xs">{ displayOr(state.Input.Domain, t(ctx, "platform.none")) }</dd></div>
+				<div><dt class="text-muted-foreground">{ t(ctx, "platform.new_tenant.owner_heading") }</dt><dd>{ state.Input.OwnerEmail }</dd></div>
+			</dl>
+			if contacts := withoutBlankContacts(state.Input).Contacts; len(contacts) > 0 {
+				<div class="text-sm">
+					<p class="text-muted-foreground">{ t(ctx, "platform.new_tenant.contacts_heading") }</p>
+					<ul class="mt-1 grid gap-1">
+						for _, contact := range contacts {
+							<li class="flex flex-wrap gap-x-2">
+								<span>{ contact.Email }</span>
+								<span class="text-muted-foreground">{ contactFunctionNames(ctx, contact.Functions) }</span>
+							</li>
 						}
-					</span>
-					@addressStatus("", "")
-				</label>
-			</fieldset>
+					</ul>
+				</div>
+			}
+		</div>
+		<div class="flex flex-wrap gap-2">
+			@button.Button(button.Props{Type: button.TypeSubmit}) {
+				{ t(ctx, "search.action.create_tenant") }
+			}
+			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Attributes: templ.Attributes{"formaction": "/platform/tenants/new", "name": "action", "value": "back", "formnovalidate": "formnovalidate"}}) {
+				{ t(ctx, "platform.new_tenant.back") }
+			}
+			@button.Button(button.Props{Href: "/platform/tenants", Variant: button.VariantGhost}) {
+				{ t(ctx, "platform.cancel") }
+			}
+		</div>
+	</form>
+}
+
+// createTenantHidden carries the values of every step but the one on screen.
+templ createTenantHidden(state createTenantState) {
+	if state.Step != createStepIdentity {
+		<input type="hidden" name="name" value={ state.Input.Name }/>
+		<input type="hidden" name="slug" value={ state.Input.Slug }/>
+		<input type="hidden" name="legal_name" value={ state.Input.Record.LegalName }/>
+		<input type="hidden" name="country" value={ state.Input.Record.Country }/>
+		<input type="hidden" name="registration_number" value={ state.Input.Record.RegistrationNumber }/>
+		<input type="hidden" name="external_reference" value={ state.Input.Record.ExternalReference }/>
+	}
+	if state.Step != createStepOwner {
+		<input type="hidden" name="owner_email" value={ state.Input.OwnerEmail }/>
+		<input type="hidden" name="owner_name" value={ state.Input.OwnerName }/>
+		for row, contact := range state.Input.Contacts {
+			<input type="hidden" name={ contactField(row, "email") } value={ contact.Email }/>
+			<input type="hidden" name={ contactField(row, "name") } value={ contact.DisplayName }/>
+			for _, function := range contact.Functions {
+				<input type="hidden" name={ contactField(row, "function") } value={ function }/>
+			}
+		}
+	}
+	if state.Step != createStepDomain {
+		<input type="hidden" name="domain" value={ state.Input.Domain }/>
+	}
+}
+
+// tenantEditMain is the record form. The reference is generated, so it is shown
+// and never submitted.
+templ tenantEditMain(state tenantEditState) {
+	<div class="mx-auto max-w-[720px]">
+		@pageHeader(t(ctx, "platform.tenant.edit.heading", state.Tenant.Name), t(ctx, "platform.tenant.edit.lead"))
+		if state.Error != "" {
+			<p role="alert" class="bw-veil-danger mb-6 rounded-xl border px-4 py-3 text-sm">{ state.Error }</p>
+		}
+		<form method="post" action={ templ.SafeURL("/platform/tenants/" + state.Tenant.ID + "/record") } hx-boost="false" class="grid gap-6">
 			<fieldset class="grid gap-3 rounded-xl border bg-card p-4">
-				<legend class="px-1 text-sm font-semibold">{ t(ctx, "platform.new_tenant.step.domain") }</legend>
+				<legend class="px-1 text-sm font-semibold">{ t(ctx, "platform.tenant.edit.record_heading") }</legend>
+				<dl class="text-sm">
+					<dt class="text-muted-foreground">{ t(ctx, "record.reference") }</dt>
+					<dd class="font-mono text-xs">{ state.Record.Reference }</dd>
+				</dl>
 				<label class="grid gap-1 text-sm">
-					{ t(ctx, "platform.new_tenant.console_domain") }
-					@input.Input(input.Props{Name: "domain", Value: state.Input.Domain, Class: "font-mono", Attributes: templ.Attributes{"maxlength": "253", "aria-describedby": "domain-help", "aria-invalid": strconv.FormatBool(state.Field == "domain")}})
+					{ t(ctx, "field.name") }
+					@input.Input(input.Props{Name: "name", Value: state.Record.Name, Required: true, Attributes: templ.Attributes{"maxlength": "200", "aria-describedby": "name-help", "aria-invalid": strconv.FormatBool(state.Field == "name")}})
 				</label>
-				<p id="domain-help" class="text-xs text-muted-foreground">{ t(ctx, "platform.new_tenant.domain_help") }</p>
-			</fieldset>
-			<fieldset class="grid gap-3 rounded-xl border bg-card p-4">
-				<legend class="px-1 text-sm font-semibold">{ t(ctx, "platform.new_tenant.step.owner") }</legend>
+				<p id="name-help" class="text-xs text-muted-foreground">{ t(ctx, "platform.tenant.edit.name_help") }</p>
+				@recordFields(state.Record.LegalName, state.Record.Country, state.Record.RegistrationNumber, state.Field)
 				<label class="grid gap-1 text-sm">
-					{ t(ctx, "platform.new_tenant.email_address") }
-					@input.Input(input.Props{Type: "email", Name: "owner_email", Value: state.Input.OwnerEmail, Required: true, Attributes: templ.Attributes{"maxlength": "320", "aria-describedby": "owner-help", "aria-invalid": strconv.FormatBool(state.Field == "owner_email")}})
+					{ t(ctx, "record.external_reference") }
+					@input.Input(input.Props{Name: "external_reference", Value: state.Record.ExternalReference, Attributes: templ.Attributes{"maxlength": "64", "autocomplete": "off", "aria-describedby": "external-reference-help", "aria-invalid": strconv.FormatBool(state.Field == "external_reference")}})
 				</label>
-				<p id="owner-help" class="text-xs text-muted-foreground">{ t(ctx, "platform.new_tenant.owner_help") }</p>
+				<p id="external-reference-help" class="text-xs text-muted-foreground">{ t(ctx, "record.external_reference_help") }</p>
 			</fieldset>
 			<div class="flex flex-wrap gap-2">
 				@button.Button(button.Props{Type: button.TypeSubmit}) {
-					{ t(ctx, "search.action.create_tenant") }
+					{ t(ctx, "platform.tenant.edit.save") }
 				}
-				@button.Button(button.Props{Href: "/platform/tenants", Variant: button.VariantGhost}) {
+				@button.Button(button.Props{Href: "/platform/tenants/" + state.Tenant.ID, Variant: button.VariantGhost}) {
 					{ t(ctx, "platform.cancel") }
 				}
 			</div>
 		</form>
 	</div>
+}
+
+// recordFields are the optional record fields both shells can change.
+templ recordFields(legalName, country, registrationNumber, field string) {
+	<label class="grid gap-1 text-sm">
+		{ t(ctx, "record.legal_name") }
+		@input.Input(input.Props{Name: "legal_name", Value: legalName, Attributes: templ.Attributes{"maxlength": "200", "autocomplete": "off", "aria-invalid": strconv.FormatBool(field == "legal_name")}})
+	</label>
+	<label class="grid gap-1 text-sm">
+		{ t(ctx, "record.country") }
+		@input.Input(input.Props{Name: "country", Value: country, Class: "w-24 font-mono", Attributes: templ.Attributes{"maxlength": "2", "pattern": "[A-Za-z]{2}", "autocomplete": "off", "aria-describedby": "country-help", "aria-invalid": strconv.FormatBool(field == "country")}})
+	</label>
+	<p id="country-help" class="text-xs text-muted-foreground">{ t(ctx, "record.country_help") }</p>
+	<label class="grid gap-1 text-sm">
+		{ t(ctx, "record.registration_number") }
+		@input.Input(input.Props{Name: "registration_number", Value: registrationNumber, Attributes: templ.Attributes{"maxlength": "64", "autocomplete": "off", "aria-invalid": strconv.FormatBool(field == "registration_number")}})
+	</label>
 }
 
 // addressStatus is the live answer under the slug field.

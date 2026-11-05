@@ -13,32 +13,19 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# The jobs run in parallel and need nothing from each other, so one failure hides no
+# other result, and each can be run again on its own.
 jobs:
-  verify:
-    name: Verify
+  checks:
+    name: Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
 
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-
-      - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24.11.1
-          cache: npm
-
-      - name: Install Node dependencies
-        run: npm ci
 
       - name: Scan repository secrets
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -49,14 +36,8 @@ jobs:
           exit-code: 1
           version: v0.70.0
 
-      - name: Install local Go tools
-        run: make tools
-
-      - name: Build browser assets
-        run: make assets
-
-      - name: Generate templ files
-        run: make generate
+      - name: Set up toolchain
+        uses: ./.github/actions/setup-toolchain
 
       - name: Format
         run: |
@@ -85,8 +66,39 @@ jobs:
       - name: Test
         run: make test
 
+      - name: Build
+        run: make build
+
+  integration:
+    name: Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up toolchain
+        uses: ./.github/actions/setup-toolchain
+
       - name: Integration test
         run: make test-integration
+
+  contract:
+    name: Contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up toolchain
+        uses: ./.github/actions/setup-toolchain
 
       - name: Check out App Covenant
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,8 +122,17 @@ jobs:
           include-hidden-files: true
           retention-days: 30
 
-      - name: Build
-        run: make build
+  # The Dockerfile builds everything itself, so this job needs no toolchain.
+  image:
+    name: Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Build production image
         run: make docker-build
@@ -124,7 +145,7 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: 1
-          skip-setup-trivy: true
+          version: v0.70.0
 
       - name: Generate image SBOM
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

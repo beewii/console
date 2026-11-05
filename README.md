@@ -591,9 +591,11 @@ runner's applicable assertions;
 full contract behavior requires application tests. Application extensions do
 not become part of the common contract through this integration.
 
-The [CI workflow](.github/workflows/ci.yaml) checks out App Covenant at immutable
-commit `c2296d73736f30b612cb2c3963cb50be16cda113` into `.tmp/app-covenant`
-and runs `make test-contract COVENANT_DIR=.tmp/app-covenant` as a required step.
+The [CI workflow](.github/workflows/ci.yaml) runs four independent jobs in parallel:
+`checks`, `integration`, `contract` and `image`, which builds and scans the production
+image. One failure hides no other result. The `contract` job checks out App Covenant at
+immutable commit `c2296d73736f30b612cb2c3963cb50be16cda113` into `.tmp/app-covenant`
+and runs `make test-contract COVENANT_DIR=.tmp/app-covenant`.
 The JSON report is uploaded when available, including on test failure, and
 retained for 30 days. Updating the contract requires an explicit revision change.
 The pinned runner supports the `provisioning` profile. Publish App Covenant

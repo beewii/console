@@ -92,7 +92,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: beewii/app-covenant
-          ref: 13dd930a719cfba8c933b1800c4fc80430c20dde
+          ref: c2296d73736f30b612cb2c3963cb50be16cda113
           ssh-key: ${{ secrets.APP_COVENANT_SSH_KEY }}
           persist-credentials: false
           path: .tmp/app-covenant

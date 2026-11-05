@@ -19,6 +19,8 @@ BEGIN
     ELSE
         ALTER ROLE console_webhook LOGIN PASSWORD 'console_webhook' NOBYPASSRLS;
     END IF;
+    -- No effect where console is the bootstrap superuser, as in `make dev`: row security
+    -- never binds a superuser. postgres-test-restricted runs the real posture.
     ALTER ROLE console NOBYPASSRLS;
 END $$;
 

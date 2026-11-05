@@ -532,7 +532,7 @@ func TestTenantRecordMigrationBackfillsAndRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if err := engine.Steps(-2); err != nil {
+	if err := engine.Steps(-3); err != nil {
 		t.Fatalf("roll back 000023: %v", err)
 	}
 	// The rollback restores what 000022 left, for a binary of that version.
@@ -543,7 +543,7 @@ func TestTenantRecordMigrationBackfillsAndRollsBack(t *testing.T) {
 		t.Fatalf("functions left=%d", got)
 	}
 	f.exec(t, `INSERT INTO tenants (id, slug, name, created_at) VALUES ('11111111-0000-4000-8000-000000000001', 'older', 'Older', '2019-06-01T00:00:00Z'), ('11111111-0000-4000-8000-000000000002', 'newer', 'Newer', '2024-06-01T00:00:00Z')`)
-	if err := engine.Steps(2); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+	if err := engine.Steps(3); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("apply 000023: %v", err)
 	}
 	var older, newer string

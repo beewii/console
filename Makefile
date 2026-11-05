@@ -103,10 +103,12 @@ test:
 
 test-integration:
 	@set -euo pipefail; \
-	trap 'docker compose --profile test stop postgres-test; docker compose --profile test rm -f -v postgres-test' EXIT; \
-	docker compose --profile test up -d --wait postgres-test; \
+	trap 'docker compose --profile test stop postgres-test postgres-test-restricted; docker compose --profile test rm -f -v postgres-test postgres-test-restricted' EXIT; \
+	docker compose --profile test up -d --wait postgres-test postgres-test-restricted; \
 	test_port="$${POSTGRES_TEST_PORT:-55439}"; \
+	restricted_port="$${POSTGRES_TEST_RESTRICTED_PORT:-55440}"; \
 	CONSOLE_TEST_DATABASE_URL="postgres://console:console@localhost:$${test_port}/console?sslmode=disable" \
+	CONSOLE_TEST_RESTRICTED_DATABASE_URL="postgres://console:console@localhost:$${restricted_port}/console?sslmode=disable" \
 		$(GO) test -p 1 -tags=integration ./internal/adapter/driven/persistence ./internal/cli
 
 COVENANT_DIR ?= ../app-covenant

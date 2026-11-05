@@ -67,6 +67,12 @@ RLS is enabled and forced on:
 - `tenant_profiles`;
 - `tenant_contacts`.
 
+One exception exists, on `users` and for the owner only. The principal functions
+below read and attach one person's accounts across tenants, so `console` may read and
+update `users` with no tenant in scope. It already owns the table and could lift
+`FORCE`, so this grants it no new power. Inserting and deleting stay under the scope.
+Every role that serves traffic has no exception.
+
 Every operation on those tables runs in a transaction with transaction-local
 `app.tenant_id`. Organization-owned foreign keys include the tenant ID so a
 cross-tenant relationship cannot be stored.

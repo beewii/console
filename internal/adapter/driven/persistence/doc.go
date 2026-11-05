@@ -85,6 +85,12 @@
 // a session enters, never on the person's other accounts. The outbox also carries
 // tenant_notice.send.v1, for active owners who have signed in; Claim drops one whose
 // recipient is no longer such an owner.
+// Migration 000025 lets the owner read and update users with no tenant in scope,
+// which list_active_principal_tenants, resolve_active_principal_account,
+// attach_principal_accounts and delete_orphan_principals need under an owner that is
+// neither a superuser nor BYPASSRLS. No other function needs it: each filters by tenant
+// and sets its own scope. A superuser hides this class of defect, so the
+// TestRestrictedOwner tests run against postgres-test-restricted.
 // The member ETags of migration 000021 (app_member_sync) are RLS-free sync
 // bookkeeping too, holding identifiers and opaque versions only; a foreign key
 // to users drops them with a purged member, and SaveMemberETag records nothing

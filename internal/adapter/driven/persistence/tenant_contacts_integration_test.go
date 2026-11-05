@@ -791,7 +791,7 @@ func TestTenantContactsMigrationRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if err := engine.Steps(-1); err != nil {
+	if err := engine.Steps(-2); err != nil {
 		t.Fatalf("roll back 000024: %v", err)
 	}
 	if got := f.count(t, `SELECT count(*) FROM pg_class WHERE relname = 'tenant_contacts'`); got != 0 {
@@ -805,7 +805,7 @@ func TestTenantContactsMigrationRollsBack(t *testing.T) {
 	if got := f.count(t, `SELECT count(*) FROM tenancy_events WHERE action = 'account.contact_designated'`); got != 1 {
 		t.Fatalf("journal rows=%d", got)
 	}
-	if err := engine.Steps(1); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+	if err := engine.Steps(2); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("apply 000024: %v", err)
 	}
 	if got := f.contactEmails(t, tenantID); !slices.Equal(got, []string{"owner@rolled.test"}) {

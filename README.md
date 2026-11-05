@@ -116,7 +116,10 @@ make verify
 
 `make test-integration` owns an isolated `postgres-test` Compose service with a
 tmpfs data directory and fixed test-only roles. It always removes the service.
-Both integration packages share that database, so they run one at a time. The
+Both integration packages share that database, so they run one at a time. There
+`console` is a superuser, which row security never binds, so a second service,
+`postgres-test-restricted`, runs the same migrations under the production owner for
+the `TestRestrictedOwner` tests. The
 `internal/cli` resilience test runs the real application sync worker against a
 controlled mTLS App Covenant server: the application keeps its state while the
 worker is stopped, a member added meanwhile stays pending and arrives after the
@@ -469,7 +472,10 @@ generated templ or compiled CSS.
 
 The database role names are fixed:
 
-- `console` owns and runs migrations;
+- `console` owns and runs migrations, and should be `NOSUPERUSER NOBYPASSRLS`, so
+  that forced row security also binds what it runs. Migration
+  `000025_principal_accounts` gives it one exception: reading and attaching accounts
+  across tenants, which the functions behind sign-in and orphan maintenance need;
 - `console_app` runs the public data plane and is `NOBYPASSRLS`;
 - `console_provisioner` runs the control plane and CLI and is `NOBYPASSRLS`;
 - `console_webhook` runs managed delivery and is `NOBYPASSRLS`, without access

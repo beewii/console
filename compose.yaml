@@ -39,6 +39,29 @@ services:
       timeout: 3s
       retries: 30
 
+  # The same database under the documented production owner, which a superuser cannot
+  # stand in for: row security never applies to one. Readiness asks over TCP, which
+  # only the final server answers, once the init scripts have run.
+  postgres-test-restricted:
+    image: postgres:18.4-alpine3.24@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+    profiles: ["test"]
+    environment:
+      POSTGRES_DB: console
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "${POSTGRES_TEST_RESTRICTED_PORT:-55440}:5432"
+    volumes:
+      - type: tmpfs
+        target: /var/lib/postgresql
+      - ./scripts/postgres/restricted-owner.test.sql:/docker-entrypoint-initdb.d/005-restricted-owner.sql:ro
+      - ./scripts/postgres/ensure-roles.dev.sql:/docker-entrypoint-initdb.d/010-ensure-roles.dev.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d console"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
   mailpit:
     image: axllent/mailpit:v1.30.0@sha256:0059ef81e492a7192af3816281eed6859eb078bd7bdc58b76757c13e10e53a7d
     environment:

@@ -17,10 +17,13 @@ import (
 )
 
 func newProvisionExportCommand(options Options) *cobra.Command {
-	var path string
-	command := &cobra.Command{Use: "export", Short: "Export provisioning state to a new private NDJSON file", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	var path, tenant string
+	command := &cobra.Command{Use: "export", Short: "Export provisioning state, or one tenant, to a new private NDJSON file", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if path == "" || path == "-" {
 			return errors.New("export requires a file path; stdout is not supported")
+		}
+		if tenant != "" {
+			return runTenantExport(cmd, options, tenant, path)
 		}
 		cfg, err := options.LoadConfig()
 		if err != nil {
@@ -33,6 +36,7 @@ func newProvisionExportCommand(options Options) *cobra.Command {
 		return err
 	}}
 	command.Flags().StringVar(&path, "output", "", "new export file (contains account personal data)")
+	command.Flags().StringVar(&tenant, "tenant", "", "export this tenant's end-of-contract file instead of the whole instance")
 	_ = command.MarkFlagRequired("output")
 	return command
 }

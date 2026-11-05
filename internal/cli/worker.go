@@ -25,7 +25,7 @@ import (
 )
 
 func newWorkerCommand(options Options) *cobra.Command {
-	return &cobra.Command{Use: "worker", Short: "Process access emails, externally owned webhooks and application sync", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	return &cobra.Command{Use: "worker", Short: "Process access emails, externally owned webhooks, application sync, purges and retention", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		cfg, err := options.LoadConfig()
 		if err != nil {
 			return err
@@ -49,9 +49,7 @@ func worker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	workers := []func(context.Context, config.Config, *slog.Logger) error{accessEmailWorker, purgeWorker}
-	if cfg.Ownership()["webhook_subscription"] == "control_plane" {
-		workers = append(workers, managedWorker)
-	}
+	workers = append(workers, historyWorker(cfg))
 	if len(cfg.Applications) > 0 {
 		workers = append(workers, appSyncWorker)
 	}
@@ -68,6 +66,16 @@ func worker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		}
 	}
 	return failure
+}
+
+// historyWorker is the one that applies the audit and publication retention: the webhook
+// worker when a control plane owns webhooks, which also delivers them, and otherwise
+// retentionWorker.
+func historyWorker(cfg config.Config) func(context.Context, config.Config, *slog.Logger) error {
+	if cfg.Ownership()["webhook_subscription"] == "control_plane" {
+		return managedWorker
+	}
+	return retentionWorker
 }
 
 func accessEmailWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) error {

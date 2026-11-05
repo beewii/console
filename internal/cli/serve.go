@@ -111,7 +111,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 	if err != nil {
 		return err
 	}
-	handlerOptions := httpadapter.Options{Locales: locales, DefaultLocale: cfg.DefaultLocale, Ownership: cfg.Ownership(), Logger: logger, Readiness: publicPool, Auth: auth, Tenancy: tenancy, Teams: tenantservice.NewTeams(persistence.NewTeamStore(publicPool)), Platform: platform, BaseURL: cfg.BaseURL, PrivacyNoticeURL: cfg.PrivacyNoticeURL, FormActionOrigins: auth.FormActionOrigins(), SessionTTL: cfg.SessionTTL, AuthRequestTTL: cfg.AuthRequestTTL, AuthHandoffTTL: cfg.AuthHandoffTTL, AuthRateLimitPerClient: cfg.AuthRateLimitPerClient, AuthRateLimitGlobal: cfg.AuthRateLimitGlobal, TrustedProxies: trustedProxies, TenantCacheTTL: cfg.TenantCacheTTL, Standalone: cfg.LocalAdministration(), Development: cfg.Environment == config.Development}
+	handlerOptions := httpadapter.Options{Locales: locales, DefaultLocale: cfg.DefaultLocale, Ownership: cfg.Ownership(), Logger: logger, Readiness: publicPool, Auth: auth, Tenancy: tenancy, Teams: tenantservice.NewTeams(persistence.NewTeamStore(publicPool)), Platform: platform, BaseURL: cfg.BaseURL, PrivacyNoticeURL: cfg.PrivacyNoticeURL, DeletionRetention: cfg.DeletionRetention, FormActionOrigins: auth.FormActionOrigins(), SessionTTL: cfg.SessionTTL, AuthRequestTTL: cfg.AuthRequestTTL, AuthHandoffTTL: cfg.AuthHandoffTTL, AuthRateLimitPerClient: cfg.AuthRateLimitPerClient, AuthRateLimitGlobal: cfg.AuthRateLimitGlobal, TrustedProxies: trustedProxies, TenantCacheTTL: cfg.TenantCacheTTL, Standalone: cfg.LocalAdministration(), Development: cfg.Environment == config.Development}
 	// A typed nil *Directory would make the interface non-nil.
 	if directory != nil {
 		handlerOptions.Applications = directory

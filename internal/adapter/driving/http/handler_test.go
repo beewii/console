@@ -49,6 +49,15 @@ func (fakePlatform) CreateTenant(context.Context, platformdomain.Actor, platform
 func (fakePlatform) SetTenantStatus(context.Context, platformdomain.Actor, string, platformdomain.Status) error {
 	return nil
 }
+func (fakePlatform) ScheduleTenantDeletion(context.Context, platformdomain.Actor, string, time.Duration) error {
+	return nil
+}
+func (fakePlatform) CancelTenantDeletion(context.Context, platformdomain.Actor, string) error {
+	return nil
+}
+func (fakePlatform) TenantDeletion(context.Context, platformdomain.Actor, string) (platformdomain.Deletion, error) {
+	return platformdomain.Deletion{}, nil
+}
 func (fakePlatform) TenantRecord(context.Context, platformdomain.Actor, string) (platformdomain.Record, error) {
 	return platformdomain.Record{Reference: "BW-2026-00001", Name: "Demo", LegalName: "Demo SAS", Country: "FR", ExternalReference: "CRM-42"}, nil
 }
@@ -405,6 +414,7 @@ func newStandaloneTestHandler(auth *fakeAuth, tenancy *fakeTenancy, platform pla
 		TenantConsoleWrites:    true,
 		Standalone:             true,
 		Development:            true,
+		DeletionRetention:      720 * time.Hour,
 	})
 }
 func defaultFakes() (*fakeAuth, *fakeTenancy) {

@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -143,4 +144,37 @@ func (s *LifecycleStore) PurgeDue(ctx context.Context) (purged, deferred int, er
 		failures = append(failures, fmt.Errorf("count deferred purges: %w", err))
 	}
 	return purged, deferred, errors.Join(failures...)
+}
+
+// PurgeReceipt is what stays of a purged resource: identifiers, the digest of the
+// confirmed export, and for a tenant its generated reference. It holds no contact data,
+// and it leaves at the end of audit retention.
+type PurgeReceipt struct {
+	Type         string          `json:"type"`
+	ResourceType string          `json:"resource_type"`
+	Key          json.RawMessage `json:"key"`
+	Reference    string          `json:"reference,omitempty"`
+	ExportSHA256 string          `json:"export_sha256"`
+	PurgedAt     time.Time       `json:"purged_at"`
+}
+
+// PurgeReceipts reads the receipts still retained, oldest first.
+func (s *LifecycleStore) PurgeReceipts(ctx context.Context) ([]PurgeReceipt, error) {
+	rows, err := s.pool.Query(ctx, `SELECT resource_type, resource_key, COALESCE(reference, ''), export_sha256, occurred_at FROM resource_purge_events ORDER BY occurred_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("read purge receipts: %w", err)
+	}
+	defer rows.Close()
+	var receipts []PurgeReceipt
+	for rows.Next() {
+		receipt := PurgeReceipt{Type: "purge_receipt"}
+		if err := rows.Scan(&receipt.ResourceType, &receipt.Key, &receipt.Reference, &receipt.ExportSHA256, &receipt.PurgedAt); err != nil {
+			return nil, fmt.Errorf("scan purge receipt: %w", err)
+		}
+		receipts = append(receipts, receipt)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate purge receipts: %w", err)
+	}
+	return receipts, nil
 }

@@ -14,6 +14,11 @@
 // form with several steps can run one at a time. A contact designated during creation
 // queues no notice, since no owner has signed in yet.
 // Deleted tenants remain visible without mutation actions until scheduled purge.
+// ScheduleTenantDeletion starts an offboarding and CancelTenantDeletion stops it until
+// the purge, leaving the tenant suspended; each enters the tenant journal under
+// urn:console:actor:platform and the platform audit under the administrator. Nothing
+// here can confirm an export or purge: Deletion.HeldBack only says what still holds a
+// purge back.
 // Tenant, TenantDomains and TenantEvents read one tenant's identity, creation
 // time, domains and platform audit for the administrator shell, never its
 // contents. AddressAvailable checks a slug and its default hostname before

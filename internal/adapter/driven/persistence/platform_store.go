@@ -207,6 +207,59 @@ func (s *PlatformStore) SetTenantStatus(ctx context.Context, actor platformdomai
 	return tx.Commit(ctx)
 }
 
+// ScheduleTenantDeletion takes no shared lifecycle lock first: the database function
+// takes the exclusive one, and upgrading a shared lock could deadlock.
+func (s *PlatformStore) ScheduleTenantDeletion(ctx context.Context, actor platformdomain.Actor, tenantID string, retention time.Duration) error {
+	return s.tenantDeletionAct(ctx, actor, "tenant.deletion_scheduled", tenantID, `SELECT platform_schedule_tenant_deletion($1, $2, $3)`, tenantID, actor.RequestID, int64((retention+time.Second-1)/time.Second))
+}
+
+func (s *PlatformStore) CancelTenantDeletion(ctx context.Context, actor platformdomain.Actor, tenantID string) error {
+	return s.tenantDeletionAct(ctx, actor, "tenant.deletion_cancelled", tenantID, `SELECT platform_cancel_tenant_deletion($1, $2)`, tenantID, actor.RequestID)
+}
+
+// tenantDeletionAct runs a function that reports whether it changed anything, and
+// records the administrator only when it did.
+func (s *PlatformStore) tenantDeletionAct(ctx context.Context, actor platformdomain.Actor, action, tenantID, query string, args ...any) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin %s: %w", action, err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var changed bool
+	if err := tx.QueryRow(ctx, query, args...).Scan(&changed); err != nil {
+		if pgCode(err, "P7504") {
+			return platformdomain.ErrNotFound
+		}
+		return fmt.Errorf("%s: %w", action, err)
+	}
+	if !changed {
+		return nil
+	}
+	if err := recordPlatformTenantEvent(ctx, tx, actor, action, tenantID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PlatformStore) TenantDeletion(ctx context.Context, tenantID string) (platformdomain.Deletion, error) {
+	var deletion platformdomain.Deletion
+	var confirmedAt *time.Time
+	var digest *string
+	err := s.pool.QueryRow(ctx, `SELECT deleted_at, purge_after, confirmed_at, export_sha256, awaits_applications FROM tenant_deletion_state($1)`, tenantID).
+		Scan(&deletion.DeletedAt, &deletion.PurgeAfter, &confirmedAt, &digest, &deletion.AwaitsApplications)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return platformdomain.Deletion{}, platformdomain.ErrNotFound
+	}
+	if err != nil {
+		return platformdomain.Deletion{}, fmt.Errorf("read tenant deletion: %w", err)
+	}
+	deletion.ConfirmedAt = timeOrZero(confirmedAt)
+	if digest != nil {
+		deletion.ExportSHA256 = *digest
+	}
+	return deletion, nil
+}
+
 func (s *PlatformStore) TenantRecord(ctx context.Context, tenantID string) (platformdomain.Record, error) {
 	var record platformdomain.Record
 	err := s.withTenantContext(ctx, tenantID, func(tx pgx.Tx) error {

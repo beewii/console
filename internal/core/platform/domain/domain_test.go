@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOwnerNeedsAttention(t *testing.T) {
@@ -192,5 +193,27 @@ func TestNormalizeContactAddress(t *testing.T) {
 	}
 	if _, _, err := NormalizeContactAddress("a@example.com", strings.Repeat("a", 201)); !errors.As(err, &validation) || validation.Field != "display_name" {
 		t.Fatalf("long name: %v", err)
+	}
+}
+
+func TestDeletionHeldBack(t *testing.T) {
+	now := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
+	past, future := now.Add(-time.Hour), now.Add(time.Hour)
+	for _, test := range []struct {
+		name     string
+		deletion Deletion
+		want     []PurgeHold
+	}{
+		{"just scheduled", Deletion{PurgeAfter: future}, []PurgeHold{HoldExport, HoldGrace}},
+		{"export confirmed early", Deletion{PurgeAfter: future, ConfirmedAt: past}, []PurgeHold{HoldGrace}},
+		{"grace ended without an export", Deletion{PurgeAfter: past}, []PurgeHold{HoldExport}},
+		{"only applications left", Deletion{PurgeAfter: past, ConfirmedAt: past, AwaitsApplications: true}, []PurgeHold{HoldApplications}},
+		{"everything at once", Deletion{PurgeAfter: future, AwaitsApplications: true}, []PurgeHold{HoldExport, HoldGrace, HoldApplications}},
+		{"nothing left", Deletion{PurgeAfter: past, ConfirmedAt: past}, nil},
+		{"due this instant", Deletion{PurgeAfter: now, ConfirmedAt: past}, nil},
+	} {
+		if got := test.deletion.HeldBack(now); !slices.Equal(got, test.want) {
+			t.Errorf("%s: held back by %v, want %v", test.name, got, test.want)
+		}
 	}
 }

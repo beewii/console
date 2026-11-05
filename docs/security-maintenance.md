@@ -106,18 +106,21 @@ safe. The down migration discards the entire publication history and every
 URI-attributed tenant audit fact; restore the previous binary at the same time.
 Historical facts remain in the audit without replayable sequences on upgrade.
 
-Standalone operators schedule `prune_change_history(audit_before, publication_before)`
-under the migration/maintenance owner. Managed deployments run `console worker`
-with the dedicated webhook role; its narrowly granted `maintain_webhook_history`
+Every deployment runs this through `console worker`, at startup and hourly, with the
+dedicated webhook role; its narrowly granted `maintain_webhook_history`
 function calls the same pruning function, deletes orphan principals, and removes
 terminal delivery rows. Direct pruning remains revoked from runtime roles. It
 accepts only non-null past cutoffs, sets
 RLS context for each tenant, and restores the caller's tenant context. No table
 DELETE privilege is added to a runtime role. Choose and record the two retention
-periods before production. Managed defaults are 90 days for audit, 7 days for
+periods before production. The defaults are 90 days for audit, 7 days for
 publication and terminal deliveries, and 30 days for orphan principals. These
-engineering defaults require deployment review. Standalone schedulers pass
-explicit timestamps as SQL parameters.
+engineering defaults require deployment review.
+
+A standalone deployment that scheduled pruning by hand can remove that job. **The first
+worker start after upgrading deletes, for good, the audit and publication older than
+`CONSOLE_CHANGE_AUDIT_RETENTION` and `CONSOLE_CHANGE_PUBLICATION_RETENTION`: set both
+before that start.**
 
 Run maintenance in a short read-committed transaction with deployment-appropriate
 statement/lock timeouts. Audit expiration uses its own cutoff. Publication

@@ -47,6 +47,9 @@ type Options struct {
 	AuthHandoffTTL         time.Duration
 	AuthRateLimitPerClient int
 	AuthRateLimitGlobal    int
+	// DeletionRetention is the grace period of a tenant deletion scheduled from the
+	// administrator shell.
+	DeletionRetention time.Duration
 	// TrustedProxies lists the peers whose X-Forwarded-For entries identify
 	// the client for authentication rate limits. Empty means direct exposure.
 	TrustedProxies []netip.Prefix
@@ -75,6 +78,7 @@ type handler struct {
 	authOrigin            *url.URL
 	baseHostname          string
 	privacyNoticeURL      string
+	deletionRetention     time.Duration
 	sessionTTL            time.Duration
 	authRequestTTL        time.Duration
 	authHandoffTTL        time.Duration
@@ -127,7 +131,7 @@ func NewHandler(options Options) http.Handler {
 	h := &handler{
 		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform, applications: options.Applications,
 		authOrigin:       authOrigin,
-		privacyNoticeURL: options.PrivacyNoticeURL, baseHostname: baseHostname,
+		privacyNoticeURL: options.PrivacyNoticeURL, deletionRetention: options.DeletionRetention, baseHostname: baseHostname,
 		sessionTTL: options.SessionTTL, authRequestTTL: options.AuthRequestTTL, authHandoffTTL: options.AuthHandoffTTL,
 		secureCookies:         !options.Development,
 		consoleWrites:         options.TenantConsoleWrites,
@@ -171,6 +175,8 @@ func NewHandler(options Options) http.Handler {
 		h.baseMux.HandleFunc("POST /platform/tenants", h.requirePlatform(h.requireLocalBootstrap(h.platformCreateTenant)))
 		h.baseMux.HandleFunc("POST /platform/tenants/new", h.requirePlatform(h.requireLocalBootstrap(h.platformCreateStep)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/status", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformSetTenantStatus)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/deletion", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformScheduleTenantDeletion)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/deletion/cancel", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformCancelTenantDeletion)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/record", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformUpdateRecord)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/domains/{hostname}/status", h.requirePlatform(h.requireConsoleWrites("tenant_domain", h.platformSetDomainStatus)))
 		h.baseMux.HandleFunc("GET /platform/tenants/{tenantID}/contacts", h.requirePlatform(h.platformTenantContacts))

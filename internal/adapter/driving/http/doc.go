@@ -67,8 +67,12 @@
 // creation and its address check are offered only then. POST /platform/tenants/new
 // validates one creation step and shows the next, carrying what was typed as hidden
 // fields and never in a URL; nothing is stored until POST /platform/tenants.
-// Suspending a tenant requires the form to repeat its slug, and suspending a domain
-// its hostname. Views hide forms using the same policy
+// Suspending or deleting a tenant requires the form to repeat its slug, and suspending
+// a domain its hostname. POST /platform/tenants/{tenantID}/deletion schedules the
+// deletion and .../deletion/cancel stops it, under the tenant resource's ownership. Every
+// tab of a deleted tenant shows when it will be purged and what holds that back, with
+// the operator's two commands, since no administrator can confirm an export from here.
+// Views hide forms using the same policy
 // as the corresponding route, including HTMX fragments. The platform pages
 // read only the console's records of a tenant (its record, contacts, domains,
 // lifecycle, sync and observation per application, the owners' access email state,

@@ -60,6 +60,19 @@ func parseWriteCondition(values []string) (*domain.WriteCondition, error) {
 	return condition, nil
 }
 
+// ParseResourceETag reads the version of a resource's ETag, such as the one an export
+// holds, for a caller outside HTTP. It accepts a single explicit version, never "*".
+func ParseResourceETag(etag string) (*domain.WriteCondition, error) {
+	condition, err := parseWriteCondition([]string{etag})
+	if err != nil {
+		return nil, err
+	}
+	if condition == nil || condition.Any || len(condition.UpdatedAtMicros) != 1 {
+		return nil, errors.New("not a single resource version")
+	}
+	return condition, nil
+}
+
 func readWriteCondition(w http.ResponseWriter, r *http.Request) (*domain.WriteCondition, bool) {
 	condition, err := parseWriteCondition(r.Header.Values("If-Match"))
 	if err != nil {

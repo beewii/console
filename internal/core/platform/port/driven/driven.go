@@ -3,6 +3,7 @@ package driven
 
 import (
 	"context"
+	"time"
 
 	"github.com/beewii/console/internal/core/platform/domain"
 )
@@ -13,6 +14,16 @@ type Store interface {
 	Tenant(ctx context.Context, tenantID string) (domain.Tenant, error)
 	CreateTenant(context.Context, domain.Actor, domain.CreateTenant) (domain.Tenant, error)
 	SetTenantStatus(context.Context, domain.Actor, string, domain.Status) error
+	// ScheduleTenantDeletion freezes a tenant and fixes the date of its purge, with its
+	// audit records in one transaction. A deletion already scheduled changes nothing and
+	// keeps its date. It returns domain.ErrNotFound for an unknown tenant.
+	ScheduleTenantDeletion(ctx context.Context, actor domain.Actor, tenantID string, retention time.Duration) error
+	// CancelTenantDeletion gives a tenant back suspended until the purge happens, with
+	// its audit records in one transaction. Without a scheduled deletion it changes
+	// nothing.
+	CancelTenantDeletion(ctx context.Context, actor domain.Actor, tenantID string) error
+	// TenantDeletion reads a tenant's scheduled deletion, or returns domain.ErrNotFound.
+	TenantDeletion(ctx context.Context, tenantID string) (domain.Deletion, error)
 	// TenantRecord reads one tenant's record, or returns domain.ErrNotFound.
 	TenantRecord(ctx context.Context, tenantID string) (domain.Record, error)
 	// UpdateRecord writes the record's editable fields and their audit records

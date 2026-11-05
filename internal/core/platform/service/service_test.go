@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/beewii/console/internal/core/platform/domain"
 )
@@ -23,6 +24,24 @@ type platformStore struct {
 	contact  domain.NewContact
 	target   string
 	err      error
+	// retention is what ScheduleTenantDeletion received, and cancelled whom
+	// CancelTenantDeletion was called for.
+	retention time.Duration
+	cancelled string
+	deletion  domain.Deletion
+}
+
+func (s *platformStore) ScheduleTenantDeletion(_ context.Context, _ domain.Actor, tenantID string, retention time.Duration) error {
+	s.target, s.retention = tenantID, retention
+	return s.err
+}
+func (s *platformStore) CancelTenantDeletion(_ context.Context, _ domain.Actor, tenantID string) error {
+	s.cancelled = tenantID
+	return s.err
+}
+func (s *platformStore) TenantDeletion(_ context.Context, tenantID string) (domain.Deletion, error) {
+	s.read = tenantID
+	return s.deletion, s.err
 }
 
 func (s *platformStore) ListTenants(context.Context) ([]domain.Tenant, error) { return nil, s.err }

@@ -403,6 +403,24 @@ branch `feat/tenant-corrections`.
 - Check: create a tenant with contacts, recover a tenant with no owner, and hand a
   tenant over to another owner in a browser.
 
+## Slice 11: standalone offboarding
+
+Status: implemented. Slice 11 of [Tenant feature](upgrade.md), with the cancellation it
+gave to slice 15. The procedure is in
+[Resource lifecycle](resource-lifecycle.md#offboarding-a-local-tenant).
+
+- Outcome: a tenant is deleted without SQL, with proof, and a mistake can be undone until
+  the purge.
+- An administrator schedules the deletion on the Overview tab by repeating the slug, and
+  cancels it from a panel on every tab of the tenant. The panel gives the purge date and
+  what holds it back: the export, the grace period or an application.
+- The operator exports with `provision export --tenant`, confirms with
+  `provision confirm-export`, and reads the receipts with `provision purges`.
+- The worker applies the audit and publication retention in standalone too.
+- Migration `000027_tenant_offboarding`.
+- Check: schedule, cancel, reactivate; schedule again, export, confirm an older file
+  (refused) then the right one, see the purge and read its receipt.
+
 ## Deviations from repository rules (to document when implemented)
 
 1. The console reads the application list dynamically (`CONSOLE_APP_<ID>_*`);

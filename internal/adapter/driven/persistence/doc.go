@@ -93,6 +93,14 @@
 // TestRestrictedOwner tests run against postgres-test-restricted.
 // Migration 000026 adds adoption counts to tenant_follow_up, which still scopes itself
 // to one tenant. Accounts and organizations pending deletion count nowhere.
+// Migration 000027 gives console_app platform_schedule_tenant_deletion and
+// platform_cancel_tenant_deletion, which fix the actor URI, and tenant_deletion_state to
+// read a deletion without any grant on resource_deletions. Confirming and purging stay
+// out of its reach: those make a deletion irreversible. Cancelling moves updated_at, so
+// an export taken before it cannot confirm a later deletion. purge_resource now keeps a
+// tenant's generated reference in resource_purge_events, which publication leaves out.
+// console_provisioner reads tenant_profiles and tenant_contacts for ExportTenant, under
+// tenant row security, and resource_purge_events for PurgeReceipts.
 // The member ETags of migration 000021 (app_member_sync) are RLS-free sync
 // bookkeeping too, holding identifiers and opaque versions only; a foreign key
 // to users drops them with a purged member, and SaveMemberETag records nothing
@@ -175,7 +183,8 @@
 // and journals the old version before removal in the same transaction. Rollback
 // revokes grants; it cannot restore deleted rows. Export reads seven built-in
 // families in one read-only repeatable-read snapshot under tenant RLS, omitting
-// principal IDs and secrets. Operator-only DetachWebhooks checks a recorded
+// principal IDs and secrets; ExportTenant does the same for one tenant and adds what
+// its purge destroys. Operator-only DetachWebhooks checks a recorded
 // platform administrator and removes subscriptions/deliveries atomically;
 // resources, identities, sessions, audit and publication survive.
 // Migration 000016 adds irreversible scheduled deletion and an export receipt

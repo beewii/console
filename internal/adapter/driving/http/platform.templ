@@ -3,6 +3,7 @@ package httpadapter
 import (
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/axadrn/shadcn-templ/v2/components/alertdialog"
 	"github.com/axadrn/shadcn-templ/v2/components/button"
@@ -259,6 +260,18 @@ templ tenantNotice(state tenantPageState) {
 			@ui.Notice("success") {
 				{ t(ctx, "platform.tenant.notice.record_updated") }
 			}
+		case "deletion-confirm":
+			@ui.Notice("danger") {
+				{ t(ctx, "platform.tenant.notice.deletion_confirm") }
+			}
+		case "deletion-scheduled":
+			@ui.Notice("warning") {
+				{ t(ctx, "platform.tenant.notice.deletion_scheduled") }
+			}
+		case "deletion-cancelled":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.tenant.notice.deletion_cancelled") }
+			}
 	}
 }
 
@@ -293,6 +306,9 @@ templ tenantMain(state tenantPageState) {
 		}
 	</div>
 	@tenantNotice(state)
+	if tenant.Status == platformdomain.StatusDeleted {
+		@tenantDeletionPanel(state)
+	}
 	<nav aria-label={ t(ctx, "platform.tenant.sections_label") } class="mb-6 flex flex-wrap gap-x-4 border-b">
 		for _, tab := range tenantTabs {
 			<a href={ templ.SafeURL(tenantTabHref(tenant.ID, tab.Key)) } aria-current={ currentAttr(tab.Key == state.Tab) } class={ "-mb-px inline-flex h-10 items-center border-b-2 text-sm", templ.KV("border-brand font-medium", tab.Key == state.Tab), templ.KV("border-transparent text-muted-foreground hover:text-foreground", tab.Key != state.Tab) }>{ t(ctx, tab.Label) }</a>
@@ -373,6 +389,15 @@ templ tenantOverview(state tenantPageState) {
 			}
 		</div>
 	</div>
+	if state.TenantsWritable && tenant.Status != platformdomain.StatusDeleted {
+		<section aria-labelledby="tenant-delete-title" class="mt-6 flex flex-wrap items-center gap-4 rounded-xl border bg-card p-4 shadow-xs">
+			<div class="min-w-0 flex-1">
+				<h2 id="tenant-delete-title" class="text-sm font-semibold">{ t(ctx, "platform.tenant.delete.heading") }</h2>
+				<p class="mt-1 text-sm text-muted-foreground">{ t(ctx, "platform.tenant.delete.summary") }</p>
+			</div>
+			@deleteTenantDialog(tenant, state.PurgeAt)
+		</section>
+	}
 }
 
 // tenantFollowUp shows how a tenant is adopted, in counts. Nobody is named here: sign-in
@@ -724,6 +749,93 @@ templ suspendTenantDialog(tenant platformdomain.Tenant) {
 			</form>
 		}
 	}
+}
+
+// deleteTenantDialog asks for the slug before scheduling; the server checks it again. It
+// says plainly what stays behind: applications are suspended, not erased.
+templ deleteTenantDialog(tenant platformdomain.Tenant, purgeAt time.Time) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: "delete-tenant"}) {
+		@button.Button(button.Props{Variant: button.VariantDestructive, Attributes: alertdialog.Trigger(ctx)}) {
+			{ t(ctx, "platform.tenant.delete.action") }
+		}
+		@alertdialog.Content() {
+			<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/deletion") } hx-boost="false">
+				@alertdialog.Header() {
+					@alertdialog.Title() {
+						{ t(ctx, "platform.tenant.delete.title", tenant.Name) }
+					}
+					@alertdialog.Description() {
+						{ t(ctx, "platform.tenant.delete.description", tenant.Name) }
+					}
+				}
+				<ul class="my-4 grid list-disc gap-1 pl-5 text-sm text-muted-foreground">
+					<li>{ t(ctx, "platform.tenant.delete.purge_date", fullDate(ctx, purgeAt)) }</li>
+					<li>{ t(ctx, "platform.tenant.delete.export_needed") }</li>
+					<li>{ t(ctx, "platform.tenant.delete.applications_keep") }</li>
+					<li>{ t(ctx, "platform.tenant.delete.cancel_until_purge") }</li>
+				</ul>
+				<label class="my-4 grid gap-1 text-sm">
+					<span>{ t(ctx, "platform.tenant.suspend.confirm_before") }<span class="font-mono font-semibold">{ tenant.Slug }</span>{ t(ctx, "platform.tenant.suspend.confirm_after") }</span>
+					@input.Input(input.Props{Name: "confirm", Required: true, Class: "font-mono", Attributes: templ.Attributes{"autocomplete": "off", "pattern": regexpQuote(tenant.Slug)}})
+				</label>
+				@alertdialog.Footer() {
+					@alertdialog.Cancel() {
+						{ t(ctx, "platform.cancel") }
+					}
+					@alertdialog.Action(alertdialog.ActionProps{Variant: button.VariantDestructive, Attributes: templ.Attributes{"type": "submit"}}) {
+						{ t(ctx, "platform.tenant.delete.action") }
+					}
+				}
+			</form>
+		}
+	}
+}
+
+// tenantDeletionPanel says, on every tab of a deleted tenant, when it will be purged and
+// what holds the purge back. In managed mode the control plane runs these steps, so the
+// panel only reads.
+templ tenantDeletionPanel(state tenantPageState) {
+	{{ tenant := state.Row.Tenant }}
+	{{ holds := state.Deletion.HeldBack(state.Now) }}
+	<section aria-labelledby="tenant-deletion-title" class="mb-6 rounded-xl border border-destructive/40 bg-card p-4 shadow-xs">
+		<div class="flex flex-wrap items-start gap-4">
+			<div class="min-w-0 flex-1">
+				<h2 id="tenant-deletion-title" class="text-sm font-semibold">{ t(ctx, "platform.tenant.deletion.heading") }</h2>
+				<p class="mt-1 text-sm text-muted-foreground">{ t(ctx, "platform.tenant.deletion.dates", fullDate(ctx, state.Deletion.DeletedAt), fullDate(ctx, state.Deletion.PurgeAfter)) }</p>
+			</div>
+			if state.TenantsWritable {
+				<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/deletion/cancel") } hx-boost="false">
+					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
+						{ t(ctx, "platform.tenant.deletion.cancel") }
+					}
+				</form>
+			}
+		</div>
+		if len(holds) == 0 {
+			<p class="mt-4 text-sm">{ t(ctx, "platform.tenant.deletion.ready") }</p>
+		} else {
+			<p class="mt-4 text-sm font-medium">{ t(ctx, "platform.tenant.deletion.held_back") }</p>
+			<ul class="mt-2 grid list-disc gap-1 pl-5 text-sm">
+				for _, hold := range holds {
+					switch hold {
+						case platformdomain.HoldExport:
+							<li>{ t(ctx, "platform.tenant.deletion.hold_export") }</li>
+						case platformdomain.HoldGrace:
+							<li>{ t(ctx, "platform.tenant.deletion.hold_grace") }</li>
+						case platformdomain.HoldApplications:
+							<li><a href={ templ.SafeURL(tenantTabHref(tenant.ID, "provisioning")) } class="underline underline-offset-4">{ t(ctx, "platform.tenant.deletion.hold_applications") }</a></li>
+					}
+				}
+			</ul>
+		}
+		if state.Deletion.ExportSHA256 != "" {
+			<p class="mt-4 text-sm text-muted-foreground">{ t(ctx, "platform.tenant.deletion.export_confirmed") } <span class="font-mono text-xs break-all">{ state.Deletion.ExportSHA256 }</span></p>
+		} else if state.TenantsWritable {
+			<p class="mt-4 text-sm font-medium">{ t(ctx, "platform.tenant.deletion.commands") }</p>
+			<pre class="mt-2 overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">{ tenantExportCommand(tenant.ID) + "\n" + tenantConfirmCommand(tenant.ID) }</pre>
+		}
+		<p class="mt-4 text-xs text-muted-foreground">{ t(ctx, "platform.tenant.delete.applications_keep") }</p>
+	</section>
 }
 
 // createSteps are the stages of creation, as message keys.

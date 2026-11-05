@@ -53,8 +53,8 @@ Principals are retained while they are linked to a tenant account or hold the
 platform role. Once neither condition remains, the worker deletes them after
 `CONSOLE_ORPHAN_PRINCIPAL_RETENTION` (30 days by default), cascading identity,
 session, and handoff data. Platform audit rows keep no email and make their
-actor nullable when that deletion occurs. The managed webhook worker runs the
-same `delete_orphan_principals` maintenance function at startup and hourly. The product owner must validate or
+actor nullable when that deletion occurs. The worker's history maintenance runs the
+same `delete_orphan_principals` function at startup and hourly in every mode. The product owner must validate or
 override both defaults against the actual purposes, disputes, statutory duties,
 backup schedule, and privacy notice; the defaults are engineering choices, not
 legal safe harbors.
@@ -116,6 +116,11 @@ data inventory and deletion procedure. Store them in an access-controlled
 directory, transfer through an authenticated encrypted channel, and remove them
 when reconciliation is complete. The checksum detects incomplete/corrupt output;
 it is not an authenticity signature. See [adoption](provisioning-adoption.md).
+
+`provision export --tenant <id>` is the end-of-contract export of one tenant. It adds the
+record, the designated contacts and the tenant's journal, with actor member IDs and
+request IDs, and the same rules apply. The customer's export is the operator's to hand
+over, and its copy is the operator's to delete: list that delay in the same inventory.
 
 ## Before building
 
@@ -182,10 +187,10 @@ it is not an authenticity signature. See [adoption](provisioning-adoption.md).
 The change journal records URI actors and validated request IDs in tenant audit.
 `change_publication` contains resource identifiers (including hostnames), ETags,
 event IDs/types, timestamps and request IDs, without actor identity, email or
-names. Record separate audit and publication retention periods and schedule
-owner-only `prune_change_history` in standalone mode. Managed webhook maintenance
-defaults to 90 days of audit and 7 days of publication; validate these engineering
-defaults against the deployment before first startup.
+names. Record separate audit and publication retention periods. The worker's history
+maintenance applies them in every mode, and defaults to 90 days of audit and 7 days of
+publication; validate these engineering defaults against the deployment before first
+startup, since that first run deletes what is older.
 Historical audit has no replayable publication record. Retention deletes audit
 under tenant RLS and publication only through a settled prefix. Webhook delivery
 rows copy identifier-only CloudEvents and retain terminal attempts for 7 days
@@ -232,8 +237,9 @@ document rotation, destination ownership and operational access.
 
 The lifecycle queue stores resource keys, deletion/deadline timestamps and an
 authenticated export receipt digest. Pending records remain until acknowledged
-and purged. Global terminal audit stores resource keys and that digest under the
-existing audit retention policy; publication contains identifier-only facts.
+and purged. Global terminal audit stores resource keys, that digest and a tenant's
+generated reference under the existing audit retention policy, as the operator's proof
+of a purge; publication contains identifier-only facts and never the reference.
 Deleted accounts retain contact and declared identity data during the configured
 retention interval. Purged audit actors become `urn:console:actor:erased`; shared
 principals follow existing orphan retention. Exports, logs and backups remain

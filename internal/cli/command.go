@@ -10,6 +10,7 @@ import (
 
 	"github.com/beewii/console/internal/adapter/driven/persistence"
 	"github.com/beewii/console/internal/config"
+	tenantservice "github.com/beewii/console/internal/core/tenancy/service"
 )
 
 type BuildInfo struct {
@@ -19,16 +20,22 @@ type BuildInfo struct {
 }
 
 type Options struct {
-	Export     func(context.Context, config.Config, string) error
-	Detach     func(context.Context, config.Config) error
-	Build      BuildInfo
-	Out        io.Writer
-	Err        io.Writer
-	LoadConfig func() (config.Config, error)
-	Serve      func(context.Context, config.Config, *slog.Logger) error
-	Migrate    func(context.Context, string, persistence.MigrationAction) (string, error)
-	Provision  func(context.Context, config.Config, ProvisionRequest) (ProvisionSummary, error)
-	Worker     func(context.Context, config.Config, *slog.Logger) error
+	Export func(context.Context, config.Config, string) error
+	// ExportTenant writes one tenant's end-of-contract file: tenant ID, then path.
+	ExportTenant func(context.Context, config.Config, string, string) (TenantExport, error)
+	// ConfirmExport attests that file for the tenant's deletion: tenant ID, then path.
+	ConfirmExport func(context.Context, config.Config, string, string) (tenantservice.Deletion, error)
+	// PurgeReceipts writes the retained purge receipts.
+	PurgeReceipts func(context.Context, config.Config, io.Writer) error
+	Detach        func(context.Context, config.Config) error
+	Build         BuildInfo
+	Out           io.Writer
+	Err           io.Writer
+	LoadConfig    func() (config.Config, error)
+	Serve         func(context.Context, config.Config, *slog.Logger) error
+	Migrate       func(context.Context, string, persistence.MigrationAction) (string, error)
+	Provision     func(context.Context, config.Config, ProvisionRequest) (ProvisionSummary, error)
+	Worker        func(context.Context, config.Config, *slog.Logger) error
 }
 
 func New(options Options) *cobra.Command {
@@ -54,6 +61,15 @@ func New(options Options) *cobra.Command {
 	}
 	if options.Export == nil {
 		options.Export = exportProvisioning
+	}
+	if options.ExportTenant == nil {
+		options.ExportTenant = exportTenant
+	}
+	if options.ConfirmExport == nil {
+		options.ConfirmExport = confirmTenantExport
+	}
+	if options.PurgeReceipts == nil {
+		options.PurgeReceipts = writePurgeReceipts
 	}
 	if options.Detach == nil {
 		options.Detach = detachProvisioning

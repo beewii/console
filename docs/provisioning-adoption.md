@@ -102,6 +102,11 @@ accepting a file. This digest detects corruption, not authenticity. Replay the
 feed from the header cursor after importing the snapshot; concurrent changes
 can appear both in the snapshot and in replay, so processing is idempotent.
 
+`provision export --tenant <id>` writes something else, the `console-tenant-export-v1`
+end-of-contract file of [Resource lifecycle](resource-lifecycle.md#offboarding-a-local-tenant).
+It has no cursor and adds families with no PUT or GET representation, so it is not an
+input to adoption.
+
 Only the seven built-in tenancy resource families are exported. Product-specific
 registered resources require their own traversal. This is not a database backup:
 it excludes principal IDs, inferred provider links, sessions, authentication

@@ -24,6 +24,9 @@ Every tenancy change is recorded in an append-only audit trail. No billing,
 tenant-specific identity provider or background-job abstraction is included.
 Scheduled resource deletion requires retention and an explicit export receipt
 before the worker purges data; see [Resource lifecycle](docs/resource-lifecycle.md).
+In standalone mode a tenant is offboarded without SQL: an administrator schedules or
+cancels the deletion in the browser, and an operator exports and confirms from the
+command line.
 
 ## Local development
 
@@ -632,6 +635,15 @@ requires a coordinated rollout. The worker uses narrow maintenance functions
 without runtime table DELETE grants. Product cleanup runs in the same transaction;
 failure preserves the scope for retry. See [Resource lifecycle](docs/resource-lifecycle.md)
 for routes, defaults, product hooks, terminal events and backup limitations.
+
+Migration `000027_tenant_offboarding` lets the public role schedule and cancel a tenant's
+deletion through two narrow functions. It still cannot confirm an export or purge. Those
+steps are `provision export --tenant <id> --output <new-file>`, which writes the
+end-of-contract file with the record, contacts and journal, and
+`provision confirm-export --tenant <id> --export <file>`, which refuses a file that is
+modified or was exported before this deletion. `provision purges` prints the receipts,
+which leave with audit retention, so save them elsewhere. Applications keep their data
+after a purge: they only receive the suspension.
 Migration `000017_teams` adds teams and team memberships under forced RLS; a
 pending organization or member deletion freezes them, and purges remove them
 with their parent. Its down migration refuses to run while teams exist.
@@ -1012,7 +1024,10 @@ retained publication. The subscription applies to all seven resource families;
 there are no filters or subscription deletion endpoint.
 
 Run `console worker` as a separate process. In every mode it processes access
-emails using `CONSOLE_DATABASE_URL`, including mail queued before adoption.
+emails using `CONSOLE_DATABASE_URL`, including mail queued before adoption, and applies
+`CHANGE_AUDIT_RETENTION` and `CHANGE_PUBLICATION_RETENTION` hourly. **Its first start after
+upgrading a standalone deployment deletes, for good, what is older than these two
+periods: set them first.**
 When `webhook_subscription` is owned by `control_plane`, it also runs webhook
 delivery using `CONSOLE_WEBHOOK_DATABASE_URL`. Locally owned webhooks require an
 empty subscription store; detach explicitly before restarting that worker.

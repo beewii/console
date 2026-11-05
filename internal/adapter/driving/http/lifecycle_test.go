@@ -41,7 +41,8 @@ func TestDeletedResourcesHideMutationsInDocumentsAndFragments(t *testing.T) {
 			if err := component.Render(t.Context(), &b); err != nil {
 				t.Fatal(err)
 			}
-			body := b.String()
+			// Cancelling is the one act left on a deleted tenant.
+			body := strings.ReplaceAll(b.String(), `action="/platform/tenants/`+httpTenantID+`/deletion/cancel"`, "")
 			if strings.Contains(body, `action="`+tc.forbidden) || !strings.Contains(strings.ToLower(body), "deleted") {
 				t.Fatalf("%s fragment=%t shows a deleted mutation", tc.name, fragment)
 			}

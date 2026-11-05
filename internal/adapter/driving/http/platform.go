@@ -28,6 +28,9 @@ type platformManager interface {
 	Tenant(context.Context, platformdomain.Actor, string) (platformdomain.Tenant, error)
 	CreateTenant(context.Context, platformdomain.Actor, platformdomain.CreateTenant) (platformdomain.Tenant, error)
 	SetTenantStatus(context.Context, platformdomain.Actor, string, platformdomain.Status) error
+	ScheduleTenantDeletion(context.Context, platformdomain.Actor, string, time.Duration) error
+	CancelTenantDeletion(context.Context, platformdomain.Actor, string) error
+	TenantDeletion(context.Context, platformdomain.Actor, string) (platformdomain.Deletion, error)
 	TenantRecord(context.Context, platformdomain.Actor, string) (platformdomain.Record, error)
 	UpdateRecord(context.Context, platformdomain.Actor, string, platformdomain.Record) error
 	SetDomainStatus(context.Context, platformdomain.Actor, string, string, platformdomain.Status) error
@@ -270,6 +273,11 @@ type tenantPageState struct {
 	Contacts         []platformdomain.Contact
 	ContactError     string
 	ContactForm      contactForm
+	// Deletion is set on a deleted tenant. Now and PurgeAt date what the page says about
+	// it: when the purge is held back, and the earliest purge a new deletion would get.
+	Deletion platformdomain.Deletion
+	Now      time.Time
+	PurgeAt  time.Time
 }
 
 // tenantTabs are the tabs of a tenant page; Label is a message key.
@@ -313,7 +321,7 @@ func (h *handler) tenantPage(r *http.Request, tab string) (tenantPageState, erro
 	if err != nil {
 		return tenantPageState{}, err
 	}
-	query := r.URL.Query()
+	query, now := r.URL.Query(), time.Now()
 	state := tenantPageState{
 		Row:              tenantRow{Tenant: tenant},
 		Tab:              tab,
@@ -323,6 +331,13 @@ func (h *handler) tenantPage(r *http.Request, tab string) (tenantPageState, erro
 		DomainsWritable:  h.localResource("tenant_domain"),
 		ContactsWritable: h.localResource("member"),
 		Apps:             map[string]appsyncdomain.App{},
+		Now:              now,
+		PurgeAt:          now.Add(h.deletionRetention),
+	}
+	if tenant.Status == platformdomain.StatusDeleted {
+		if state.Deletion, err = h.platform.TenantDeletion(r.Context(), actor, tenant.ID); err != nil {
+			return tenantPageState{}, err
+		}
 	}
 	if state.Record, err = h.platform.TenantRecord(r.Context(), actor, tenant.ID); err != nil {
 		return tenantPageState{}, err
@@ -424,6 +439,40 @@ func (h *handler) platformSetTenantStatus(w http.ResponseWriter, r *http.Request
 		return
 	}
 	http.Redirect(w, r, "/platform/tenants/"+url.PathEscape(tenantID)+"?notice="+url.QueryEscape(string(status)), http.StatusSeeOther)
+}
+
+// platformScheduleTenantDeletion needs the tenant's slug repeated, as suspending does.
+func (h *handler) platformScheduleTenantDeletion(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		h.platformFailure(w, r, "parse tenant deletion", err)
+		return
+	}
+	actor, tenantID := platformActor(r), r.PathValue("tenantID")
+	tenant, err := h.platform.Tenant(r.Context(), actor, tenantID)
+	if err != nil {
+		h.platformFailure(w, r, "read platform tenant", err)
+		return
+	}
+	if strings.TrimSpace(r.PostFormValue("confirm")) != tenant.Slug {
+		http.Redirect(w, r, "/platform/tenants/"+url.PathEscape(tenantID)+"?notice=deletion-confirm", http.StatusSeeOther)
+		return
+	}
+	if err := h.platform.ScheduleTenantDeletion(r.Context(), actor, tenantID, h.deletionRetention); err != nil {
+		h.platformFailure(w, r, "schedule tenant deletion", err)
+		return
+	}
+	http.Redirect(w, r, "/platform/tenants/"+url.PathEscape(tenantID)+"?notice=deletion-scheduled", http.StatusSeeOther)
+}
+
+// platformCancelTenantDeletion asks for nothing typed: cancelling destroys nothing, and
+// the tenant stays suspended.
+func (h *handler) platformCancelTenantDeletion(w http.ResponseWriter, r *http.Request) {
+	tenantID := r.PathValue("tenantID")
+	if err := h.platform.CancelTenantDeletion(r.Context(), platformActor(r), tenantID); err != nil {
+		h.platformFailure(w, r, "cancel tenant deletion", err)
+		return
+	}
+	http.Redirect(w, r, "/platform/tenants/"+url.PathEscape(tenantID)+"?notice=deletion-cancelled", http.StatusSeeOther)
 }
 
 func (h *handler) platformSetDomainStatus(w http.ResponseWriter, r *http.Request) {
@@ -568,8 +617,8 @@ func lifecycle(ctx context.Context, row tenantRow) []lifecycleStep {
 		ready = ready && status.Ready
 	}
 	created := t(ctx, "platform.tenant.lifecycle.recorded")
-	if at := row.Tenant.CreatedAt.UTC(); !at.IsZero() {
-		created = t(ctx, "platform.tenant.lifecycle.created_at", at.Day(), monthName(ctx, at.Month()), strconv.Itoa(at.Year()), at.Format("15:04"))
+	if !row.Tenant.CreatedAt.IsZero() {
+		created = fullDate(ctx, row.Tenant.CreatedAt)
 	}
 	invited := lifecycleStep{Label: t(ctx, "platform.tenant.lifecycle.invited"), Detail: t(ctx, "platform.tenant.lifecycle.invited_detail", stateWord(ctx, row.Tenant.OwnerEmailStatus)), Done: row.Tenant.OwnerEmailStatus == "sent"}
 	if row.Tenant.OwnerState == platformdomain.OwnerActive {
@@ -613,6 +662,10 @@ func platformEventSentence(ctx context.Context, event platformdomain.Event) stri
 		return t(ctx, "platform.event.tenant_created")
 	case "tenant.status_changed":
 		return t(ctx, "platform.event.tenant_status_changed")
+	case "tenant.deletion_scheduled":
+		return t(ctx, "platform.event.tenant_deletion_scheduled")
+	case "tenant.deletion_cancelled":
+		return t(ctx, "platform.event.tenant_deletion_cancelled")
 	case "tenant.updated":
 		return t(ctx, "platform.event.tenant_updated")
 	case "tenant.record_updated":
@@ -637,6 +690,22 @@ func platformEventSentence(ctx context.Context, event platformdomain.Event) stri
 		return t(ctx, "platform.event.domain_status_changed", hostname)
 	}
 	return event.Action
+}
+
+// fullDate names the year, unlike ago: a grace period can outlast the current one.
+func fullDate(ctx context.Context, at time.Time) string {
+	at = at.UTC()
+	return t(ctx, "platform.tenant.lifecycle.created_at", at.Day(), monthName(ctx, at.Month()), strconv.Itoa(at.Year()), at.Format("15:04"))
+}
+
+// tenantExportCommand and tenantConfirmCommand are the two steps of an offboarding that
+// no administrator can run from the browser.
+func tenantExportCommand(tenantID string) string {
+	return "console provision export --tenant " + tenantID + " --output tenant-export.ndjson"
+}
+
+func tenantConfirmCommand(tenantID string) string {
+	return "console provision confirm-export --tenant " + tenantID + " --export tenant-export.ndjson"
 }
 
 func ago(ctx context.Context, at time.Time) string {

@@ -3,8 +3,10 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/beewii/console/internal/core/platform/domain"
 	"github.com/beewii/console/internal/core/platform/port/driven"
@@ -96,6 +98,61 @@ func (s *Service) SetTenantStatus(ctx context.Context, actor domain.Actor, tenan
 		return fmt.Errorf("set platform tenant status: %w", err)
 	}
 	return nil
+}
+
+// maxDeletionRetention bounds a grace period, as the database does.
+const maxDeletionRetention = 3650 * 24 * time.Hour
+
+// ScheduleTenantDeletion starts a tenant's offboarding. Access stops at once and every
+// application receives the suspension. Nothing is purged before the operator confirms an
+// export, which no platform actor can do.
+func (s *Service) ScheduleTenantDeletion(ctx context.Context, actor domain.Actor, tenantID string, retention time.Duration) error {
+	if err := domain.Authorize(actor); err != nil {
+		return err
+	}
+	tenantID, err := domain.NormalizeID(tenantID)
+	if err != nil {
+		return err
+	}
+	if retention < time.Second || retention > maxDeletionRetention {
+		return errors.New("invalid deletion retention")
+	}
+	if err := s.store.ScheduleTenantDeletion(ctx, actor, tenantID, retention); err != nil {
+		return fmt.Errorf("schedule tenant deletion: %w", err)
+	}
+	return nil
+}
+
+// CancelTenantDeletion stops an offboarding before the purge. The tenant stays
+// suspended, and reactivating it is a separate act.
+func (s *Service) CancelTenantDeletion(ctx context.Context, actor domain.Actor, tenantID string) error {
+	if err := domain.Authorize(actor); err != nil {
+		return err
+	}
+	tenantID, err := domain.NormalizeID(tenantID)
+	if err != nil {
+		return err
+	}
+	if err := s.store.CancelTenantDeletion(ctx, actor, tenantID); err != nil {
+		return fmt.Errorf("cancel tenant deletion: %w", err)
+	}
+	return nil
+}
+
+// TenantDeletion reads a tenant's scheduled deletion.
+func (s *Service) TenantDeletion(ctx context.Context, actor domain.Actor, tenantID string) (domain.Deletion, error) {
+	if err := domain.Authorize(actor); err != nil {
+		return domain.Deletion{}, err
+	}
+	tenantID, err := domain.NormalizeID(tenantID)
+	if err != nil {
+		return domain.Deletion{}, err
+	}
+	deletion, err := s.store.TenantDeletion(ctx, tenantID)
+	if err != nil {
+		return domain.Deletion{}, fmt.Errorf("read tenant deletion: %w", err)
+	}
+	return deletion, nil
 }
 
 // TenantRecord reads what the console keeps about one tenant as a customer.

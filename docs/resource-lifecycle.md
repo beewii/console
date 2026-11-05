@@ -6,7 +6,9 @@ retain their immediate leaf DELETE.
 Apply migration
 `000016_resource_lifecycle` with all servers, workers and operator writers stopped;
 older binaries do not participate in the lifecycle write barrier. Restart the
-whole fleet together. This release adds no parent deletion form to the browser UI.
+whole fleet together. The browser offers one parent deletion, of a local tenant, see
+[Offboarding a local tenant](#offboarding-a-local-tenant). Organizations and members
+have no such form.
 
 ## State and ownership
 
@@ -28,7 +30,8 @@ an email/webhook already sent.
 
 Locally owned types reject lifecycle mutations with `409 resource_owned_locally`.
 All routes retain mTLS, URI rate limiting, request IDs and no-store responses.
-There is no cancellation or resurrection API. PUT on a deleted resource or inside
+This API has no cancellation or resurrection: only the administrator shell can cancel,
+and only the deletion of a local tenant. PUT on a deleted resource or inside
 a deleted parent returns `410 resource_deleted`; console mutation paths refuse
 it too and hide the corresponding existing forms. Unique keys stay reserved
 until physical purge. After purge GET is 404; PUT may create a fresh resource,
@@ -95,6 +98,54 @@ organization also removes its memberships and teams; deleting a member removes
 its memberships, team memberships and access-email work. Teams and team
 memberships of a deleted organization or member are frozen like other descendants. Neither deletes global principals directly.
 
+## Offboarding a local tenant
+
+In standalone mode, or wherever `tenant` is owned locally, a tenant is deleted without
+SQL. The steps stay split between two kinds of people on purpose: a platform
+administrator starts and can stop the deletion, and only someone holding the
+provisioner's database credentials and the file can make it irreversible.
+
+1. **Schedule.** On the tenant's Overview tab, an administrator repeats its slug.
+   Access stops, every application receives the suspension, and the purge date is
+   fixed from `CONSOLE_DELETION_RETENTION`. The journal records
+   `urn:console:actor:platform` and the platform audit records the administrator.
+2. **Export.** `console provision export --tenant <id> --output <new-file>` writes
+   the frozen tenant in the `console-tenant-export-v1` format: the seven families, then
+   `tenant_record`, `tenant_contact` and `tenant_event`, which the purge destroys. It
+   has no feed cursor, because it is not an adoption export. It prints the digest. The
+   file holds personal data: hand it to the customer over an authenticated encrypted
+   channel, and delete it according to the deployment's schedule.
+3. **Confirm.** `console provision confirm-export --tenant <id> --export <file>`
+   checks the file is complete and unmodified and that it was exported from this
+   deletion, then records its digest under `urn:console:cli:provision`. The tenant's
+   ETag in the file refuses one exported before the deletion, or before a cancelled one.
+   The command prints the purge date, so a shortened grace period shows before it is
+   too late. It refuses when the tenant is not owned locally.
+4. **Purge.** The worker purges once the date has passed, the export is confirmed and
+   every application holds the suspension. The tenant's page says which of these still
+   holds the purge back.
+5. **Keep the proof.** `console provision purges` prints the retained receipts as
+   NDJSON: resource key, generated reference, export digest and purge time, with no
+   contact data. They leave with `CONSOLE_CHANGE_AUDIT_RETENTION`, so save the output
+   elsewhere within that period. The purge removes the journal and the platform audit
+   of the tenant, so this is the only record left, along with the file.
+
+**Cancelling.** Until the purge, the tenant's page cancels the deletion, even after an
+export was confirmed. The tenant comes back suspended whatever it was before, its
+confirmed digest is forgotten, and reactivating it is a separate act. A `tenant.updated`
+fact makes applications read it again.
+
+**What this does not cover.**
+
+- The proof covers the console only. Applications receive a suspension and keep their
+  data, so erasure at the end of a contract is not complete while applications hold
+  that tenant's data. See slice 12 in [Tenant feature](upgrade.md).
+- The console does not notify the customer.
+- Forcing a purge past an application that refuses the tenant still takes SQL, see
+  below.
+- A purged tenant's slug can read as available while applications still hold the
+  suspended tenant, and a new tenant under it then ends in `Error conflict`.
+
 ## Worker and database boundaries
 
 `CONSOLE_DELETION_RETENTION` defaults to `720h` (30 days); valid values are one
@@ -107,7 +158,14 @@ The worker checks at startup and each interval in both deployment modes.
 The purge loop uses `CONSOLE_WEBHOOK_DATABASE_URL`, even when webhook delivery
 is disabled. That role can execute narrow owner functions and list at most 100
 due keys through a function; it has no direct DELETE or account/session reads.
-The public role cannot schedule, confirm or purge. Each scope is purged in its
+The public role cannot confirm or purge. It schedules and cancels the deletion of a
+tenant only, through `platform_schedule_tenant_deletion` and
+`platform_cancel_tenant_deletion`, which fix the actor URI, and it reads the state through
+`tenant_deletion_state`. Its own grants do not reach `resource_deletions`. An intent
+consumed by the worker would add no protection, since the worker would honor whatever a
+compromised public role deposited. The real barrier is the confirmation: a compromised
+public role can freeze tenants and pass a short grace period, but it cannot make anything
+be purged. Each scope is purged in its
 own transaction. A failing scope rolls back and retries on a later poll; the
 rest of the current batch can proceed. Cancellation reaches database calls.
 Apply database statement/lock timeouts appropriate to deployment size.
@@ -173,8 +231,8 @@ deletion still waits for an application.
 
 A blocked purge logs `resource purge failed`; successful batches log a count.
 Use the deletion metadata to detect overdue confirmed work. An operator may
-inspect `resource_deletions` and `resource_purge_events` through the owner
-connection. Repair a failing product hook or dependency, then allow a retry;
+inspect `resource_deletions` through the owner connection, and reads
+`resource_purge_events` with `console provision purges`. Repair a failing product hook or dependency, then allow a retry;
 do not grant runtime table DELETE to work around it.
 
 ## Product extension
@@ -205,8 +263,8 @@ for each copy and configure its storage lifecycle. An engineering baseline is
 deployment's documented policy. Verify the configured expiry, not just this text.
 Exports require their own access controls and deletion schedule.
 
-Keep a restricted record of completed purges outside a restored backup's time
-window. Restore backups into an isolated environment, replay those removals and
+Keep a restricted record of completed purges, from `console provision purges`, outside
+a restored backup's time window. Restore backups into an isolated environment, replay those removals and
 validate the result before reopening traffic or restarting delivery workers.
 Never claim that a live database purge has already erased an older backup.
 

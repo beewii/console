@@ -268,3 +268,11 @@ leave that scope queued and do not roll back other successful scopes. The shared
 worker lifecycle cancels email, webhook and purge loops together. See
 [Resource lifecycle](resource-lifecycle.md) for permissions, retry, observability
 and product hooks. No generic job framework is introduced.
+
+## History retention
+
+The audit and publication retention runs at startup and hourly in every mode, through
+the same webhook database identity and `maintain_webhook_history`. The webhook worker
+does it when a control plane owns webhooks, and `retentionWorker` otherwise. A failure is
+logged and retried a minute later. See
+[Change journal maintenance](security-maintenance.md#change-journal-maintenance).

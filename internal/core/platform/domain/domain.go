@@ -59,6 +59,42 @@ type Tenant struct {
 	CreatedAt        time.Time
 }
 
+// PurgeHold is one reason a scheduled deletion has not been purged yet.
+type PurgeHold string
+
+const (
+	// HoldExport waits for the operator to confirm a complete export.
+	HoldExport PurgeHold = "export"
+	// HoldGrace waits for the grace period to end.
+	HoldGrace PurgeHold = "grace"
+	// HoldApplications waits until every application has received the suspension.
+	HoldApplications PurgeHold = "applications"
+)
+
+// Deletion is a tenant's scheduled deletion. ConfirmedAt is zero until an export is
+// confirmed.
+type Deletion struct {
+	DeletedAt, PurgeAfter, ConfirmedAt time.Time
+	ExportSHA256                       string
+	AwaitsApplications                 bool
+}
+
+// HeldBack lists what still holds the purge back at a given time. None means the next
+// worker pass purges the tenant.
+func (d Deletion) HeldBack(now time.Time) []PurgeHold {
+	var holds []PurgeHold
+	if d.ConfirmedAt.IsZero() {
+		holds = append(holds, HoldExport)
+	}
+	if now.Before(d.PurgeAfter) {
+		holds = append(holds, HoldGrace)
+	}
+	if d.AwaitsApplications {
+		holds = append(holds, HoldApplications)
+	}
+	return holds
+}
+
 // FollowUp says how a tenant is adopted, in counts and never by person: for members
 // who are not contacts, the operator is a processor. Counts leave out accounts and
 // organizations pending deletion. A suspended account counts only as suspended.

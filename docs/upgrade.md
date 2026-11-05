@@ -2,9 +2,10 @@
 
 Status: proposal, 2026-11-02. [Tenant record, contacts and owners](tenants.md)
 replaces slices 9 and 10 below and part of slice 13, and reverses decision C and
-filter 4. Its steps 1 to 3 are implemented on branch `feat/tenant-corrections`, and
-the blind correction this page once described is gone. Nothing else here is
-implemented. The other decisions are recommendations until they are settled.
+filter 4. It is implemented, and the blind correction this page once described is gone.
+Slice 11 is implemented too, see [Resource lifecycle](resource-lifecycle.md#offboarding-a-local-tenant).
+Nothing else here is implemented. The other decisions are recommendations until they are
+settled.
 Approved slices move to [Roadmap](roadmap.md), and a settled decision that changes
 an invariant amends [Vision](vision.md).
 
@@ -32,10 +33,9 @@ Line numbers are as of the date above.
 
 ## The three findings that matter
 
-1. **A standalone tenant cannot be deleted.** The engine exists (scheduled
-   deletion, purge), but it is exposed over mTLS only, and that path answers
-   `409 resource_owned_locally` for a local resource. There is no browser form.
-   Only SQL remains.
+1. **A standalone tenant could not be deleted.** The engine was exposed over mTLS
+   only, and that path answers `409 resource_owned_locally` for a local resource, so
+   only SQL remained. Slice 11 settles this.
 2. **Erasure stops at the console.** An application only ever receives a
    suspension. After the console's purge it keeps emails, names and content,
    with no signal. Xolo and chat already serve `DELETE` and
@@ -55,12 +55,12 @@ Line numbers are as of the date above.
 | See the owner from the platform | No, on purpose | `docs/vision.md:50-53` |
 | Domains | Suspend or reactivate. Added at creation only | `http/handler.go:168` |
 | Suspension | Typed confirmation, no reason, no notification. The host answers 404 like an unknown host | `http/platform.go:397`, `persistence/platform_store.go:205` |
-| Deletion | No path in standalone | `docs/resource-lifecycle.md:9` and `:29` |
-| Export | CLI only, whole instance, no tenant filter | `cli/provision_export.go:35`, `persistence/provisioning_export.go:41` |
+| Deletion | Scheduled and cancelled in the browser, confirmed in the CLI (slice 11) | `docs/resource-lifecycle.md` |
+| Export | CLI only, the whole instance or one tenant (slice 11) | `cli/provision_export.go`, `persistence/provisioning_export.go` |
 | Settings for the owner | No page | `http/handler.go:246-263` |
 | Contacts, privacy notice | Nothing in the database, the configuration or the pages | migration `000004`, search with no result |
 | Application scope | Every tenant goes to every declared application | `appsync/service/syncer.go:269` |
-| Audit retention in standalone | A job the operator schedules by hand | `docs/security-maintenance.md:104` |
+| Audit retention in standalone | The worker, hourly (slice 11) | `cli/purge_worker.go` |
 
 ## Decision framework
 
@@ -118,7 +118,7 @@ production control plane. P2: useful, not urgent. P3: wait for a proven need.
 | Id | Priority | Feature | Key points |
 |---|---|---|---|
 | T1 | P0 | Rename the tenant | Platform and owner, through a new `/admin/settings` page. The event feeds the change feed, so applications follow on their own. Art. 5.1.d |
-| T4 | P0 | Standalone offboarding | Schedule with a typed confirmation, show the deadline and why a purge is held back. Cancellation during the grace period (not supported today) is P1. Art. 28.3.g and 17 |
+| T4 | P0 | Standalone offboarding | Implemented by slice 11, cancellation included. Art. 28.3.g and 17 |
 | T3 | P1 | Explained suspension | Closed list of reasons (`contract_end`, `security`, `customer_request`, `non_compliance`), never free text. Owners notified. The host stays 404 for anonymous visitors |
 | T2 | P2 | Change the slug | Platform only, with a preview of hostnames before and after. Expensive: broken links, host-bound sessions, former hosts suspended and reserved. Former slugs are quarantined (phishing, conflicts). Discourage a person's name: the slug is visible in DNS and certificates |
 
@@ -155,9 +155,9 @@ This act is a takeover power, to be stated openly:
 
 | Id | Priority | Feature | Key points |
 |---|---|---|---|
-| R2 | P0 | Per-tenant export | First `provision export --tenant <id>` for the operator. Then, as P1, self-service download for the owner through a job (`docs/background-jobs.md`): the platform administrator must not see members. Art. 28.3.g |
+| R2 | P0 | Per-tenant export | `provision export --tenant <id>` for the operator is implemented by slice 11. Then, as P1, self-service download for the owner through a job (`docs/background-jobs.md`): the platform administrator must not see members. Art. 28.3.g |
 | R3 | P0 | Erasure propagated to applications | See decision B. Art. 17, 19 and 28.3.g |
-| R7 | P0 | Automatic retention in standalone | The worker runs `prune_change_history`, as in managed mode. Art. 5.1.e |
+| R7 | P0 | Automatic retention in standalone | Implemented by slice 11: the worker maintains the history as in managed mode. Art. 5.1.e |
 | R1 | P1 | Minimal customer record | Replaced by steps 1 and 2 of [tenants.md](tenants.md): a record that reaches no application, and contacts who are accounts of the tenant |
 | R4 | P1 | Link to the privacy notice | `CONSOLE_PRIVACY_NOTICE_URL` for the operator, a URL per tenant for the customer. Shown at sign-in and in the access email, the first communication to pre-provisioned people. Art. 13 and 14.3.b |
 | R5 | P1 | Platform acts visible to the customer | Copied into `tenancy_events` with a URI actor (`urn:console:actor:platform`), without the administrator's identity. Today `/admin/audit` reads the tenant journal only. Art. 28.3.h |
@@ -236,11 +236,11 @@ continues [Roadmap](roadmap.md).
 |---|---|---|---|
 | 9 Tenant record | Step 1 of [tenants.md](tenants.md) | Implemented | 3-4 |
 | 10 Contacts and owner recovery | Step 2 of [tenants.md](tenants.md) | Implemented | 6-7 |
-| 11 Standalone offboarding | T4, R2 in the CLI, R7 | A tenant is deleted without SQL, with proof | 4-5 |
+| 11 Standalone offboarding | T4 with its cancellation, R2 in the CLI, R7 | Implemented | 5 |
 | 12 Application erasure | R3, per decision B | End of contract reaches the applications | to estimate |
 | 13 Customer information | Self-service R2, what remains of R4 and R5 | Self-service export, what steps 1 and 2 left out | to estimate |
 | 14 Per-application activation | R8 | Data only goes to the applications in use | 3-4 |
-| 15 Explained suspension | T3, T4 cancellation, end of E1 | Customer informed, reversible grace period | 2 |
+| 15 Explained suspension | T3, end of E1 | Customer informed | 1.5 |
 | 16 Addresses | D1, D3, T2 | Domains and slug can be changed | 4-5 |
 | Later | E3, R6, O4, D2, E2 | As needed | - |
 
@@ -248,16 +248,17 @@ continues [Roadmap](roadmap.md).
 
 See [Tenant record, contacts and owners](tenants.md).
 
-### To check before slice 11
+### What slice 11 settled
 
-- `docs/resource-lifecycle.md:110`: the public role cannot schedule, confirm or
-  purge. Keeping that boundary means going through an intent consumed by the
-  worker, rather than granting `EXECUTE` to `console_app`.
-- `schedule_resource_deletion` requires a URI actor: plan for
-  `urn:console:actor:platform`.
-- A purged tenant disappears with its contacts. The purge attestation must go out
-  before, or rely on `resource_purge_events` (identifiers and digest) and the
-  contract reference.
+- **The public role schedules and cancels, and still cannot confirm or purge.** An
+  intent consumed by the worker was the first idea, but the worker would honor whatever
+  a compromised public role deposited, so it would protect nothing while adding a
+  state to show. Confirmation is the real barrier, and it stays out of reach.
+- **The actor is `urn:console:actor:platform`** for the acts in the browser, and
+  `urn:console:cli:provision` for the confirmation.
+- **The proof is the receipt:** identifiers, generated reference and export digest, read
+  with `provision purges`. The purge removes the journal and the contacts, so the
+  operator saves it elsewhere within audit retention. The console sends no attestation.
 
 ## Verification
 

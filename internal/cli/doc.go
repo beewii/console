@@ -22,6 +22,12 @@
 // writing personal data only to a new 0600 NDJSON file with a completion digest.
 // provision detach requires explicit webhook discard and owner credentials;
 // operators must stop all writers first. Neither operation remaps identifiers.
+// provision export --tenant writes one tenant's end-of-contract file, with no feed
+// cursor and with what its purge destroys. provision confirm-export takes that file, not
+// a digest, so nobody attests an export they do not hold: it checks the file is complete
+// and unmodified, and the tenant's ETag in it refuses one exported before this deletion.
+// It refuses a tenant the console does not own. provision purges prints the retained
+// receipts, which hold no contact data.
 // HTTP ownership derives from the same validated configuration for both listeners.
 // With declared applications, serve loads the outbound App Covenant client
 // certificate once and gives the HTTP adapter an appsync Directory, in every
@@ -43,6 +49,9 @@
 // A purge still waiting for the applications to receive its suspension is
 // logged as deferred, not as a failure.
 // One scope per transaction bounds failure; cancellation stops all loops.
+// historyWorker picks who applies the audit and publication retention: the webhook
+// worker when a control plane owns webhooks, and retentionWorker otherwise, through the
+// same database function and identity, at startup and hourly.
 // An integration test runs the application sync worker against a controlled
 // App Covenant server across a stop and a restart; another runs it against two
 // draft.3 servers and carries a language chosen in one to the console and the

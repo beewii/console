@@ -91,8 +91,15 @@ func newProvisionCommand(options Options) *cobra.Command {
 	for _, name := range []string{"tenant-id", "tenant-slug", "tenant-name", "domain", "organization-id", "organization-slug", "organization-name"} {
 		_ = ensure.MarkFlagRequired(name)
 	}
-	root.AddCommand(ensure, newProvisionExportCommand(options), newProvisionDetachCommand(options))
+	root.AddCommand(ensure, newProvisionExportCommand(options), newProvisionConfirmExportCommand(options), newProvisionPurgesCommand(options), newProvisionDetachCommand(options))
 	return root
+}
+
+// provisioningCLIActor identifies one CLI run in the tenant journal.
+func provisioningCLIActor() tenantdomain.ProvisioningActor {
+	requestID := make([]byte, 16)
+	rand.Read(requestID)
+	return tenantdomain.ProvisioningActor{URI: tenantdomain.ProvisioningCLIActor, RequestID: hex.EncodeToString(requestID)}
 }
 
 func provision(ctx context.Context, cfg config.Config, request ProvisionRequest) (ProvisionSummary, error) {
@@ -101,9 +108,7 @@ func provision(ctx context.Context, cfg config.Config, request ProvisionRequest)
 		return ProvisionSummary{}, err
 	}
 	defer pool.Close()
-	requestID := make([]byte, 16)
-	rand.Read(requestID)
-	actor := tenantdomain.ProvisioningActor{URI: tenantdomain.ProvisioningCLIActor, RequestID: hex.EncodeToString(requestID)}
+	actor := provisioningCLIActor()
 	tenancy := tenantservice.New(persistence.NewTenancyStore(pool))
 	members, err := authservice.New(authservice.Dependencies{Users: persistence.NewUserStore(pool), Sessions: persistence.NewSessionStore(pool), AuthRequests: persistence.NewAuthRequestStore(pool), Handoffs: persistence.NewHandoffStore(pool)}, cfg.SessionTTL, cfg.AuthRequestTTL, cfg.AuthHandoffTTL)
 	if err != nil {

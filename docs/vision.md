@@ -71,7 +71,10 @@ it already has. On restart the console catches up from its own change feed.
   address of a person who has signed in, which would be a silent takeover: replacing
   someone takes adding an owner and suspending the old one, two visible acts. Each
   act enters the tenant's journal under `urn:console:actor:platform`, and owners who
-  have signed in receive a notice with no detail. The support reads
+  have signed in receive a notice with no detail. An administrator also schedules a
+  tenant's deletion and cancels it until the purge, and only an operator who holds the
+  export can make it irreversible
+  ([Resource lifecycle](resource-lifecycle.md#offboarding-a-local-tenant)). The support reads
   (`CONSOLE_APP_<ID>_SUPPORT_READS`) are still read by the core but no longer
   rendered; they are kept for a future support mode under its own control.
 

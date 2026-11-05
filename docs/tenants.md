@@ -1,7 +1,7 @@
 # Tenant record, contacts and owners
 
-Status: proposal, 2026-11-03. Steps 0 to 2 are done. The fix of
-step 0 and steps 3 and 4 are not implemented. This page replaces the approach of
+Status: proposal, 2026-11-03. Steps 0 to 4 and the fix of step 0 are implemented, and
+the end-to-end check in a browser remains to be done. This page replaces the approach of
 slice 9 in [Tenant feature](upgrade.md), and once approved it amends
 [Vision](vision.md) and [Roadmap](roadmap.md).
 
@@ -85,16 +85,15 @@ Reliability of data and journal:
 - At creation, the journal shows the new owner as the author of their own creation
   (`persistence/platform_store.go:114-119`).
 
-**Confirmed defect: a restricted database owner breaks tenant sign-in and deletes
-identity links.** `000006:6` says the production owner is `NOBYPASSRLS`, `users` is
+**Fixed defect: a restricted database owner broke tenant sign-in and deleted identity
+links.** `000006:6` says the production owner is `NOBYPASSRLS`, `users` is
 under forced row security, and its policy has no exception (`000004:186-188`).
 `list_active_principal_tenants`, `resolve_active_principal_account`,
 `attach_principal_accounts` and `delete_orphan_principals` run without a tenant scope,
-so with that owner they see zero rows. Tests cannot show it, because
+so with that owner they saw zero rows. The existing tests could not show it, because
 `POSTGRES_USER: console` is a superuser (`compose.yaml:28`), and a superuser ignores
 row security whatever `ALTER ROLE console NOBYPASSRLS` says
-(`scripts/postgres/ensure-roles.dev.sql:22`). Whether a deployment is affected depends
-on its real owner role. See step 0 for the evidence and the open decisions.
+(`scripts/postgres/ensure-roles.dev.sql`). See step 0 for the evidence and the fix.
 
 ## Target
 
@@ -150,7 +149,8 @@ Order of magnitude: 14 to 16 days in total, plus step 0. Each step ships on its 
 
 ### Step 0: settle the row security question
 
-Status: defect confirmed on 2026-11-03. The production owner and the fix are open.
+Status: defect confirmed on 2026-11-03 and fixed on 2026-11-05 by migration
+`000025_principal_accounts`. Checking the real owner of each deployment stays open.
 
 Method: a throwaway PostgreSQL cluster with the image of `postgres-test`, bootstrapped
 by a role other than `console`, because the bootstrap superuser cannot lose
@@ -196,25 +196,40 @@ Limits of the proof:
   data under a restricted owner. By reading, no migration after `000006` rewrites a
   forced table outside a function.
 
-Open decisions:
+The fix: two policies on `users`, for `console` only, cover reading and updating. They
+are narrower than the candidate of the last pass, so inserting and deleting stay under
+the tenant's scope. No Go code changed, and a superuser owner sees no difference.
 
-1. Check the real owner of each deployment, read only:
-   `SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname LIKE 'console%';`
-   If it is restricted, measure the damage with a role that sees every row:
-   `SELECT count(*) FROM users WHERE principal_id IS NULL AND first_login_at IS NOT NULL;`
-2. Choose the fix, shipped as a separate `fix(auth)` change:
-   - a policy on `users` limited to `console` (recommended): no new role and no new
-     deployment prerequisite. The owner can already lift `FORCE`, so it gains no real
-     power. The last pass shows that it works and that `console_app` stays scoped;
-   - a dedicated `NOLOGIN BYPASSRLS` role owning the four functions: narrower, with a
-     new deployment prerequisite;
-   - requiring `BYPASSRLS` of the owner and correcting the documentation: no code, but
-     `FORCE` stops applying to the owner and `000006:6` has to change.
+It lands on this branch as `000025` and not on `main` first. `golang-migrate` applies
+only versions above the current one, so a `000025` on `main` would stop `000022` to
+`000024` from ever applying there, and a `000022` would collide with the one
+`demo-live` already applied.
 
-The fix carries the regression test, through `NewUserStore(...).ResolvePrincipal`, and a
-durable way to run it under a restricted owner. It is not in the tree yet because it
-would fail `make verify` until the fix lands. The migration number depends on the merge
-order with pull request #20.
+`postgres-test-restricted` now runs the `TestRestrictedOwner` tests in
+`make test-integration`, so CI covers this owner. Those tests fail without the
+migration, with the real symptom: `sign-in refused: record not found`.
+
+Looking for other defects, the whole integration suite ran once under this owner, with
+a fresh database per test and only the tests' own observing connection left as a
+superuser: 100 of 103 tests passed, concurrency cases included. The other three stop
+for a reason of their own: two read through the migration connection at versions before
+`000025`, and one creates its fixture table as that superuser. No production path failed.
+
+Separate finding, not handled here: `protect_deleted_resource` reads `OLD.tenant_id` on
+`tenants`, which has no such column, so a `DELETE FROM tenants` by any role other than
+`console` fails with `42703`. No application role holds that grant, and purges run as
+`console`, so only a superuser's manual delete reaches it.
+
+For a deployment that ran with a restricted owner:
+
+- Check the owner, read only:
+  `SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname LIKE 'console%';`
+- The migration takes effect at once, with no restart, on binaries already running.
+- Before it can be applied, `ALTER ROLE console BYPASSRLS;` as a superuser stops the
+  defect. Revert it with `NOBYPASSRLS` afterwards.
+- An account the defect detached is found again at the person's next verified sign-in,
+  which a test covers. Deleted sessions and identities are recreated by signing in.
+  Actors set to `NULL` in `platform_events` stay lost.
 
 ### Step 1: the tenant record (2-3 days, migration `000023`)
 
@@ -322,9 +337,24 @@ Then:
 - `CONSOLE_PRIVACY_NOTICE_URL`: empty by default, validated as `https`, shown at
   sign-in and in the email.
 
-### Step 3: follow-up (2 days, migration `000025`)
+### Step 3: follow-up (2 days, migration `000026`)
+
+Status: implemented on 2026-11-05.
 
 Outcome: the manager can judge a tenant's adoption without seeing its members.
+
+Choices made while implementing, open to challenge:
+
+- Sign-in dates per contact stay on the Contacts tab, whose every opening is recorded,
+  and not on the Follow-up tab, which names nobody and is not recorded.
+- A suspended account counts only as suspended, even if it never signed in. Accounts
+  and organizations pending deletion count nowhere. A suspended organization counts.
+- `settings.contacts_lead` now tells the tenant owner that the operator reads when each
+  contact signed in.
+
+Limits: dates written before the sign-in fix of step 2 over-report sign-ins and cannot be
+repaired, so on old rows "never signed in" can read low and the last sign-in can read
+late. A role address that never signs in lowers the share of active users signed in.
 
 - `tenant_follow_up` adds active, suspended and never-signed-in users, the
   organization count and the last sign-in.
@@ -332,6 +362,8 @@ Outcome: the manager can judge a tenant's adoption without seeing its members.
   contact.
 
 ### Step 4: journeys (3 days, no migration)
+
+Status: implemented on 2026-11-05.
 
 Outcome: no more dead ends at creation or when changing an owner.
 
@@ -343,6 +375,30 @@ Outcome: no more dead ends at creation or when changing an owner.
   redirects to `/`. The syncer already sends active owners first.
 - The "second owner" signal links to an actionable page, and suspending a domain asks
   for confirmation.
+
+Choices made while implementing, open to challenge:
+
+- Nothing is stored before the last step. Values travel between steps as hidden fields
+  in POST bodies, never in a URL, so abandoning leaves no trace and JavaScript is not
+  needed. Each step validates with the same function the final creation runs.
+- Creation offers three fixed contact rows, and blank rows are ignored. Others are added
+  afterwards from the Contacts tab. A row with anything in it is checked, so a missing
+  address is refused rather than silently lost.
+- A contact may repeat the first owner's address, which gives the owner those functions
+  and takes nothing away. A contact may not hold the administrator's own address, while
+  the first owner still may, as before. Either refusal undoes the whole creation.
+- A contact designated during creation queues no notice, since no owner has signed in.
+  Each one is audited as `tenant.contact_added` and journaled under the platform.
+- The slug suggestion reserves nothing. Two simultaneous creations can aim at the same
+  one, and the second is refused at the end and returned to the first step.
+- The form to appoint an owner of an organization lists active accounts that are not
+  yet active owners of it, members or not. It reuses the existing membership route.
+- Own-role removal is anticipated by the page and still decided by the last-owner guard,
+  under the owner lock. A suspended second owner does not count.
+- The suspension dialogs need JavaScript to open, like the existing ones. The server
+  checks the hostname again.
+- The record and contacts are not collected for tenants created over mTLS, whose path
+  does not go through this form.
 
 ## What happens to cea6f91
 
@@ -365,6 +421,10 @@ Outcome: no more dead ends at creation or when changing an owner.
 - An mTLS tenant with no owner stays `no_active_owner`. The message offers to add an
   owner or to wait for the control plane, according to `localResource("member")`.
 - `/platform` exists only with `LocalAdministration()`.
+- Every step of creation stays under `requireLocalBootstrap`, own-role removal under
+  `"member"`, appointing an organization owner under `"organization_membership"`, and
+  domain suspension under `"tenant_domain"`. Each form is hidden when its route would
+  refuse.
 
 ## Documentation to update with each step
 
@@ -398,9 +458,9 @@ and domain management. These stay priorities in [Tenant feature](upgrade.md).
 Hard dependency: offboarding must export records and functions before attestation.
 Automatic journal retention in standalone (R7) matters more once reads are recorded.
 
-Separate finding, not handled here: the CI pin `13dd930`
-(`.github/workflows/ci.yaml:95`) predates draft.3, while
-`internal/adapter/driving/provisioning/manifest.go:14` declares draft.3.
+Separate finding, since fixed: the CI pin `13dd930` predated draft.3, which
+`internal/adapter/driving/provisioning/manifest.go:14` declares, so the contract step
+failed. `.github/workflows/ci.yaml` now pins `c2296d7`.
 
 ## Verification
 

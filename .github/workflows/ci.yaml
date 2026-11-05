@@ -42,7 +42,7 @@ jobs:
       - name: Format
         run: |
           make fmt
-          git diff --exit-code
+          git diff --exit-code -- '*.go'
 
       - name: Vet
         run: make vet

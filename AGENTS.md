@@ -32,7 +32,7 @@ Do not manually edit templ-generated `*_templ.go` files, compiled `assets/css/ou
 ## shadcn-templ components
 
 - Prefer a shadcn-templ primitive from `github.com/axadrn/shadcn-templ/v2/components/...` before creating an equivalent application component.
-- shadcn-templ v2 is currently in beta and published as `github.com/axadrn/shadcn-templ/v2` (the legacy `github.com/templui/templui/v2` path no longer resolves from v2.0.0-beta.15). Always `go get github.com/axadrn/shadcn-templ/v2@<version>` and import from that path.
+- shadcn-templ v2 is published as `github.com/axadrn/shadcn-templ/v2` (the legacy `github.com/templui/templui/v2` path no longer resolves). Always `go get github.com/axadrn/shadcn-templ/v2@<version>` and import from that path.
 - Keep theme changes in the Tailwind sources (`assets/css/globals.css`). The `<body>` carries the active style class (`style-nova`).
 - Primitives render `cn-*` classes, not plain utilities: `make assets` runs `scripts/vendor-templui-assets.sh` to copy the module stylesheets and component templates into `assets/css/templui/` (build-time only), which `globals.css` imports and scans. Re-run it after a module bump.
 - The module does not ship its component JS bundle: the same script builds it with `go tool shadcn-templ bundle` into `assets/js/` under the name `bundleSrc` renders, and the binary embeds and serves it from `/assets/js/`.

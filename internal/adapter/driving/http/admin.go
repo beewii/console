@@ -84,7 +84,8 @@ func (h *handler) tenancyFailure(w http.ResponseWriter, r *http.Request, operati
 	case errors.Is(err, tenantdomain.ErrForbidden):
 		h.renderPageOrFragment(w, r, http.StatusForbidden, forbiddenAdminPage(), forbiddenAdminMain())
 	case errors.Is(err, tenantdomain.ErrLastOwner):
-		h.renderPageOrFragment(w, r, http.StatusConflict, lastOwnerPage(), lastOwnerMain())
+		people := actorFromRequest(r).TenantRole.Permits(tenantdomain.PermissionManageAccounts)
+		h.renderPageOrFragment(w, r, http.StatusConflict, lastOwnerPage(people), lastOwnerMain(people))
 	case errors.Is(err, tenantdomain.ErrConflict):
 		h.renderPageOrFragment(w, r, http.StatusConflict, conflictPage(), conflictMain())
 	case errors.Is(err, tenantdomain.ErrDeleted), errors.Is(err, tenantdomain.ErrRefused):

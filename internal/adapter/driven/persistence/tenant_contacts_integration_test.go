@@ -207,6 +207,137 @@ func TestContactsReadFailsWhenItCannotBeRecorded(t *testing.T) {
 	}
 }
 
+// One creation writes the record and the contacts with the tenant, journaled under the
+// platform and published like any other account. Nobody is told: nobody has signed in.
+func TestCreateTenantWritesTheRecordAndTheContacts(t *testing.T) {
+	f := newRecordFixture(t)
+	ctx := t.Context()
+	functions := []string{platformdomain.ContactSecurity, platformdomain.ContactTechnical}
+	created, err := f.store.CreateTenant(ctx, f.admin, platformdomain.CreateTenant{
+		Slug: "whole", Name: "Whole", OwnerEmail: "owner@whole.test", OwnerName: "First Owner",
+		Record: platformdomain.Record{LegalName: "Whole SAS", Country: "FR", RegistrationNumber: "552120222", ExternalReference: "CRM-1"},
+		Contacts: []platformdomain.NewContact{
+			{Email: "tech@whole.test", DisplayName: "Tech Person", Functions: functions},
+			{Email: "owner@whole.test", DisplayName: "Typed Over", Functions: []string{platformdomain.ContactPrivacy}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legalName, country, registration, external, reference string
+	if err := f.owner.QueryRow(`SELECT legal_name, country, registration_number, external_reference, reference FROM tenant_profiles WHERE tenant_id = $1`, created.ID).Scan(&legalName, &country, &registration, &external, &reference); err != nil {
+		t.Fatal(err)
+	}
+	if legalName != "Whole SAS" || country != "FR" || registration != "552120222" || external != "CRM-1" || !strings.HasPrefix(reference, "BW-") {
+		t.Fatalf("record=%q %q %q %q %q", legalName, country, registration, external, reference)
+	}
+	contacts, err := f.store.Contacts(ctx, f.admin, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byEmail := map[string]platformdomain.Contact{}
+	for _, contact := range contacts {
+		byEmail[contact.Email] = contact
+	}
+	tech, owner := byEmail["tech@whole.test"], byEmail["owner@whole.test"]
+	if tech.Owner || tech.DisplayName != "Tech Person" || !slices.Equal(tech.Functions, functions) {
+		t.Fatalf("tech=%+v", tech)
+	}
+	// Naming the first owner as a contact gives them functions, and takes nothing away.
+	if !owner.Owner || owner.DisplayName != "First Owner" || !slices.Equal(owner.Functions, []string{platformdomain.ContactPrivacy}) {
+		t.Fatalf("owner=%+v", owner)
+	}
+	techID, ownerID := f.userID(t, created.ID, "tech@whole.test"), f.userID(t, created.ID, "owner@whole.test")
+	if f.journal(t, created.ID, "account.created", techID) != 1 || f.journal(t, created.ID, "account.contact_designated", techID) != 1 || f.journal(t, created.ID, "account.contact_designated", ownerID) != 1 {
+		t.Fatal("the journal does not name the platform for each contact")
+	}
+	if f.audit(t, created.ID, "tenant.contact_added") != 2 || f.audit(t, created.ID, "tenant.created") != 1 {
+		t.Fatalf("audit contacts=%d created=%d", f.audit(t, created.ID, "tenant.contact_added"), f.audit(t, created.ID, "tenant.created"))
+	}
+	if got := f.count(t, `SELECT count(*) FROM access_email_outbox WHERE tenant_id = $1 AND message_type = 'access_email.send.v1' AND status = 'pending'`, created.ID); got != 2 {
+		t.Fatalf("access emails=%d", got)
+	}
+	if f.notices(t, created.ID) != 0 {
+		t.Fatalf("notices=%d", f.notices(t, created.ID))
+	}
+	if got := f.facts(t, created.ID, "member.created.v1"); got != 2 {
+		t.Fatalf("member.created facts=%d", got)
+	}
+	if got := f.count(t, `SELECT count(*) FROM change_publication WHERE tenant_id = $1 AND resource_key::text LIKE '%@%'`, created.ID); got != 0 {
+		t.Fatal("an address reached the publication")
+	}
+}
+
+// A refused contact leaves nothing behind: no tenant, account, record, or audit line.
+func TestCreateTenantRollsBackWithAContact(t *testing.T) {
+	f := newRecordFixture(t)
+	functions := []string{platformdomain.ContactTechnical}
+	before := f.count(t, `SELECT count(*) FROM platform_events`)
+	_, err := f.store.CreateTenant(t.Context(), f.admin, platformdomain.CreateTenant{
+		Slug: "undone", Name: "Undone", Domain: "undone.console.test", OwnerEmail: "owner@undone.test",
+		Record: platformdomain.Record{LegalName: "Undone SAS"},
+		Contacts: []platformdomain.NewContact{
+			{Email: "first@undone.test", Functions: functions},
+			{Email: f.actor.Email, Functions: functions},
+		},
+	})
+	if !errors.Is(err, platformdomain.ErrOwnAddress) {
+		t.Fatalf("err=%v", err)
+	}
+	for _, query := range []string{
+		`SELECT count(*) FROM tenants WHERE slug = 'undone'`,
+		`SELECT count(*) FROM tenant_domains WHERE hostname = 'undone.console.test'`,
+		`SELECT count(*) FROM users WHERE email IN ('owner@undone.test', 'first@undone.test')`,
+		`SELECT count(*) FROM tenant_profiles WHERE legal_name = 'Undone SAS'`,
+	} {
+		if got := f.count(t, query); got != 0 {
+			t.Fatalf("%s: %d rows left", query, got)
+		}
+	}
+	if got := f.count(t, `SELECT count(*) FROM platform_events`); got != before {
+		t.Fatalf("platform events went from %d to %d", before, got)
+	}
+	// The first owner may still be the administrator, as before.
+	if _, err := f.store.CreateTenant(t.Context(), f.admin, platformdomain.CreateTenant{Slug: "self", Name: "Self", OwnerEmail: f.actor.Email}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An owner hands a tenant over in two acts, and the last one cannot leave.
+func TestOwnerHandsTheTenantOver(t *testing.T) {
+	f := newRecordFixture(t)
+	ctx := t.Context()
+	tenantID, firstID := f.tenant(t, "handover", "first@handover.test")
+	secondID := f.member(t, tenantID, firstID, "second@handover.test")
+	console := NewTenancyStore(f.store.pool)
+	first := tenantdomain.Actor{TenantID: tenantID, UserID: firstID, TenantRole: tenantdomain.TenantRoleOwner}
+	if _, err := console.SetAccountTenantRole(ctx, first, firstID, tenantdomain.TenantRoleMember); !errors.Is(err, tenantdomain.ErrLastOwner) {
+		t.Fatalf("the last owner left: %v", err)
+	}
+	if _, err := console.SetAccountTenantRole(ctx, first, secondID, tenantdomain.TenantRoleOwner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := console.SetAccountTenantRole(ctx, first, firstID, tenantdomain.TenantRoleMember); err != nil {
+		t.Fatalf("an owner could not hand over: %v", err)
+	}
+	second := tenantdomain.Actor{TenantID: tenantID, UserID: secondID, TenantRole: tenantdomain.TenantRoleOwner}
+	if _, err := console.SetAccountTenantRole(ctx, second, secondID, tenantdomain.TenantRoleMember); !errors.Is(err, tenantdomain.ErrLastOwner) {
+		t.Fatalf("the new owner left: %v", err)
+	}
+	// Appointing someone who is not a member of an organization makes them its owner.
+	var organizationID string
+	if err := f.owner.QueryRow(`SELECT id FROM organizations WHERE tenant_id = $1`, tenantID).Scan(&organizationID); err != nil {
+		t.Fatal(err)
+	}
+	appointment := tenantdomain.MembershipChange{ManageOwners: true, Membership: tenantdomain.OrganizationMembership{TenantID: tenantID, OrganizationID: organizationID, UserID: secondID, Role: tenantdomain.OrganizationRoleOwner, Status: tenantdomain.StatusActive}}
+	if _, err := console.SetOrganizationMembership(ctx, second, appointment); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.count(t, `SELECT count(*) FROM organization_memberships WHERE tenant_id = $1 AND user_id = $2 AND role = 'owner' AND disabled_at IS NULL`, tenantID, secondID); got != 1 {
+		t.Fatalf("memberships=%d", got)
+	}
+}
+
 func TestAddContactCreatesOrDesignates(t *testing.T) {
 	f := newRecordFixture(t)
 	ctx := t.Context()

@@ -56,7 +56,7 @@ func (h *handler) organizationOverview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(state.Owners) == 1 {
-		state.Signals = append(state.Signals, ui.Signal{Tone: "warning", Title: t(r.Context(), "org.signal.single_owner.title"), Detail: t(r.Context(), "org.signal.single_owner.detail", state.Owners[0]), Next: t(r.Context(), "org.signal.single_owner.next"), Href: "/o/" + access.Organization.Slug + "/members?role=owner", Action: t(r.Context(), "nav.members")})
+		state.Signals = append(state.Signals, ui.Signal{Tone: "warning", Title: t(r.Context(), "org.signal.single_owner.title"), Detail: t(r.Context(), "org.signal.single_owner.detail", state.Owners[0]), Next: t(r.Context(), "org.signal.single_owner.next"), Href: "/o/" + access.Organization.Slug + "/members", Action: t(r.Context(), "nav.members")})
 	}
 	if state.ManageTeams {
 		teams, err := h.teamConsole.ListTeams(r.Context(), actor, access)

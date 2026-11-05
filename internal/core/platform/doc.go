@@ -7,8 +7,12 @@
 // separate from the platform role. A tenant created without a domain gets
 // <slug>.<shared application hostname>, so it always has a tenant host for
 // sign-in and the application launcher. Bootstrap records the tenant, its domain,
-// first account, organization and membership in the same transaction; request
-// IDs connect their facts without exposing the actor in the publication data.
+// record, first account, contacts, organization and membership in the same
+// transaction, so a refused contact undoes it all; request IDs connect their facts
+// without exposing the actor in the publication data. NormalizeCreate is made of
+// NormalizeCreateIdentity, NormalizeCreateOwner and NormalizeCreateDomain, which a
+// form with several steps can run one at a time. A contact designated during creation
+// queues no notice, since no owner has signed in yet.
 // Deleted tenants remain visible without mutation actions until scheduled purge.
 // Tenant, TenantDomains and TenantEvents read one tenant's identity, creation
 // time, domains and platform audit for the administrator shell, never its

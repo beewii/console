@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -77,6 +78,70 @@ func TestNormalizeCreateKeepsItsRulesAfterExtraction(t *testing.T) {
 		if _, err := NormalizeCreate(value); !errors.As(err, &validation) || validation.Field != field {
 			t.Errorf("field=%s err=%v", field, err)
 		}
+	}
+}
+
+// Each step of the creation form validates what the last one checks again.
+func TestNormalizeCreateSteps(t *testing.T) {
+	functions := []string{ContactTechnical}
+	valid := CreateTenant{Slug: "demo", Name: "Demo", OwnerEmail: "owner@example.com"}
+	with := func(change func(*CreateTenant)) CreateTenant {
+		input := valid
+		change(&input)
+		return input
+	}
+	tests := []struct {
+		name  string
+		step  func(CreateTenant) (CreateTenant, error)
+		input CreateTenant
+		field string
+	}{
+		{"slug", NormalizeCreateIdentity, with(func(i *CreateTenant) { i.Slug = "-" }), "slug"},
+		{"name", NormalizeCreateIdentity, with(func(i *CreateTenant) { i.Name = " " }), "name"},
+		{"record", NormalizeCreateIdentity, with(func(i *CreateTenant) { i.Record.Country = "france" }), "country"},
+		{"owner address", NormalizeCreateOwner, with(func(i *CreateTenant) { i.OwnerEmail = "nope" }), "owner_email"},
+		{"owner name", NormalizeCreateOwner, with(func(i *CreateTenant) { i.OwnerName = strings.Repeat("a", 201) }), "owner_name"},
+		{"contact address", NormalizeCreateOwner, with(func(i *CreateTenant) { i.Contacts = []NewContact{{Email: "nope", Functions: functions}} }), "email"},
+		{"contact function", NormalizeCreateOwner, with(func(i *CreateTenant) {
+			i.Contacts = []NewContact{{Email: "a@example.com", Functions: []string{"sales"}}}
+		}), "functions"},
+		{"contact without function", NormalizeCreateOwner, with(func(i *CreateTenant) { i.Contacts = []NewContact{{Email: "a@example.com"}} }), "functions"},
+		{"repeated address", NormalizeCreateOwner, with(func(i *CreateTenant) {
+			i.Contacts = []NewContact{{Email: "a@example.com", Functions: functions}, {Email: " A@Example.COM ", Functions: functions}}
+		}), "contacts"},
+		{"domain", NormalizeCreateDomain, with(func(i *CreateTenant) { i.Domain = "not a host" }), "domain"},
+	}
+	for _, test := range tests {
+		var validation *ValidationError
+		if _, err := test.step(test.input); !errors.As(err, &validation) || validation.Field != test.field {
+			t.Errorf("%s: err=%v want field %s", test.name, err, test.field)
+		}
+		// The complete check refuses what each step refuses.
+		if _, err := NormalizeCreate(test.input); !errors.As(err, &validation) || validation.Field != test.field {
+			t.Errorf("%s: NormalizeCreate err=%v want field %s", test.name, err, test.field)
+		}
+	}
+	input, err := NormalizeCreate(CreateTenant{
+		Slug: " Demo ", Name: " Demo tenant ", Domain: " Demo.Example.COM ", OwnerEmail: "owner@example.com",
+		Record:   Record{Name: "ignored", LegalName: " Demo SAS ", Country: "fr"},
+		Contacts: []NewContact{{Email: " Tech@Example.COM ", DisplayName: " Tech ", Functions: []string{ContactSecurity, ContactTechnical, ContactSecurity}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if input.Domain != "demo.example.com" || input.Record.Name != "Demo tenant" || input.Record.LegalName != "Demo SAS" || input.Record.Country != "FR" {
+		t.Fatalf("input=%+v", input)
+	}
+	if contact := input.Contacts[0]; contact.Email != "tech@example.com" || contact.DisplayName != "Tech" || !slices.Equal(contact.Functions, []string{ContactTechnical, ContactSecurity}) {
+		t.Fatalf("contact=%+v", contact)
+	}
+	// The first owner's address may come back as a contact: that names their functions.
+	if _, err := NormalizeCreateOwner(with(func(i *CreateTenant) { i.Contacts = []NewContact{{Email: "owner@example.com", Functions: functions}} })); err != nil {
+		t.Fatal(err)
+	}
+	// A hostname on its own needs nothing else to be checked.
+	if hostname, err := NormalizeHostname(" Demo.Example.COM "); err != nil || hostname != "demo.example.com" {
+		t.Fatalf("hostname=%q err=%v", hostname, err)
 	}
 }
 

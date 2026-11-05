@@ -186,6 +186,38 @@ templ settingsContacts(state settingsState) {
 	</div>
 }
 
+// appointOwnerForm answers the single-owner signal: a tenant owner names a second owner
+// here, whether that person already belongs to the organization or not.
+templ appointOwnerForm(state tenantOrganizationState) {
+	<div class="mb-6">
+		@ui.Section("appoint-owner-title", t(ctx, "tenant_org.appoint_heading")) {
+			if len(state.Candidates) == 0 {
+				<p class="text-sm text-muted-foreground">
+					{ t(ctx, "tenant_org.no_candidate") }
+					<a href="/admin/accounts" class="ml-1 font-medium underline underline-offset-4">{ t(ctx, "nav.people") }</a>
+				</p>
+			} else {
+				<form method="post" action={ templ.SafeURL("/admin/organizations/" + state.Organization.Slug + "/members") } hx-boost="false" class="flex flex-wrap items-end gap-3">
+					<input type="hidden" name="role" value="owner"/>
+					<input type="hidden" name="status" value="active"/>
+					<label class="grid gap-1 text-sm">
+						{ t(ctx, "tenant_org.appoint_person") }
+						<select name="user_id" required class="h-9 rounded-md border bg-background px-2 text-sm">
+							for _, candidate := range state.Candidates {
+								<option value={ candidate.UserID }>{ accountName(candidate) }</option>
+							}
+						</select>
+					</label>
+					@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
+						{ t(ctx, "tenant_org.appoint_save") }
+					}
+				</form>
+				<p class="mt-2 text-xs text-muted-foreground">{ t(ctx, "tenant_org.appoint_help") }</p>
+			}
+		}
+	</div>
+}
+
 templ peopleNotice(notice string) {
 	switch notice {
 		case "created":
@@ -331,16 +363,20 @@ templ personMain(state personState) {
 				@ui.StatusBadge(string(state.Account.Status))
 			</p>
 		</div>
+		if state.Writable && state.Self && state.AnotherActiveOwner {
+			@removeOwnOwnerDialog(state)
+		}
 		if state.Writable && state.Account.Status != tenantdomain.StatusDeleted && !state.Self {
 			<div class="flex flex-wrap gap-2">
 				<form method="post" action={ templ.SafeURL("/admin/accounts/" + state.Account.UserID + "/role") } hx-boost="false">
-					<input type="hidden" name="return" value={ "/admin/accounts/" + state.Account.UserID }/>
 					if state.Account.TenantRole == tenantdomain.TenantRoleOwner {
+						<input type="hidden" name="return" value={ "/admin/accounts/" + state.Account.UserID }/>
 						<input type="hidden" name="tenant_role" value="member"/>
 						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
 							{ t(ctx, "person.remove_owner") }
 						}
 					} else {
+						<input type="hidden" name="return" value={ "/admin/accounts/" + state.Account.UserID + "?notice=owner-added" }/>
 						<input type="hidden" name="tenant_role" value="owner"/>
 						@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
 							{ t(ctx, "bulk.make_owner") }
@@ -364,6 +400,18 @@ templ personMain(state personState) {
 	if state.Notice == "email-requeued" {
 		@ui.Notice("success") {
 			{ t(ctx, "person.notice.requeued") }
+		}
+	}
+	if state.Notice == "owner-added" {
+		@ui.Notice("success") {
+			{ t(ctx, "person.notice.owner_added") }
+			<a href={ templ.SafeURL("/admin/accounts/" + state.Viewer) } class="ml-1 font-medium underline underline-offset-4">{ t(ctx, "person.notice.owner_added_link") }</a>
+		}
+	}
+	if state.Writable && state.Self && state.Account.TenantRole == tenantdomain.TenantRoleOwner && !state.AnotherActiveOwner {
+		@ui.Notice("info") {
+			{ t(ctx, "person.last_owner_note") }
+			<a href="/admin/accounts" class="ml-1 font-medium underline underline-offset-4">{ t(ctx, "nav.people") }</a>
 		}
 	}
 	if state.Notice == "identity-saved" {
@@ -447,6 +495,37 @@ templ personMain(state personState) {
 
 // suspendPersonDialog shows what suspension cuts before it happens. Nothing
 // is deleted: applications receive a suspended status.
+// removeOwnOwnerDialog is the last step of handing a workspace over. It says what the
+// person loses before they lose it.
+templ removeOwnOwnerDialog(state personState) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: "remove-own-owner"}) {
+		@button.Button(button.Props{Variant: button.VariantOutline, Attributes: alertdialog.Trigger(ctx)}) {
+			{ t(ctx, "person.remove_own_owner.button") }
+		}
+		@alertdialog.Content() {
+			<form method="post" action={ templ.SafeURL("/admin/accounts/" + state.Account.UserID + "/role") } hx-boost="false">
+				<input type="hidden" name="tenant_role" value="member"/>
+				@alertdialog.Header() {
+					@alertdialog.Title() {
+						{ t(ctx, "person.remove_own_owner.title") }
+					}
+					@alertdialog.Description() {
+						{ t(ctx, "person.remove_own_owner.description") }
+					}
+				}
+				@alertdialog.Footer() {
+					@alertdialog.Cancel() {
+						{ t(ctx, "workspace.cancel") }
+					}
+					@alertdialog.Action(alertdialog.ActionProps{Variant: button.VariantDestructive, Attributes: templ.Attributes{"type": "submit"}}) {
+						{ t(ctx, "person.remove_own_owner.button") }
+					}
+				}
+			</form>
+		}
+	}
+}
+
 templ suspendPersonDialog(state personState) {
 	{{ name := accountName(state.Account) }}
 	@alertdialog.AlertDialog(alertdialog.Props{ID: "suspend-person"}) {
@@ -653,6 +732,9 @@ templ tenantOrganizationMain(state tenantOrganizationState) {
 	}
 	if !state.Writable {
 		@readOnlyNotice()
+	}
+	if state.CanAppoint {
+		@appointOwnerForm(state)
 	}
 	if len(state.Members) == 0 {
 		@ui.EmptyState(t(ctx, "tenant_org.empty.title"), t(ctx, "tenant_org.empty.description"))

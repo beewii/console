@@ -297,6 +297,11 @@ type personState struct {
 	ShowOrgAccess bool
 	// The identity form holds what was typed after a refusal.
 	IdentityName, IdentityEmail, IdentityError string
+	// Viewer is the person reading, whom a notice can send to their own page.
+	Viewer string
+	// AnotherActiveOwner anticipates the last-owner guard on one's own page. The
+	// store still decides, under the owner lock.
+	AnotherActiveOwner bool
 }
 
 func (h *handler) adminAccount(w http.ResponseWriter, r *http.Request) {
@@ -342,7 +347,19 @@ func (h *handler) renderPerson(w http.ResponseWriter, r *http.Request, status in
 		h.tenancyFailure(w, r, "read account", err)
 		return
 	}
-	state := personState{Account: account, Writable: h.localResource("member"), Self: account.UserID == actor.UserID, Notice: r.URL.Query().Get("notice"), IdentityName: account.DisplayName, IdentityEmail: account.Email}
+	state := personState{Account: account, Writable: h.localResource("member"), Self: account.UserID == actor.UserID, Notice: r.URL.Query().Get("notice"), IdentityName: account.DisplayName, IdentityEmail: account.Email, Viewer: actor.UserID}
+	if state.Writable && state.Self && account.TenantRole == tenantdomain.TenantRoleOwner {
+		accounts, err := h.tenancy.ListTenantAccounts(r.Context(), actor)
+		if err != nil {
+			h.tenancyFailure(w, r, "list tenant accounts", err)
+			return
+		}
+		for _, other := range accounts {
+			if other.UserID != actor.UserID && other.TenantRole == tenantdomain.TenantRoleOwner && other.Status == tenantdomain.StatusActive {
+				state.AnotherActiveOwner = true
+			}
+		}
+	}
 	state.CanResend = state.Writable && tenantdomain.CanRequeueAccessEmail(account)
 	if state.Teams, err = h.tenancy.ListAccountTeams(r.Context(), actor, account.UserID); err != nil {
 		h.tenancyFailure(w, r, "list account teams", err)
@@ -434,9 +451,14 @@ func (h *handler) adminSetAccountRole(w http.ResponseWriter, r *http.Request) {
 		h.tenancyFailure(w, r, "parse account role form", &tenantdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
 		return
 	}
-	role := tenantdomain.TenantRole(r.PostFormValue("tenant_role"))
-	if _, err := h.tenancy.SetAccountTenantRole(r.Context(), actorFromRequest(r), r.PathValue("userID"), role); err != nil {
+	role, actor, userID := tenantdomain.TenantRole(r.PostFormValue("tenant_role")), actorFromRequest(r), r.PathValue("userID")
+	if _, err := h.tenancy.SetAccountTenantRole(r.Context(), actor, userID, role); err != nil {
 		h.tenancyFailure(w, r, "set account tenant role", err)
+		return
+	}
+	// Someone who removed their own owner role no longer reaches these pages.
+	if userID == actor.UserID && role != tenantdomain.TenantRoleOwner {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, returnPath(r, "/admin/accounts"), http.StatusSeeOther)
@@ -800,11 +822,31 @@ type tenantOrganizationState struct {
 	// Joined reports that the viewer already holds a membership, so the
 	// organization's own pages are open to them.
 	Joined bool
+	// Candidates can be appointed owner of this organization: active accounts that
+	// are not active owners of it yet, members or not.
+	Candidates []tenantdomain.Account
+	// CanAppoint reports that the viewer may use the form, candidates or not.
+	CanAppoint bool
 }
 
 // adminOrganizationMembers is a tenant owner's view of one organization. It
 // lists the members without opening the organization's contents; joining is
 // the escalation path and is recorded like any membership change.
+// ownerCandidates lists the active accounts that are not active owners of an
+// organization yet. Someone who is not a member joins it by being appointed.
+func ownerCandidates(accounts []tenantdomain.Account, members []tenantdomain.OrganizationMember) []tenantdomain.Account {
+	var candidates []tenantdomain.Account
+	for _, account := range accounts {
+		owner := slices.ContainsFunc(members, func(member tenantdomain.OrganizationMember) bool {
+			return member.UserID == account.UserID && member.Role == tenantdomain.OrganizationRoleOwner && member.Status == tenantdomain.StatusActive
+		})
+		if account.Status == tenantdomain.StatusActive && !owner {
+			candidates = append(candidates, account)
+		}
+	}
+	return candidates
+}
+
 func (h *handler) adminOrganizationMembers(w http.ResponseWriter, r *http.Request) {
 	actor := actorFromRequest(r)
 	organization, members, err := h.tenancy.ListTenantOrganizationMembers(r.Context(), actor, r.PathValue("organizationSlug"))
@@ -817,6 +859,15 @@ func (h *handler) adminOrganizationMembers(w http.ResponseWriter, r *http.Reques
 		if member.UserID == actor.UserID && member.Status == tenantdomain.StatusActive {
 			state.Joined = true
 		}
+	}
+	if state.Writable && organization.Status == tenantdomain.StatusActive && actor.TenantRole.Permits(tenantdomain.PermissionManageAccounts) {
+		accounts, err := h.tenancy.ListTenantAccounts(r.Context(), actor)
+		if err != nil {
+			h.tenancyFailure(w, r, "list tenant accounts", err)
+			return
+		}
+		state.CanAppoint = true
+		state.Candidates = ownerCandidates(accounts, members)
 	}
 	shell := h.userShell(r, "organizations", organization.Name, ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: t(r.Context(), "nav.organizations"), Href: "/admin/organizations"}, ui.Crumb{Label: organization.Name})
 	h.renderUser(w, r, http.StatusOK, shell, tenantOrganizationMain(state))

@@ -388,6 +388,21 @@ branch `feat/tenant-corrections`.
 - Migration `000026_tenant_volumes`: `tenant_follow_up` adds active, suspended and
   never-signed-in accounts, the organization count and the last sign-in.
 
+## Slice 10c: tenant journeys
+
+Status: step 4 of [Tenant record, contacts and owners](tenants.md), implemented on
+branch `feat/tenant-corrections`.
+
+- Outcome: no dead end at creation or when changing an owner. No migration.
+- Creation goes through server-rendered steps: identity, first owner and contacts,
+  address, review. Nothing is stored before the last one, which writes the tenant, its
+  record and its contacts in one transaction.
+- Owner handover: an owner removes their own role once another active owner exists, the
+  last-owner page leads to People, and an organization page appoints an owner.
+- Suspending a domain asks for its hostname, as suspending a tenant asks for its slug.
+- Check: create a tenant with contacts, recover a tenant with no owner, and hand a
+  tenant over to another owner in a browser.
+
 ## Deviations from repository rules (to document when implemented)
 
 1. The console reads the application list dynamically (`CONSOLE_APP_<ID>_*`);

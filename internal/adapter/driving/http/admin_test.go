@@ -164,7 +164,7 @@ func TestConsoleWritesApplyAndRedirect(t *testing.T) {
 		"/admin/organizations/main/status":                "/admin/organizations",
 		"/admin/organizations/main/members":               "/admin/organizations/main/members",
 		"/admin/accounts/" + httpUserID + "/status":       "/admin/accounts",
-		"/admin/accounts/" + httpUserID + "/role":         "/admin/accounts",
+		"/admin/accounts/" + httpUserID + "/role":         "/",
 		"/admin/accounts/" + httpUserID + "/access-email": "/admin/accounts/" + httpUserID + "?notice=email-requeued",
 	}
 	for _, tt := range consoleWriteRequests {

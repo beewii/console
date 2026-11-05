@@ -109,7 +109,13 @@ const (
 	InitialOrganizationName = "Home"
 )
 
-type CreateTenant struct{ Slug, Name, Domain, OwnerEmail, OwnerName string }
+// CreateTenant holds what one creation writes atomically. Record's Name and Reference
+// are ignored: the name is Name, and the reference is generated.
+type CreateTenant struct {
+	Slug, Name, Domain, OwnerEmail, OwnerName string
+	Record                                    Record
+	Contacts                                  []NewContact
+}
 
 func Authorize(actor Actor) error {
 	if actor.PlatformRole != "admin:platform" || !canonicalUUID(actor.PrincipalID) {
@@ -137,7 +143,7 @@ func NormalizeUserID(value string) (string, error) {
 }
 
 func NormalizeHostname(value string) (string, error) {
-	input, err := NormalizeCreate(CreateTenant{Slug: "valid", Name: "valid", Domain: value, OwnerEmail: "x@example.test"})
+	input, err := NormalizeCreateDomain(CreateTenant{Domain: value})
 	if err != nil {
 		return "", err
 	}
@@ -215,7 +221,21 @@ func NormalizeOwnerEmail(value string) (string, error) {
 	return normalizeEmail("owner_email", value)
 }
 
+// NormalizeCreate checks everything a creation writes. Its three parts are what each
+// step of the creation form validates.
 func NormalizeCreate(input CreateTenant) (CreateTenant, error) {
+	input, err := NormalizeCreateIdentity(input)
+	if err != nil {
+		return CreateTenant{}, err
+	}
+	if input, err = NormalizeCreateOwner(input); err != nil {
+		return CreateTenant{}, err
+	}
+	return NormalizeCreateDomain(input)
+}
+
+// NormalizeCreateIdentity checks the slug, the name and the rest of the record.
+func NormalizeCreateIdentity(input CreateTenant) (CreateTenant, error) {
 	var err error
 	if input.Slug, err = NormalizeSlug(input.Slug); err != nil {
 		return CreateTenant{}, err
@@ -223,12 +243,48 @@ func NormalizeCreate(input CreateTenant) (CreateTenant, error) {
 	if input.Name, err = NormalizeName(input.Name); err != nil {
 		return CreateTenant{}, err
 	}
+	input.Record.Name = input.Name
+	if input.Record, err = NormalizeRecord(input.Record); err != nil {
+		return CreateTenant{}, err
+	}
+	return input, nil
+}
+
+// NormalizeCreateOwner checks the first owner and the contacts. Each contact needs at
+// least one function, and an address only once: the first owner's may be repeated, which
+// gives the owner those functions.
+func NormalizeCreateOwner(input CreateTenant) (CreateTenant, error) {
+	var err error
 	if input.OwnerEmail, err = NormalizeOwnerEmail(input.OwnerEmail); err != nil {
 		return CreateTenant{}, err
 	}
 	if input.OwnerName, err = normalizeOptional("owner_name", input.OwnerName, 200); err != nil {
 		return CreateTenant{}, err
 	}
+	var contacts []NewContact
+	for _, contact := range input.Contacts {
+		if contact.Email, contact.DisplayName, err = NormalizeContactAddress(contact.Email, contact.DisplayName); err != nil {
+			return CreateTenant{}, err
+		}
+		if contact.Functions, err = NormalizeContactFunctions(contact.Functions); err != nil {
+			return CreateTenant{}, err
+		}
+		if len(contact.Functions) == 0 {
+			return CreateTenant{}, &ValidationError{Field: "functions", Message: "must name at least one contact function"}
+		}
+		for _, previous := range contacts {
+			if previous.Email == contact.Email {
+				return CreateTenant{}, &ValidationError{Field: "contacts", Message: "must not repeat an address"}
+			}
+		}
+		contacts = append(contacts, contact)
+	}
+	input.Contacts = contacts
+	return input, nil
+}
+
+// NormalizeCreateDomain checks the optional console hostname.
+func NormalizeCreateDomain(input CreateTenant) (CreateTenant, error) {
 	input.Domain = strings.ToLower(strings.TrimSpace(input.Domain))
 	if input.Domain != "" {
 		if len(input.Domain) > 253 || net.ParseIP(input.Domain) != nil || strings.ContainsAny(input.Domain, "/:@?#[]") || strings.HasSuffix(input.Domain, ".") {

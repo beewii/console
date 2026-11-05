@@ -125,31 +125,46 @@ func refuseOwnAddress(ctx context.Context, tx pgx.Tx, actor platformdomain.Actor
 	return nil
 }
 
+// designateContact finds or creates the account holding an address and gives it its
+// functions, journaled under the platform. It reports whether anything changed.
+func designateContact(ctx context.Context, tx pgx.Tx, actor platformdomain.Actor, tenantID string, contact platformdomain.NewContact) (bool, error) {
+	if err := refuseOwnAddress(ctx, tx, actor, contact.Email); err != nil {
+		return false, err
+	}
+	userID, created, err := findOrCreateAccount(ctx, tx, tenantID, contact.Email, contact.DisplayName, tenantdomain.TenantRoleMember)
+	if err != nil {
+		return false, err
+	}
+	if created {
+		if err := recordPlatformTenancyEvent(ctx, tx, actor, tenantID, tenantdomain.EventAccountCreated, tenantdomain.SubjectAccount, userID); err != nil {
+			return false, err
+		}
+	}
+	action, err := setContactFunctions(ctx, tx, tenantID, userID, contact.Functions)
+	if err != nil {
+		return false, err
+	}
+	if action != "" {
+		if err := recordPlatformTenancyEvent(ctx, tx, actor, tenantID, action, tenantdomain.SubjectAccount, userID); err != nil {
+			return false, err
+		}
+	}
+	return created || action != "", nil
+}
+
 func (s *PlatformStore) AddContact(ctx context.Context, actor platformdomain.Actor, tenantID string, contact platformdomain.NewContact) error {
 	return s.contactAct(ctx, actor, tenantID, "tenant.contact_added", true, func(tx pgx.Tx) (bool, error) {
-		if err := refuseOwnAddress(ctx, tx, actor, contact.Email); err != nil {
-			return false, err
-		}
-		userID, created, err := findOrCreateAccount(ctx, tx, tenantID, contact.Email, contact.DisplayName, tenantdomain.TenantRoleMember)
-		if err != nil {
-			return false, err
-		}
-		if created {
-			if err := recordPlatformTenancyEvent(ctx, tx, actor, tenantID, tenantdomain.EventAccountCreated, tenantdomain.SubjectAccount, userID); err != nil {
-				return false, err
-			}
-		}
-		action, err := setContactFunctions(ctx, tx, tenantID, userID, contact.Functions)
-		if err != nil {
-			return false, err
-		}
-		if action != "" {
-			if err := recordPlatformTenancyEvent(ctx, tx, actor, tenantID, action, tenantdomain.SubjectAccount, userID); err != nil {
-				return false, err
-			}
-		}
-		return created || action != "", nil
+		return designateContact(ctx, tx, actor, tenantID, contact)
 	})
+}
+
+// createContact designates a contact during a tenant's creation, in its transaction.
+// No owner has signed in yet, so nobody is told.
+func createContact(ctx context.Context, tx pgx.Tx, actor platformdomain.Actor, tenantID string, contact platformdomain.NewContact) error {
+	if _, err := designateContact(ctx, tx, actor, tenantID, contact); err != nil {
+		return err
+	}
+	return recordPlatformTenantEvent(ctx, tx, actor, "tenant.contact_added", tenantID)
 }
 
 // AddOwner recovers a tenant with no owner as well as adding one. A suspended

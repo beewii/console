@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -500,9 +501,9 @@ func TestPlatformFormDocumentsAndNoJavaScriptFallback(t *testing.T) {
 		t.Fatalf("full document status=%d body=%s", full.Code, full.Body)
 	}
 	contents := []string{
-		`<form method="post" action="/platform/tenants" hx-boost="false"`,
+		`<form method="post" action="/platform/tenants/new" hx-boost="false"`,
 		`A tenant starts with a console domain, a Home organization, and a first owner who receives an access email.`,
-		`aria-describedby="domain-help"`,
+		`aria-describedby="slug-status slug-help"`,
 		`.app.localhost</span>`,
 		`hx-get="/platform/tenants/address"`,
 	}
@@ -548,7 +549,7 @@ func TestPlatformFormDocumentsAndNoJavaScriptFallback(t *testing.T) {
 	if redirect.Code != http.StatusSeeOther || redirect.Header().Get("Location") != "/platform/tenants/"+httpTenantID+"?created=1&tab=provisioning" {
 		t.Fatalf("fallback status=%d location=%q", redirect.Code, redirect.Header().Get("Location"))
 	}
-	if platform.creates != 1 || platform.input != (platformdomain.CreateTenant{
+	if platform.creates != 1 || !reflect.DeepEqual(platform.input, platformdomain.CreateTenant{
 		Name:       "Example tenant",
 		Slug:       "example",
 		Domain:     "example.localhost",

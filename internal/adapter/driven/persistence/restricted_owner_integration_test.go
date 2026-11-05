@@ -261,6 +261,25 @@ func TestRestrictedOwnerReattachesAnAccountTheDefectDetached(t *testing.T) {
 }
 
 // Provisioning publishes, and the lifecycle purges, under the same owner.
+// Creation writes the record and the contacts through the same functions and policies.
+func TestRestrictedOwnerCreatesATenantWithItsContacts(t *testing.T) {
+	f := newRestrictedFixture(t)
+	created, err := f.store.CreateTenant(t.Context(), f.admin, platformdomain.CreateTenant{
+		Slug: "contacts", Name: "Contacts", OwnerEmail: "owner@contacts.test",
+		Record:   platformdomain.Record{LegalName: "Contacts SAS", Country: "FR", ExternalReference: "CRM-2"},
+		Contacts: []platformdomain.NewContact{{Email: "tech@contacts.test", Functions: []string{platformdomain.ContactTechnical}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.count(t, `SELECT count(*) FROM tenant_profiles WHERE tenant_id = $1 AND legal_name = 'Contacts SAS' AND external_reference = 'CRM-2'`, created.ID); got != 1 {
+		t.Fatalf("records=%d", got)
+	}
+	if got := f.count(t, `SELECT count(*) FROM users WHERE tenant_id = $1`, created.ID); got != 2 {
+		t.Fatalf("accounts=%d", got)
+	}
+}
+
 func TestRestrictedOwnerProvisioningAndLifecycle(t *testing.T) {
 	f := newRestrictedFixture(t)
 	ctx := t.Context()

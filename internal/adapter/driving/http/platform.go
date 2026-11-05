@@ -354,18 +354,6 @@ func (h *handler) tenantPage(r *http.Request, tab string) (tenantPageState, erro
 	return state, nil
 }
 
-type createTenantState struct {
-	Input          platformdomain.CreateTenant
-	SharedHostname string
-	Error          string
-	Field          string
-}
-
-func (h *handler) platformNewTenant(w http.ResponseWriter, r *http.Request) {
-	state := createTenantState{SharedHostname: h.baseHostname}
-	h.renderPlatform(w, r, http.StatusOK, h.createTenantShell(r), createTenantMain(state))
-}
-
 func (h *handler) createTenantShell(r *http.Request) ui.PlatformShell {
 	ctx := r.Context()
 	return h.platformShell(r, "tenants", t(ctx, "search.action.create_tenant"), ui.Crumb{Label: t(ctx, "nav.tenants"), Href: "/platform/tenants"}, ui.Crumb{Label: t(ctx, "search.action.create_tenant")})
@@ -391,48 +379,6 @@ func (h *handler) platformAddress(w http.ResponseWriter, r *http.Request) {
 	default:
 		h.render(w, r, http.StatusOK, addressStatus("taken", t(r.Context(), "platform.new_tenant.address_taken")))
 	}
-}
-
-func (h *handler) platformCreateTenant(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		h.platformFailure(w, r, "parse platform tenant form", &platformdomain.ValidationError{Field: "form", Message: "must be a valid form submission"})
-		return
-	}
-	input := platformdomain.CreateTenant{Slug: r.PostFormValue("slug"), Name: r.PostFormValue("name"), Domain: r.PostFormValue("domain"), OwnerEmail: r.PostFormValue("owner_email"), OwnerName: r.PostFormValue("owner_name")}
-	tenant, err := h.platform.CreateTenant(r.Context(), platformActor(r), input)
-	var validation *platformdomain.ValidationError
-	switch {
-	case err == nil:
-		http.Redirect(w, r, "/platform/tenants/"+tenant.ID+"?created=1&tab=provisioning", http.StatusSeeOther)
-	case errors.Is(err, platformdomain.ErrConflict), errors.As(err, &validation):
-		state := createTenantState{Input: input, SharedHostname: h.baseHostname, Error: t(r.Context(), "platform.new_tenant.address_taken"), Field: "slug"}
-		status := http.StatusConflict
-		if validation != nil {
-			state.Error, state.Field, status = createFieldMessage(r.Context(), validation), validation.Field, http.StatusBadRequest
-		}
-		h.renderPlatform(w, r, status, h.createTenantShell(r), createTenantMain(state))
-	default:
-		h.platformFailure(w, r, "create platform tenant", err)
-	}
-}
-
-func createFieldMessage(ctx context.Context, err *platformdomain.ValidationError) string {
-	switch err.Field {
-	case "slug":
-		return t(ctx, "platform.new_tenant.slug_invalid")
-	case "name":
-		return t(ctx, "platform.new_tenant.name_invalid")
-	case "owner_email":
-		return t(ctx, "platform.new_tenant.owner_email_invalid")
-	case "owner_name":
-		return t(ctx, "contact.name_invalid")
-	case "domain":
-		return t(ctx, "platform.new_tenant.domain_invalid")
-	}
-	if message := recordFieldMessage(ctx, err.Field); message != "" {
-		return message
-	}
-	return t(ctx, "platform.new_tenant.check_values")
 }
 
 // recordFieldMessage explains a refused record field, in either shell. A field
@@ -485,8 +431,14 @@ func (h *handler) platformSetDomainStatus(w http.ResponseWriter, r *http.Request
 		h.platformFailure(w, r, "parse platform domain status", err)
 		return
 	}
-	tenantID := r.PathValue("tenantID")
-	if err := h.platform.SetDomainStatus(r.Context(), platformActor(r), tenantID, r.PathValue("hostname"), platformdomain.Status(r.PostFormValue("status"))); err != nil {
+	tenantID, hostname := r.PathValue("tenantID"), r.PathValue("hostname")
+	status := platformdomain.Status(r.PostFormValue("status"))
+	// A suspended hostname stops answering, so suspending asks for it again.
+	if status == platformdomain.StatusSuspended && strings.TrimSpace(r.PostFormValue("confirm")) != hostname {
+		http.Redirect(w, r, "/platform/tenants/"+url.PathEscape(tenantID)+"?tab=domains&notice=domain-confirm", http.StatusSeeOther)
+		return
+	}
+	if err := h.platform.SetDomainStatus(r.Context(), platformActor(r), tenantID, hostname, status); err != nil {
 		h.platformFailure(w, r, "set platform domain status", err)
 		return
 	}

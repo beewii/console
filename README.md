@@ -292,9 +292,18 @@ The administrator shell runs on the base host under `/platform` with the
 `admin:platform` permission in standalone mode: Operations (`/platform`),
 Tenants (`/platform/tenants`, with views and search), a tenant page with tabs,
 the record form (`/platform/tenants/{id}/edit`), Create tenant
-(`/platform/tenants/new`, with a live address check), and Applications. Suspending
-a tenant requires typing its slug. Both shells are sidebar layouts collapsible
-with Ctrl B; Ctrl K opens search.
+(`/platform/tenants/new`), and Applications. Creation goes through server-rendered
+steps: identity, with a live address check and a slug suggested from the name; first
+owner and up to three contacts; address; review. Values travel between steps in POST
+bodies and nothing is stored before the last one, which writes everything in one
+transaction. Suspending a tenant requires typing its slug, and suspending a domain its
+hostname. Both shells are sidebar layouts collapsible with Ctrl B; Ctrl K opens search.
+
+An owner hands a tenant over in two steps. They appoint another owner from that person's
+page, then remove their own role from their own page, which offers this only while
+another active owner exists and returns them to `/`. The last-owner guard in the store
+still decides. A tenant owner appoints an organization's owner from
+`/admin/organizations/{slug}/members`.
 
 The access email of an account that never signed in can be sent again from the person
 page or, for a contact, from the tenant's Contacts tab. A resend is not written to the

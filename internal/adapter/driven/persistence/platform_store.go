@@ -157,6 +157,17 @@ func (s *PlatformStore) CreateTenant(ctx context.Context, actor platformdomain.A
 		}
 	}
 
+	if _, err := updateProfileFields(ctx, tx, item.ID, input.Record.LegalName, input.Record.Country, input.Record.RegistrationNumber); err != nil {
+		return platformdomain.Tenant{}, err
+	}
+	if _, err := updateExternalReference(ctx, tx, item.ID, input.Record.ExternalReference); err != nil {
+		return platformdomain.Tenant{}, err
+	}
+	for _, contact := range input.Contacts {
+		if err := createContact(ctx, tx, actor, item.ID, contact); err != nil {
+			return platformdomain.Tenant{}, platformContactError(err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return platformdomain.Tenant{}, fmt.Errorf("commit platform tenant creation: %w", err)
 	}
@@ -241,16 +252,16 @@ func (s *PlatformStore) UpdateRecord(ctx context.Context, actor platformdomain.A
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE tenant_profiles SET external_reference = NULLIF($2, ''), updated_at = now() WHERE tenant_id = $1 AND external_reference IS DISTINCT FROM NULLIF($2, '')`, tenantID, record.ExternalReference)
+		external, err := updateExternalReference(ctx, tx, tenantID, record.ExternalReference)
 		if err != nil {
-			return fmt.Errorf("update external reference: %w", err)
+			return err
 		}
 		if shared {
 			if err := recordPlatformTenancyEvent(ctx, tx, actor, tenantID, tenantdomain.EventTenantRecordUpdated, tenantdomain.SubjectTenant, tenantID); err != nil {
 				return fmt.Errorf("record tenant record change: %w", err)
 			}
 		}
-		if shared || tag.RowsAffected() == 1 {
+		if shared || external {
 			return recordPlatformTenantEvent(ctx, tx, actor, "tenant.record_updated", tenantID)
 		}
 		return nil
@@ -270,6 +281,16 @@ func updateProfileFields(ctx context.Context, tx pgx.Tx, tenantID, legalName, co
 		tenantID, legalName, country, registrationNumber)
 	if err != nil {
 		return false, fmt.Errorf("update tenant record: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// updateExternalReference writes the operator's own reference, and reports whether it
+// changed. The caller holds the tenant's scope.
+func updateExternalReference(ctx context.Context, tx pgx.Tx, tenantID, reference string) (bool, error) {
+	tag, err := tx.Exec(ctx, `UPDATE tenant_profiles SET external_reference = NULLIF($2, ''), updated_at = now() WHERE tenant_id = $1 AND external_reference IS DISTINCT FROM NULLIF($2, '')`, tenantID, reference)
+	if err != nil {
+		return false, fmt.Errorf("update external reference: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
 }

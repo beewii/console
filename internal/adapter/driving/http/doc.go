@@ -64,8 +64,11 @@
 // Local administration additionally mounts /platform for the current global
 // admin:platform permission. Tenant/domain mutations check their own resource;
 // bootstrap requires all five resource families to be local, and tenant
-// creation and its address check are offered only then. Suspending a tenant
-// requires the form to repeat its slug. Views hide forms using the same policy
+// creation and its address check are offered only then. POST /platform/tenants/new
+// validates one creation step and shows the next, carrying what was typed as hidden
+// fields and never in a URL; nothing is stored until POST /platform/tenants.
+// Suspending a tenant requires the form to repeat its slug, and suspending a domain
+// its hostname. Views hide forms using the same policy
 // as the corresponding route, including HTMX fragments. The platform pages
 // read only the console's records of a tenant (its record, contacts, domains,
 // lifecycle, sync and observation per application, the owners' access email state,
@@ -76,6 +79,10 @@
 // people: owners and designated contacts, each opening recorded with the read. Its
 // forms follow the member resource, and an act on any other account answers 404.
 // The Follow-up tab and the tenant list show adoption in counts and name nobody.
+// An owner's own page offers to remove their role only while another active owner
+// exists, and doing so redirects to / because the admin pages close to them. The store's
+// last-owner guard still decides. /admin/organizations/{slug}/members appoints an owner
+// through the same membership route as any other membership.
 // /admin/settings lets a tenant owner read the record, without the operator's
 // external reference, and change it, read the address and domains, and manage
 // contacts. /admin/accounts/{userID}/identity changes another person's name and

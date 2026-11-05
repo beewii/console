@@ -26,13 +26,6 @@ func controlPlaneMain() templ.Component {
 	return noticeMain("notice.control_plane.title", "notice.control_plane.heading", "notice.control_plane.message")
 }
 
-func lastOwnerPage() templ.Component {
-	return noticePage("notice.last_owner.title", "notice.last_owner.title", "notice.last_owner.message")
-}
-func lastOwnerMain() templ.Component {
-	return noticeMain("notice.last_owner.title", "notice.last_owner.title", "notice.last_owner.message")
-}
-
 func conflictPage() templ.Component {
 	return noticePage("notice.conflict.title", "notice.conflict.title", "notice.conflict.message")
 }

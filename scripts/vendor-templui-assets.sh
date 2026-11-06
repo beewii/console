@@ -15,6 +15,8 @@
 # does not always regenerate when the scripts change.
 set -eu
 
+# go list -m reports an empty directory for a module that is not downloaded yet.
+go mod download github.com/axadrn/shadcn-templ/v2
 module_dir=$(go list -mod=mod -m -f '{{.Dir}}' github.com/axadrn/shadcn-templ/v2)
 destination=assets/css/templui
 scripts_destination=assets/js

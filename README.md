@@ -130,7 +130,14 @@ restart, a later member arrives through the change feed alone, the console's
 own writes are never taken for drift, and a change made in the application is
 flagged and reconciled.
 `make verify` includes this gate, so Docker is an explicit verification
-dependency. The single GitHub Actions job calls the same repository targets.
+dependency. The GitHub Actions jobs call the same repository targets, except
+that the `image` job builds the same Dockerfile through Buildx to use its cache.
+
+CI keeps one cache per job for the Go modules, `.tmp/go-build` and
+`.tmp/staticcheck`, keyed on the Go version and `go.sum`, and the BuildKit
+layers of the image in the GitHub Actions cache. Tests that depend on something
+outside the Go test cache, such as a database, must pass `-count=1` to keep
+running against a restored cache.
 
 ## Architecture
 

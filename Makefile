@@ -101,6 +101,7 @@ vuln: $(GOVULNCHECK)
 test:
 	$(GO) test ./...
 
+# -count=1 because the result depends on a database the Go test cache cannot see.
 test-integration:
 	@set -euo pipefail; \
 	trap 'docker compose --profile test stop postgres-test postgres-test-restricted; docker compose --profile test rm -f -v postgres-test postgres-test-restricted' EXIT; \
@@ -109,7 +110,7 @@ test-integration:
 	restricted_port="$${POSTGRES_TEST_RESTRICTED_PORT:-55440}"; \
 	CONSOLE_TEST_DATABASE_URL="postgres://console:console@localhost:$${test_port}/console?sslmode=disable" \
 	CONSOLE_TEST_RESTRICTED_DATABASE_URL="postgres://console:console@localhost:$${restricted_port}/console?sslmode=disable" \
-		$(GO) test -p 1 -tags=integration ./internal/adapter/driven/persistence ./internal/cli
+		$(GO) test -count=1 -p 1 -tags=integration ./internal/adapter/driven/persistence ./internal/cli
 
 COVENANT_DIR ?= ../app-covenant
 

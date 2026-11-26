@@ -121,9 +121,10 @@
 // cache headers of the response (plugin pages are no-store), skips 1xx
 // responses, and confines Location and the HTMX navigation headers under the
 // base path. Unknown or headless plugins are 404, unavailable ones 503,
-// failures 502, rendered as notice pages or fragments; an HTMX GET also gets
-// HX-Redirect to the same URL, so the notice loads as a full page even in a
-// plugin document, which has no console.js. In console documents,
+// failures 502, and a viewer without manage_plugins 403
+// (requirePluginPermission), rendered as no-store notice pages or fragments;
+// a boosted GET also gets HX-Redirect to the same URL, so the notice loads as
+// a full page even in a plugin document, which has no console.js. In console documents,
 // assets/app/console.js swaps an HTML notice that answers a boosted
 // navigation with a 4xx or 5xx status, which htmx would otherwise leave
 // unswapped.

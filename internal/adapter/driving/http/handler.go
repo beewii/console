@@ -299,7 +299,7 @@ func (h *handler) registerApplicationRoutes(mux *http.ServeMux, authLimiter *aut
 	// so the plugin pages are gated by the permission alone.
 	mux.HandleFunc("GET /admin/plugins", h.requirePermission(tenantdomain.PermissionManagePlugins, h.adminPlugins))
 	if h.plugins != nil {
-		mux.HandleFunc("/plugins/{plugin}/{path...}", h.requirePermission(tenantdomain.PermissionManagePlugins, h.pluginProxy))
+		mux.HandleFunc("/plugins/{plugin}/{path...}", h.requirePluginPermission(h.pluginProxy))
 	}
 }
 

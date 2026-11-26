@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -276,11 +277,13 @@ func TestPluginProxyErrors(t *testing.T) {
 	closedPort := uint32(closed.Addr().(*net.TCPAddr).Port)
 	_ = closed.Close()
 	for _, tt := range []struct {
-		name string
-		path string
-		host *fakePluginHost
-		code int
+		name   string
+		path   string
+		host   *fakePluginHost
+		code   int
+		member bool
 	}{
+		{name: "without manage_plugins", path: "/plugins/example/", host: &fakePluginHost{target: PluginTarget{Port: closedPort, Token: "t"}}, code: http.StatusForbidden, member: true},
 		{name: "unknown", path: "/plugins/missing/", host: &fakePluginHost{}, code: http.StatusNotFound},
 		{name: "without UI", path: "/plugins/example/", host: &fakePluginHost{err: ErrPluginNotFound}, code: http.StatusNotFound},
 		{name: "unavailable", path: "/plugins/example/", host: &fakePluginHost{err: ErrPluginUnavailable}, code: http.StatusServiceUnavailable},
@@ -288,21 +291,38 @@ func TestPluginProxyErrors(t *testing.T) {
 	} {
 		for _, fragment := range []bool{false, true} {
 			auth, tenancy := ownerFakes()
-			response := serve(newPluginTestHandler(auth, tenancy, tt.host), pluginRequest(http.MethodGet, tt.path, nil, fragment))
+			if tt.member {
+				auth, tenancy = defaultFakes()
+			}
+			request := pluginRequest(http.MethodGet, tt.path, nil, fragment)
+			if fragment {
+				request.Header.Set("HX-Boosted", "true")
+			}
+			response := serve(newPluginTestHandler(auth, tenancy, tt.host), request)
 			if response.Code != tt.code {
 				t.Fatalf("%s fragment=%v: status=%d, want %d", tt.name, fragment, response.Code, tt.code)
 			}
 			assertDocumentShape(t, response, fragment)
 			// A plugin document has no console.js to swap a 4xx or 5xx
-			// notice, so an HTMX GET loads it as a full page.
+			// notice, so a boosted GET loads it as a full page.
 			if redirect := response.Header().Get("HX-Redirect"); fragment && redirect != tt.path || !fragment && redirect != "" {
 				t.Fatalf("%s fragment=%v: HX-Redirect=%q", tt.name, fragment, redirect)
 			}
+			if response.Header().Get("Cache-Control") != "no-store" || !slices.Contains(response.Header().Values("Vary"), "HX-Request") {
+				t.Fatalf("%s fragment=%v: Cache-Control=%q Vary=%v", tt.name, fragment, response.Header().Get("Cache-Control"), response.Header().Values("Vary"))
+			}
 		}
 		auth, tenancy := ownerFakes()
-		post := serve(newPluginTestHandler(auth, tenancy, tt.host), pluginRequest(http.MethodPost, tt.path, nil, true))
-		if post.Code != tt.code || post.Header().Get("HX-Redirect") != "" {
-			t.Fatalf("%s POST: status=%d HX-Redirect=%q", tt.name, post.Code, post.Header().Get("HX-Redirect"))
+		if tt.member {
+			auth, tenancy = defaultFakes()
+		}
+		// A form post and a plugin's own hx-get, such as polling, keep htmx's
+		// handling.
+		for _, method := range []string{http.MethodPost, http.MethodGet} {
+			other := serve(newPluginTestHandler(auth, tenancy, tt.host), pluginRequest(method, tt.path, nil, true))
+			if other.Code != tt.code || other.Header().Get("HX-Redirect") != "" {
+				t.Fatalf("%s unboosted %s: status=%d HX-Redirect=%q", tt.name, method, other.Code, other.Header().Get("HX-Redirect"))
+			}
 		}
 	}
 }

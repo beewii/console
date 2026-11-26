@@ -144,9 +144,11 @@ follows `Request.Theme` on the `html` element like the host layout.
 
 An unknown plugin, or one without pages, is a 404; a plugin that is not
 running and cannot restart yet is a 503; a plugin that fails to answer is a
-502. Each is rendered as a host page or fragment. A boosted GET is also
+502, and a viewer without `manage_plugins` gets a 403. Each is rendered as a
+host page or fragment with `Cache-Control: no-store`. A boosted GET is also
 answered with `HX-Redirect` to the same URL, so htmx loads the notice as a
-full page in any document, the plugin's own included; a boosted form that
+full page in any document, the plugin's own included. Other HTMX requests,
+such as a plugin's polling, keep htmx's handling, and a boosted form that
 fails is not swapped unless the document installs a handler like the
 console's, so a plugin that boosts its forms should handle it.
 

@@ -18,6 +18,7 @@ import (
 	"github.com/a-h/templ"
 
 	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 	"github.com/beewii/console/pkg/pluginsdk"
 )
 
@@ -259,12 +260,29 @@ type pluginRow struct {
 	HasUI                             bool
 }
 
-// pluginNotice answers a failed plugin request with a host notice. A plugin
-// document carries its own head, without the console.js handler that swaps
-// a boosted 4xx or 5xx notice, so an HTMX GET is also told to load the same
-// URL as a full page: htmx follows HX-Redirect whatever the status.
+// requirePluginPermission is requirePermission for the plugin pages, whose
+// refusal is a plugin notice like their other failures.
+func (h *handler) requirePluginPermission(next http.HandlerFunc) http.HandlerFunc {
+	return h.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if !actorFromRequest(r).TenantRole.Permits(tenantdomain.PermissionManagePlugins) {
+			h.pluginNotice(w, r, http.StatusForbidden, forbiddenAdminPage(), forbiddenAdminMain())
+			return
+		}
+		next(w, r)
+	})
+}
+
+// pluginNotice answers a refused or failed plugin request with a host
+// notice. A plugin document carries its own head, without the console.js
+// handler that swaps a boosted 4xx or 5xx notice, so a boosted GET is also
+// told to load the same URL as a full page: htmx follows HX-Redirect whatever
+// the status. Other HTMX requests, such as a plugin's polling, keep htmx's
+// handling. The fragment and the document share the URL, so neither is
+// stored.
 func (h *handler) pluginNotice(w http.ResponseWriter, r *http.Request, status int, page, fragment templ.Component) {
-	if isHTMX(r) && r.Method == http.MethodGet {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Add("Vary", "HX-Request")
+	if r.Method == http.MethodGet && isHTMX(r) && strings.EqualFold(r.Header.Get("HX-Boosted"), "true") {
 		w.Header().Set("HX-Redirect", r.URL.RequestURI())
 	}
 	h.renderPageOrFragment(w, r, status, page, fragment)

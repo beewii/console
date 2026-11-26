@@ -13,6 +13,17 @@
     trigger.click();
   });
 
+  // The console answers a boosted navigation that ends on a notice (404,
+  // 409, 503, ...) with the notice fragment; htmx would leave a 4xx or 5xx
+  // response unswapped, so the page would not change.
+  document.addEventListener("htmx:beforeSwap", (e) => {
+    const xhr = e.detail.xhr;
+    if (e.detail.boosted && xhr.status >= 400 && /^text\/html\b/.test(xhr.getResponseHeader("Content-Type") || "")) {
+      e.detail.shouldSwap = true;
+      e.detail.isError = false;
+    }
+  });
+
   // A selected search result navigates to the page it names.
   document.addEventListener("command-select", (e) => {
     const href = e.target instanceof Element ? e.target.getAttribute("data-href") : null;

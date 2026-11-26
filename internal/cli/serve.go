@@ -112,7 +112,24 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 	if err != nil {
 		return err
 	}
-	handlerOptions := httpadapter.Options{Locales: locales, DefaultLocale: cfg.DefaultLocale, Ownership: cfg.Ownership(), Logger: logger, Readiness: publicPool, Auth: auth, Tenancy: tenancy, Teams: tenantservice.NewTeams(persistence.NewTeamStore(publicPool)), Platform: platform, BaseURL: cfg.BaseURL, PrivacyNoticeURL: cfg.PrivacyNoticeURL, SourceURL: cfg.SourceURL, DeletionRetention: cfg.DeletionRetention, FormActionOrigins: auth.FormActionOrigins(), SessionTTL: cfg.SessionTTL, AuthRequestTTL: cfg.AuthRequestTTL, AuthHandoffTTL: cfg.AuthHandoffTTL, AuthRateLimitPerClient: cfg.AuthRateLimitPerClient, AuthRateLimitGlobal: cfg.AuthRateLimitGlobal, TrustedProxies: trustedProxies, TenantCacheTTL: cfg.TenantCacheTTL, Standalone: cfg.LocalAdministration(), Development: cfg.Environment == config.Development}
+	var pluginPages pluginUI
+	if cfg.PluginsDir != "" {
+		secretKey := cfg.PluginsSecretKeyBytes()
+		settings, err := persistence.NewPluginSettingsStore(publicPool, secretKey)
+		if err != nil {
+			return err
+		}
+		plugins := pluginhost.New(pluginhost.Options{Dir: cfg.PluginsDir, StartTimeout: cfg.PluginsStartTimeout, RestartCooldown: cfg.PluginsRestartCooldown, MemLimit: cfg.PluginsMemLimit, LogLevel: cfg.LogLevel, Logger: logger, Settings: settings, SecretsEnabled: len(secretKey) > 0})
+		if err := plugins.Start(ctx); err != nil {
+			return err
+		}
+		// Registered after the public pool defer, which the settings store
+		// uses: plugins stop once runServers has drained the requests, before
+		// that pool closes.
+		defer plugins.Shutdown()
+		pluginPages.manager = plugins
+	}
+	handlerOptions := httpadapter.Options{Locales: locales, DefaultLocale: cfg.DefaultLocale, Ownership: cfg.Ownership(), Logger: logger, Readiness: publicPool, Auth: auth, Tenancy: tenancy, Teams: tenantservice.NewTeams(persistence.NewTeamStore(publicPool)), Platform: platform, Plugins: pluginPages.host(), BaseURL: cfg.BaseURL, PrivacyNoticeURL: cfg.PrivacyNoticeURL, SourceURL: cfg.SourceURL, DeletionRetention: cfg.DeletionRetention, FormActionOrigins: auth.FormActionOrigins(), SessionTTL: cfg.SessionTTL, AuthRequestTTL: cfg.AuthRequestTTL, AuthHandoffTTL: cfg.AuthHandoffTTL, AuthRateLimitPerClient: cfg.AuthRateLimitPerClient, AuthRateLimitGlobal: cfg.AuthRateLimitGlobal, TrustedProxies: trustedProxies, TenantCacheTTL: cfg.TenantCacheTTL, Standalone: cfg.LocalAdministration(), Development: cfg.Environment == config.Development}
 	// A typed nil *Directory would make the interface non-nil.
 	if directory != nil {
 		handlerOptions.Applications = directory
@@ -163,18 +180,6 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 			return fmt.Errorf("listen on provisioning address %s: %w", provisioningServer.Addr, err)
 		}
 		servers = append(servers, runningServer{name: "provisioning", server: provisioningServer, listener: tls.NewListener(listener, tlsConfig)})
-	}
-	if cfg.PluginsDir != "" {
-		plugins := pluginhost.New(pluginhost.Options{Dir: cfg.PluginsDir, StartTimeout: cfg.PluginsStartTimeout, RestartCooldown: cfg.PluginsRestartCooldown, MemLimit: cfg.PluginsMemLimit, LogLevel: cfg.LogLevel, Logger: logger})
-		if err := plugins.Start(ctx); err != nil {
-			for _, item := range servers {
-				_ = item.listener.Close()
-			}
-			return err
-		}
-		// Registered after every pool defer: plugins stop once runServers has
-		// drained the requests, before the pools close.
-		defer plugins.Shutdown()
 	}
 	return runServers(ctx, logger, cfg.ShutdownTimeout, servers)
 }

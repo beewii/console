@@ -217,7 +217,9 @@ func TestMessageKeysMatchTheSourceCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sources []string
-	for _, pattern := range []string{"*.templ", "*.go", "ui/*.templ", "ui/*.go"} {
+	// Bundled plugins render the same catalogs.
+	plugins := filepath.Join("..", "..", "..", "..", "plugins", "*")
+	for _, pattern := range []string{"*.templ", "*.go", "ui/*.templ", "ui/*.go", filepath.Join(plugins, "*.templ"), filepath.Join(plugins, "*.go")} {
 		paths, err := filepath.Glob(pattern)
 		if err != nil {
 			t.Fatal(err)
@@ -243,6 +245,18 @@ func TestMessageKeysMatchTheSourceCatalog(t *testing.T) {
 		}
 		for _, match := range keyLiteral.FindAllStringSubmatch(string(content), -1) {
 			used[match[1]] = true
+		}
+	}
+	// The console builds plugin.<name>.title and .description at runtime, and
+	// each bundled plugin must define both.
+	mains, _ := filepath.Glob(filepath.Join(plugins, "main.go"))
+	for _, main := range mains {
+		name := filepath.Base(filepath.Dir(main))
+		for _, key := range []string{"plugin." + name + ".title", "plugin." + name + ".description"} {
+			if _, ok := catalog[key]; !ok {
+				t.Errorf("bundled plugin %q has no %q key", name, key)
+			}
+			used[key] = true
 		}
 	}
 	for key := range catalog {

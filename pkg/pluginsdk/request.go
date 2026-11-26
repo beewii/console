@@ -15,6 +15,9 @@ const (
 	HeaderBasePath  = "X-Console-Plugin-Base-Path"
 	HeaderRequestID = "X-Console-Request-Id"
 	HeaderSourceURL = "X-Console-Source-URL"
+	// HeaderTheme is the theme the viewer chose: light, dark, or system,
+	// which leaves the operating system in charge.
+	HeaderTheme = "X-Console-Theme"
 	// HeaderToken carries the UI token of Initialize. ServeWithUI refuses a
 	// request without it and removes it before the handler runs.
 	HeaderToken = "X-Console-Plugin-Token"
@@ -30,6 +33,7 @@ type Request struct {
 	BasePath  string
 	RequestID string
 	SourceURL string
+	Theme     string
 }
 
 type requestKey struct{}

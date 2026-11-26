@@ -16,7 +16,8 @@
 // in the domain package are the only place a role name is compared, so adding
 // a role is not a cross-cutting change, and an unrecognized role grants
 // nothing. The tenant role is stored on the account, which the auth context
-// owns and carries verbatim; this context owns what the value means.
+// owns and carries verbatim; this context owns what the value means. The
+// tenant owner alone holds manage_plugins, which opens the plugin pages.
 //
 // The manage_tenant permission lets a tenant owner change the tenant's record:
 // the name under the provisioning rules, published as tenant.updated, and the

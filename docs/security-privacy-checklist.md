@@ -105,6 +105,18 @@ that in mind for the balancing test.
 A contact is a member, so an account created for one reaches every declared application
 (Art. 28.2 and 28.4 for third parties). A role address such as `dpo@` goes too.
 
+## Plugin settings
+
+Plugin configuration and secrets (`plugin_configs`, `plugin_secrets`) are not
+part of the provisioning export or of any data subject request tooling. They
+must never hold personal data: a plugin stores only its own technical
+settings, such as a greeting text or an API token. A secret is write-only in
+the plugin pages: they show whether one is stored, never its value, and leave
+the input blank. Secrets are sealed with
+`CONSOLE_PLUGINS_SECRET_KEY`; keep that key out of Git and images, and plan
+for its loss, since rotation is not supported and a new key makes every
+stored secret unreadable.
+
 ## Provisioning export data
 
 `provision export --output <new-file>` is an explicit operator export of account

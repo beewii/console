@@ -320,6 +320,70 @@ func TestGlobalPrincipalMigrationConsolidatesIdentitiesAndInvalidatesFlows(t *te
 	}
 }
 
+// Migration 000028 runs up, down and up on an empty database, grants its
+// tables to the application role alone, and forces row security on them.
+func TestPluginSettingsMigrationRunsUpDownUp(t *testing.T) {
+	databaseURL := os.Getenv("CONSOLE_TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("CONSOLE_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	engine, owner, err := newMigrationEngine(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = engine.Close()
+		_ = owner.Close()
+	})
+	cleanupTenantData(owner)
+	if err := engine.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		t.Fatal(err)
+	}
+	if err := migrateTestTo(engine, 28); err != nil {
+		t.Fatal(err)
+	}
+	tables := func() int {
+		var count int
+		if err := owner.QueryRowContext(ctx, `SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename IN ('plugin_configs','plugin_secrets')`).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	for _, step := range []int{0, -1, 1} {
+		if step != 0 {
+			if err := engine.Steps(step); err != nil {
+				t.Fatalf("step %d: %v", step, err)
+			}
+		}
+		want := 2
+		if step == -1 {
+			want = 0
+		}
+		if got := tables(); got != want {
+			t.Fatalf("after step %d: %d plugin tables, want %d", step, got, want)
+		}
+	}
+	// Read the ACL itself, per table: it lists PUBLIC, which
+	// information_schema leaves out.
+	for _, table := range []string{"plugin_configs", "plugin_secrets"} {
+		var grants string
+		if err := owner.QueryRowContext(ctx, `SELECT coalesce(string_agg(grant_line, ',' ORDER BY grant_line), '') FROM (
+			SELECT DISTINCT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE r.rolname END || ':' || a.privilege_type AS grant_line
+			FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee
+			WHERE c.oid = $1::regclass AND a.grantee <> c.relowner) grants`, table).Scan(&grants); err != nil {
+			t.Fatal(err)
+		}
+		if grants != "console_app:DELETE,console_app:INSERT,console_app:SELECT,console_app:UPDATE" {
+			t.Fatalf("%s grants = %q, want SELECT, INSERT, UPDATE and DELETE to console_app only", table, grants)
+		}
+	}
+	var forced int
+	if err := owner.QueryRowContext(ctx, `SELECT count(*) FROM pg_class WHERE relname IN ('plugin_configs','plugin_secrets') AND relrowsecurity AND relforcerowsecurity`).Scan(&forced); err != nil || forced != 2 {
+		t.Fatalf("forced row security on %d plugin tables, %v", forced, err)
+	}
+}
+
 func TestIdentityAndOutboxPermissionRepairMigration(t *testing.T) {
 	databaseURL := os.Getenv("CONSOLE_TEST_DATABASE_URL")
 	if databaseURL == "" {
@@ -943,7 +1007,7 @@ func countUsersForTenant(ctx context.Context, db *sql.DB, tenantID string, count
 }
 
 func cleanupTenantData(db *sql.DB) {
-	for _, statement := range []string{`DELETE FROM team_memberships`, `DELETE FROM teams`, `DELETE FROM resource_deletions`, `DELETE FROM resource_purge_events`, `DELETE FROM tenancy_events`, `DELETE FROM session_handoffs`, `DELETE FROM auth_requests`, `DELETE FROM sessions`, `DELETE FROM organization_memberships`, `DELETE FROM organizations`, `DELETE FROM users`, `DELETE FROM external_identities`, `DELETE FROM principals`, `DELETE FROM tenant_domains`, `DELETE FROM tenants`} {
+	for _, statement := range []string{`DELETE FROM plugin_secrets`, `DELETE FROM plugin_configs`, `DELETE FROM team_memberships`, `DELETE FROM teams`, `DELETE FROM resource_deletions`, `DELETE FROM resource_purge_events`, `DELETE FROM tenancy_events`, `DELETE FROM session_handoffs`, `DELETE FROM auth_requests`, `DELETE FROM sessions`, `DELETE FROM organization_memberships`, `DELETE FROM organizations`, `DELETE FROM users`, `DELETE FROM external_identities`, `DELETE FROM principals`, `DELETE FROM tenant_domains`, `DELETE FROM tenants`} {
 		_, _ = db.Exec(statement)
 	}
 }

@@ -144,8 +144,11 @@ follows `Request.Theme` on the `html` element like the host layout.
 
 An unknown plugin, or one without pages, is a 404; a plugin that is not
 running and cannot restart yet is a 503; a plugin that fails to answer is a
-502. Each is rendered as a host page or fragment, which a boosted navigation
-swaps like a page.
+502. Each is rendered as a host page or fragment. A boosted GET is also
+answered with `HX-Redirect` to the same URL, so htmx loads the notice as a
+full page in any document, the plugin's own included; a boosted form that
+fails is not swapped unless the document installs a handler like the
+console's, so a plugin that boosts its forms should handle it.
 
 A plugin page carries its own document head, without the console's scripts,
 and a plugin may load its own assets there: the Plugins list opens a plugin

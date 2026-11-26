@@ -293,6 +293,16 @@ func TestPluginProxyErrors(t *testing.T) {
 				t.Fatalf("%s fragment=%v: status=%d, want %d", tt.name, fragment, response.Code, tt.code)
 			}
 			assertDocumentShape(t, response, fragment)
+			// A plugin document has no console.js to swap a 4xx or 5xx
+			// notice, so an HTMX GET loads it as a full page.
+			if redirect := response.Header().Get("HX-Redirect"); fragment && redirect != tt.path || !fragment && redirect != "" {
+				t.Fatalf("%s fragment=%v: HX-Redirect=%q", tt.name, fragment, redirect)
+			}
+		}
+		auth, tenancy := ownerFakes()
+		post := serve(newPluginTestHandler(auth, tenancy, tt.host), pluginRequest(http.MethodPost, tt.path, nil, true))
+		if post.Code != tt.code || post.Header().Get("HX-Redirect") != "" {
+			t.Fatalf("%s POST: status=%d HX-Redirect=%q", tt.name, post.Code, post.Header().Get("HX-Redirect"))
 		}
 	}
 }

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/a-h/templ"
+
 	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	"github.com/beewii/console/pkg/pluginsdk"
 )
@@ -157,13 +159,13 @@ func (h *handler) pluginProxy(w http.ResponseWriter, r *http.Request) {
 	target, err := h.plugins.UITarget(r.Context(), name)
 	switch {
 	case errors.Is(err, ErrPluginNotFound):
-		h.notFound(w, r)
+		h.pluginNotice(w, r, http.StatusNotFound, notFoundPage(), notFoundMain())
 		return
 	case err != nil:
 		if !errors.Is(err, ErrPluginUnavailable) {
 			h.logger.ErrorContext(r.Context(), "resolve plugin UI", "plugin", name, "error", err)
 		}
-		h.renderPageOrFragment(w, r, http.StatusServiceUnavailable, pluginUnavailablePage(), pluginUnavailableMain())
+		h.pluginNotice(w, r, http.StatusServiceUnavailable, pluginUnavailablePage(), pluginUnavailableMain())
 		return
 	}
 	prefix := "/plugins/" + name
@@ -245,7 +247,7 @@ func (h *handler) pluginProxy(w http.ResponseWriter, r *http.Request) {
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			h.logger.WarnContext(r.Context(), "plugin UI request failed", "plugin", name, "error", err)
-			h.renderPageOrFragment(w, r, http.StatusBadGateway, pluginUpstreamPage(), pluginUpstreamMain())
+			h.pluginNotice(w, r, http.StatusBadGateway, pluginUpstreamPage(), pluginUpstreamMain())
 		},
 	}
 	proxy.ServeHTTP(w, r)
@@ -255,6 +257,17 @@ func (h *handler) pluginProxy(w http.ResponseWriter, r *http.Request) {
 type pluginRow struct {
 	Name, Version, Title, Description string
 	HasUI                             bool
+}
+
+// pluginNotice answers a failed plugin request with a host notice. A plugin
+// document carries its own head, without the console.js handler that swaps
+// a boosted 4xx or 5xx notice, so an HTMX GET is also told to load the same
+// URL as a full page: htmx follows HX-Redirect whatever the status.
+func (h *handler) pluginNotice(w http.ResponseWriter, r *http.Request, status int, page, fragment templ.Component) {
+	if isHTMX(r) && r.Method == http.MethodGet {
+		w.Header().Set("HX-Redirect", r.URL.RequestURI())
+	}
+	h.renderPageOrFragment(w, r, status, page, fragment)
 }
 
 func (h *handler) adminPlugins(w http.ResponseWriter, r *http.Request) {

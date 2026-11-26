@@ -33,7 +33,7 @@ func main() { pluginsdk.Serve(example{}) }
 - `ServeWithUI(impl, handler)` also serves pages on a loopback port. The
   handler only sees requests carrying the UI token of the host, reads the
   `HostClient` and the `Request` (tenant, user, locale, base path, request ID,
-  source URL) from the request context, and answers a full document, or a
+  source URL, theme) from the request context, and answers a full document, or a
   fragment for an `HX-Request`. Links and form actions are built under
   `Request.BasePath`; redirects use plugin paths, which the host maps. See
   `docs/plugins.md` for the whole contract.

@@ -102,6 +102,9 @@ const (
 	// PermissionManageTenant changes the tenant's own identity, not its people
 	// or organizations.
 	PermissionManageTenant Permission = "manage_tenant"
+	// PermissionManagePlugins opens the pages plugins serve through the host.
+	// Plugins act on the whole tenant, so only the tenant owner holds it.
+	PermissionManagePlugins Permission = "manage_plugins"
 )
 
 // Permits reports whether a tenant role grants a permission. A tenant role
@@ -135,7 +138,7 @@ type RoleDefinition[R ~string] struct {
 
 func TenantRoles() []RoleDefinition[TenantRole] {
 	return []RoleDefinition[TenantRole]{
-		{TenantRoleOwner, []Permission{PermissionManageOrganizations, PermissionManageAccounts, PermissionViewAuditLog, PermissionManageTenant}},
+		{TenantRoleOwner, []Permission{PermissionManageOrganizations, PermissionManageAccounts, PermissionViewAuditLog, PermissionManageTenant, PermissionManagePlugins}},
 		{TenantRoleMember, []Permission{}},
 	}
 }

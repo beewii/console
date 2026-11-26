@@ -88,6 +88,7 @@ func TestPermissionTablesSeparateTheTwoScopes(t *testing.T) {
 		PermissionManageOrganizationMembers,
 		PermissionManageOrganizationOwners,
 		PermissionManageTeams,
+		PermissionManagePlugins,
 	}
 	tenantGrants := map[TenantRole]map[Permission]bool{
 		TenantRoleOwner: {
@@ -95,6 +96,7 @@ func TestPermissionTablesSeparateTheTwoScopes(t *testing.T) {
 			PermissionManageAccounts:      true,
 			PermissionViewAuditLog:        true,
 			PermissionManageTenant:        true,
+			PermissionManagePlugins:       true,
 		},
 		TenantRoleMember: {},
 	}

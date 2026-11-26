@@ -41,12 +41,12 @@ func TestRequireTokenPassesTheRequestAndHidesTheToken(t *testing.T) {
 		request, host, token = RequestFromContext(r.Context()), HostClientFromContext(r.Context()), r.Header.Get(HeaderToken)
 	}), "s3cret", client)
 	incoming := httptest.NewRequest(http.MethodGet, "/", nil)
-	for header, value := range map[string]string{HeaderToken: "s3cret", HeaderTenantID: "t", HeaderUserID: "u", HeaderLocale: "fr", HeaderBasePath: "/plugins/example/", HeaderRequestID: "r", HeaderSourceURL: "https://git.example.test"} {
+	for header, value := range map[string]string{HeaderToken: "s3cret", HeaderTenantID: "t", HeaderUserID: "u", HeaderLocale: "fr", HeaderBasePath: "/plugins/example/", HeaderRequestID: "r", HeaderSourceURL: "https://git.example.test", HeaderTheme: "dark"} {
 		incoming.Header.Set(header, value)
 	}
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, incoming)
-	want := Request{TenantID: "t", UserID: "u", Locale: "fr", BasePath: "/plugins/example/", RequestID: "r", SourceURL: "https://git.example.test"}
+	want := Request{TenantID: "t", UserID: "u", Locale: "fr", BasePath: "/plugins/example/", RequestID: "r", SourceURL: "https://git.example.test", Theme: "dark"}
 	if recorder.Code != http.StatusOK || request != want || host != client || token != "" {
 		t.Fatalf("status=%d request=%+v host=%v token=%q", recorder.Code, request, host, token)
 	}

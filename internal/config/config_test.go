@@ -30,6 +30,7 @@ var authEnvironmentKeys = []string{
 	"PROVISIONING_RATE_LIMIT_PER_URI",
 	"PROVISIONING_RATE_LIMIT_WINDOW",
 	"SOURCE_URL",
+	"PLUGINS_SECRET_KEY",
 }
 
 func TestSourceURLValidation(t *testing.T) {
@@ -103,6 +104,15 @@ func TestPluginsDirectoryRejectsNUL(t *testing.T) {
 	}
 }
 
+func TestPluginsSecretKeyBytes(t *testing.T) {
+	if key := (Config{}).PluginsSecretKeyBytes(); key != nil {
+		t.Fatalf("empty key = %v", key)
+	}
+	if key := (Config{PluginsSecretKey: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}).PluginsSecretKeyBytes(); len(key) != 32 || key[0] != 1 {
+		t.Fatalf("decoded key = %v", key)
+	}
+}
+
 func TestPluginsConfigurationBounds(t *testing.T) {
 	for _, tt := range []struct {
 		key, value string
@@ -127,6 +137,10 @@ func TestPluginsConfigurationBounds(t *testing.T) {
 		{"PLUGINS_MEM_LIMIT", "512MB", false},
 		{"PLUGINS_MEM_LIMIT", "1.5GiB", false},
 		{"PLUGINS_MEM_LIMIT", "512 MiB", false},
+		{"PLUGINS_SECRET_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", true},
+		{"PLUGINS_SECRET_KEY", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ==", false},
+		{"PLUGINS_SECRET_KEY", "-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_s=", false},
+		{"PLUGINS_SECRET_KEY", "not base64", false},
 		{"PLUGINS_MEM_LIMIT", "8388607TiB", true},
 		{"PLUGINS_MEM_LIMIT", "8388608TiB", false},
 		{"PLUGINS_MEM_LIMIT", "9223372036854775808", false},

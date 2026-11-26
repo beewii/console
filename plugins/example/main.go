@@ -1,10 +1,14 @@
-// Command example is the reference plugin bundled with Console. It is part of
-// the AGPL core and only describes itself.
+// Command example is the reference plugin bundled with the console. It is part of
+// the AGPL core: it describes itself and serves one page, a greeting stored in
+// its tenant configuration and a write-only token stored as a secret.
 package main
 
 import (
 	"context"
+	"fmt"
+	"os"
 
+	"github.com/beewii/console/internal/i18n"
 	"github.com/beewii/console/pkg/pluginsdk"
 )
 
@@ -15,8 +19,15 @@ func (example) Describe(context.Context) (pluginsdk.Descriptor, error) {
 		Name:        "example",
 		Version:     "0.1.0",
 		DisplayName: "Example",
-		Description: "Reference plugin bundled with Console.",
+		Description: "Reference plugin bundled with the console.",
 	}, nil
 }
 
-func main() { pluginsdk.Serve(example{}) }
+func main() {
+	bundle, err := i18n.Load()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "load catalogs:", err)
+		os.Exit(1)
+	}
+	pluginsdk.ServeWithUI(example{}, newUI(bundle))
+}

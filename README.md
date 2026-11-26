@@ -142,8 +142,11 @@ the protobuf generators needs `make proto` committed on its branch. The image
 builds the same plugins into `/plugins`, owned by root and read-only (`0555`),
 and sets `CONSOLE_PLUGINS_DIR=/plugins`: the `nonroot` user runs them but
 cannot change them. Set `CONSOLE_PLUGINS_DIR` to an empty value to disable
-them. Plugins extend the console only and never receive application data. See
-[Plugins](docs/plugins.md).
+them. Plugins extend the console only and never receive application data. The
+tenant console lists the loaded plugins at `/admin/plugins`, and a plugin with
+pages opens at `/plugins/<name>/` for the tenant owner (`manage_plugins`); the
+bundled `example` shows a greeting setting and a write-only token, which needs
+`CONSOLE_PLUGINS_SECRET_KEY`. See [Plugins](docs/plugins.md).
 
 `make test-integration` owns an isolated `postgres-test` Compose service with a
 tmpfs data directory and fixed test-only roles. It always removes the service.
@@ -577,6 +580,7 @@ Important variables:
 | `CONSOLE_PLUGINS_START_TIMEOUT` | `10s`; one second through two minutes |
 | `CONSOLE_PLUGINS_RESTART_COOLDOWN` | `30s`; one second through one hour |
 | `CONSOLE_PLUGINS_MEM_LIMIT` | empty, or a `GOMEMLIMIT` size such as `512MiB` |
+| `CONSOLE_PLUGINS_SECRET_KEY` | empty (plugin secrets refused), or standard base64 of 32 bytes |
 | `CONSOLE_AUTH_OIDC_PLATFORM_PERMISSIONS_CLAIM` | `permissions` |
 | `CONSOLE_DEV_PLATFORM_ADMIN_EMAIL` | empty; development only |
 | `CONSOLE_AUTH_REQUEST_TTL` | `10m` |

@@ -104,6 +104,25 @@
 // tenant owner's Applications page only. A failed read shows a notice and
 // keeps the page.
 //
+// GET /admin/plugins lists the loaded plugins for manage_plugins, held by the
+// tenant owner alone, also when Options.Plugins is nil, so the Workspace link
+// never fails. Each title is the translated plugin.<name>.title when the
+// catalog has it (i18n.Bundle.Has), otherwise the descriptor's display name,
+// escaped: the one UI text not from a catalog.
+//
+// When Options.Plugins is set, /plugins/{plugin}/ forwards any method to the
+// plugin UI, after requireAuth and the tenant manage_plugins permission and
+// inside every global middleware; plugin settings are not a resource an
+// external control plane owns, so requireConsoleWrites does not apply. The
+// body is read first so the 1 MiB limit answers 413 before the plugin sees
+// anything. The proxy replaces every X-Console-* header with the host's own
+// (tenant, user, locale, base path, request ID, source URL, theme, UI token),
+// never forwards Cookie or Authorization, drops Set-Cookie, the security and
+// cache headers of the response (plugin pages are no-store), skips 1xx
+// responses, and confines Location and the HTMX navigation headers under the
+// base path. Unknown or headless plugins are 404, unavailable ones 503,
+// failures 502, rendered as notice pages or fragments.
+//
 // When Options.Teams is set, /o/{organizationSlug}/teams routes require the
 // manage_teams organization permission. Team and team-membership writes follow
 // their own ownership keys, so one may stay writable while the other is managed.

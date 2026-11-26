@@ -66,6 +66,21 @@ and do not add a generic jobs API to the console.
 See [Compose background jobs](background-jobs.md) for Asynq and PostgreSQL
 recipes, idempotency, incident recovery, and the worker lifecycle.
 
+## Plugins
+
+A plugin adds behavior without a core change; see [Plugins](plugins.md) for
+the contract. To bundle one, add `plugins/<name>/main.go` as `package main`:
+call `pluginsdk.Serve`, or `pluginsdk.ServeWithUI` with an `http.Handler` for
+pages. `plugins/example` is the model for pages: it loads the catalogs with
+`internal/i18n`, translates in the language of `pluginsdk.Request.Locale`,
+follows `Request.Theme`, renders templ components like the host (full
+document, or fragment for an `HX-Request`), posts forms to `Request.BasePath`
+and redirects after a write. Add `plugin.<name>.title`,
+`plugin.<name>.description` and its copy to every catalog; the console lists
+it under `/admin/plugins`, and `make plugins` builds it. Plugin settings go
+through the `HostClient`, never through the database, and a plugin never
+receives application data.
+
 ## Observability
 
 The console already provides `slog` logs, request IDs, and two health checks.

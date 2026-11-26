@@ -200,4 +200,10 @@
 // purge or deletion removes by cascade. TeamStore publishes keyed team facts,
 // deletes only empty teams, and DeleteMembership revokes the member's team
 // memberships with explicit facts first. Rollback refuses while teams exist.
+// Migration 000028 adds plugin_configs and plugin_secrets under forced RLS,
+// granted to the application role only, cascading from tenants and frozen
+// while the tenant is pending deletion; its rollback refuses while rows
+// remain. PluginSettingsStore seals secrets with AES-256-GCM, the nonce
+// prefixed, and the additional data tenant|plugin|key; it records no audit
+// fact, since plugin settings are not tenancy facts.
 package persistence

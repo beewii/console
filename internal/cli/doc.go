@@ -56,4 +56,8 @@
 // App Covenant server across a stop and a restart; another runs it against two
 // draft.3 servers and carries a language chosen in one to the console and the
 // other, and one chosen in the console to both.
+// When CONSOLE_PLUGINS_DIR is set, serve builds the plugin manager from the
+// configuration, like the pools, and starts it just before the servers run.
+// Its Shutdown is deferred after every pool, so plugins stop once requests
+// have drained and before the pools close. The worker starts no plugin.
 package cli

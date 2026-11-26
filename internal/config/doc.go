@@ -59,4 +59,8 @@
 // characters, without credentials, fragment, out-of-range port or surrounding
 // whitespace.
 // Validation errors never echo the value.
+// PluginsDir enables plugins when set and must carry no NUL or surrounding
+// whitespace. PluginsStartTimeout (one second through two minutes) bounds a
+// plugin handshake; PluginsRestartCooldown (one second through one hour)
+// spaces restarts; PluginsMemLimit is empty or a GOMEMLIMIT size.
 package config

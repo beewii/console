@@ -56,6 +56,9 @@ jobs:
       - name: Enforce core dependencies
         run: make architecture
 
+      - name: Check generated plugin SDK code
+        run: make proto-check
+
       - name: Scan Go vulnerabilities
         id: vuln
         run: make vuln
@@ -70,7 +73,9 @@ jobs:
         run: make test
 
       - name: Build
-        run: make build-server
+        run: |
+          make build-server
+          make plugins
 
   integration:
     name: Integration

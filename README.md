@@ -1146,5 +1146,7 @@ section of the exception.
 - Section 13 of the AGPLv3 requires offering the corresponding source code to
   every user who interacts with the console over a network:
   `CONSOLE_SOURCE_URL` is that offer, linked from every page.
+- The container image carries `LICENSE.md` and `LICENSE-EXCEPTION` in
+  `/usr/share/doc/console/`.
 - Revisions committed before this change remain available under the MIT
   license they were committed with.

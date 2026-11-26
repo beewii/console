@@ -74,7 +74,8 @@ connection, never from the request, so a plugin reaches its own settings only.
 - Tenant IDs are lowercase UUIDs; secret keys match `^[a-z][a-z0-9_.-]{0,62}$`.
 - Configuration JSON and secret values are limited to 64 KiB; a configuration
   also once stored, as it reads back, so a document read can always be saved
-  again. A configuration jsonb cannot hold, such as one with `\u0000`, is
+  again. A configuration jsonb cannot hold, such as one with `\u0000`, an unpaired
+  surrogate escape or an out-of-range number, is
   `InvalidArgument`.
 - Secrets are sealed with AES-256-GCM under `CONSOLE_PLUGINS_SECRET_KEY`
   (standard base64 of 32 bytes), with the tenant, plugin and key as additional

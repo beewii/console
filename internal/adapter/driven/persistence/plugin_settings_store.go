@@ -189,6 +189,9 @@ func settingsError(action string, err error) error {
 		return fmt.Errorf("%s: %w", action, &domain.ValidationError{Field: "config", Message: "contains text jsonb cannot store, such as \\u0000"})
 	case pgCode(err, "22003"):
 		return fmt.Errorf("%s: %w", action, &domain.ValidationError{Field: "config", Message: "contains a number jsonb cannot store"})
+	case pgCode(err, "22P02"):
+		// Go accepts an unpaired surrogate escape that jsonb refuses.
+		return fmt.Errorf("%s: %w", action, &domain.ValidationError{Field: "config", Message: "contains text jsonb cannot parse, such as an unpaired surrogate"})
 	default:
 		return fmt.Errorf("%s: %w", action, err)
 	}

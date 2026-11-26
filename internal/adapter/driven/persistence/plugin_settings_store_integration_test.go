@@ -160,6 +160,9 @@ func TestPluginSettingsStoreIsolationSealingAndLifecycle(t *testing.T) {
 	if err := store.SaveConfig(ctx, tenantA, "example", `{"n": 1e200000}`); !errors.As(err, &invalid) {
 		t.Fatalf("a number out of jsonb range: %v", err)
 	}
+	if err := store.SaveConfig(ctx, tenantA, "example", `{"a": "\ud800"}`); !errors.As(err, &invalid) {
+		t.Fatalf("an unpaired surrogate: %v", err)
+	}
 	if err := store.SaveConfig(ctx, tenantA, "example", `{"greeting": "updated"}`); err != nil {
 		t.Fatal(err)
 	}

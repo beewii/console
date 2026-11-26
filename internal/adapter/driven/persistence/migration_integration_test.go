@@ -364,23 +364,19 @@ func TestPluginSettingsMigrationRunsUpDownUp(t *testing.T) {
 			t.Fatalf("after step %d: %d plugin tables, want %d", step, got, want)
 		}
 	}
-	var grantees []string
-	rows, err := owner.QueryContext(ctx, `SELECT DISTINCT grantee FROM information_schema.role_table_grants WHERE table_name IN ('plugin_configs','plugin_secrets') AND grantee <> current_user ORDER BY grantee`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rows.Next() {
-		var grantee string
-		if err := rows.Scan(&grantee); err != nil {
+	// Read the ACL itself, per table: it lists PUBLIC, which
+	// information_schema leaves out.
+	for _, table := range []string{"plugin_configs", "plugin_secrets"} {
+		var grants string
+		if err := owner.QueryRowContext(ctx, `SELECT coalesce(string_agg(grant_line, ',' ORDER BY grant_line), '') FROM (
+			SELECT DISTINCT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE r.rolname END || ':' || a.privilege_type AS grant_line
+			FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee
+			WHERE c.oid = $1::regclass AND a.grantee <> c.relowner) grants`, table).Scan(&grants); err != nil {
 			t.Fatal(err)
 		}
-		grantees = append(grantees, grantee)
-	}
-	if err := rows.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(grantees, ",") != "console_app" {
-		t.Fatalf("plugin tables granted to %v, want console_app only", grantees)
+		if grants != "console_app:DELETE,console_app:INSERT,console_app:SELECT,console_app:UPDATE" {
+			t.Fatalf("%s grants = %q, want SELECT, INSERT, UPDATE and DELETE to console_app only", table, grants)
+		}
 	}
 	var forced int
 	if err := owner.QueryRowContext(ctx, `SELECT count(*) FROM pg_class WHERE relname IN ('plugin_configs','plugin_secrets') AND relrowsecurity AND relforcerowsecurity`).Scan(&forced); err != nil || forced != 2 {

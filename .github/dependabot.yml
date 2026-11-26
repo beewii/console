@@ -2,13 +2,28 @@ version: 2
 
 updates:
   - package-ecosystem: gomod
-    directory: /
+    directories:
+      - /
+      - /pkg/pluginsdk
     schedule:
       interval: weekly
     labels:
       - dependencies
     open-pull-requests-limit: 10
     groups:
+      # The plugin SDK and the root must select the same plugin stack
+      # (scripts/check-pluginsdk.sh), so both directories move together. A
+      # generator bump changes the committed *.pb.go headers: run make proto
+      # on the pull request branch, or proto-check fails.
+      plugin-stack:
+        applies-to: version-updates
+        patterns:
+          - "github.com/hashicorp/go-plugin"
+          - "github.com/hashicorp/go-hclog"
+          - "google.golang.org/grpc"
+          - "google.golang.org/protobuf"
+          - "google.golang.org/grpc/cmd/protoc-gen-go-grpc"
+          - "github.com/bufbuild/buf"
       indirect-minor-and-patch:
         applies-to: version-updates
         update-types:
@@ -26,6 +41,12 @@ updates:
           - "github.com/spf13/cobra"
           - "github.com/axadrn/shadcn-templ/v2"
           - "golang.org/x/oauth2"
+          - "github.com/hashicorp/go-plugin"
+          - "github.com/hashicorp/go-hclog"
+          - "google.golang.org/grpc"
+          - "google.golang.org/protobuf"
+          - "google.golang.org/grpc/cmd/protoc-gen-go-grpc"
+          - "github.com/bufbuild/buf"
     ignore:
       - dependency-name: "github.com/a-h/templ"
         update-types: ["version-update:semver-major"]
@@ -44,6 +65,18 @@ updates:
       - dependency-name: "github.com/axadrn/shadcn-templ/v2"
         update-types: ["version-update:semver-major"]
       - dependency-name: "golang.org/x/oauth2"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "github.com/hashicorp/go-plugin"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "github.com/hashicorp/go-hclog"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "google.golang.org/grpc"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "google.golang.org/protobuf"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "google.golang.org/grpc/cmd/protoc-gen-go-grpc"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "github.com/bufbuild/buf"
         update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm

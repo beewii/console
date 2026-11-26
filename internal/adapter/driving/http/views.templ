@@ -3,6 +3,7 @@ package httpadapter
 import (
 	"github.com/axadrn/shadcn-templ/v2/components"
 	"github.com/axadrn/shadcn-templ/v2/components/button"
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
 )
 
 templ layout(title string) {
@@ -33,7 +34,7 @@ templ layout(title string) {
 // noticeCard is the frame of a page that only explains something. The notice
 // templates take message keys.
 templ noticeCard(heading, message string) {
-	<main id="main-content" class="flex min-h-svh items-center justify-center bg-surface px-4 py-10">
+	<main id="main-content" class="flex min-h-svh flex-col items-center justify-center bg-surface px-4 py-10">
 		<div class="w-full max-w-md rounded-2xl border bg-card p-6 shadow-md">
 			<h1 class="text-xl font-semibold">{ t(ctx, heading) }</h1>
 			<p class="mt-2 text-sm leading-6 text-muted-foreground">{ t(ctx, message) }</p>
@@ -41,6 +42,7 @@ templ noticeCard(heading, message string) {
 				{ children... }
 			</div>
 		</div>
+		@ui.SourceLink("mt-4")
 	</main>
 }
 

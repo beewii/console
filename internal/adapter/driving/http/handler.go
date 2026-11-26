@@ -18,6 +18,7 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/beewii/console/assets"
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 	"github.com/beewii/console/internal/i18n"
 )
@@ -40,7 +41,10 @@ type Options struct {
 
 	BaseURL string
 	// PrivacyNoticeURL is linked from the sign-in page when set.
-	PrivacyNoticeURL       string
+	PrivacyNoticeURL string
+	// SourceURL is the AGPLv3 section 13 source offer linked from every page;
+	// empty renders no link.
+	SourceURL              string
 	FormActionOrigins      []string
 	SessionTTL             time.Duration
 	AuthRequestTTL         time.Duration
@@ -78,6 +82,7 @@ type handler struct {
 	authOrigin            *url.URL
 	baseHostname          string
 	privacyNoticeURL      string
+	sourceURL             string
 	deletionRetention     time.Duration
 	sessionTTL            time.Duration
 	authRequestTTL        time.Duration
@@ -131,7 +136,7 @@ func NewHandler(options Options) http.Handler {
 	h := &handler{
 		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform, applications: options.Applications,
 		authOrigin:       authOrigin,
-		privacyNoticeURL: options.PrivacyNoticeURL, deletionRetention: options.DeletionRetention, baseHostname: baseHostname,
+		privacyNoticeURL: options.PrivacyNoticeURL, sourceURL: options.SourceURL, deletionRetention: options.DeletionRetention, baseHostname: baseHostname,
 		sessionTTL: options.SessionTTL, authRequestTTL: options.AuthRequestTTL, authHandoffTTL: options.AuthHandoffTTL,
 		secureCookies:         !options.Development,
 		consoleWrites:         options.TenantConsoleWrites,
@@ -394,7 +399,7 @@ func writeHealth(w http.ResponseWriter, status int, state string) {
 func (h *handler) render(w http.ResponseWriter, r *http.Request, status int, component templ.Component) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := component.Render(r.Context(), w); err != nil {
+	if err := component.Render(ui.WithSourceURL(r.Context(), h.sourceURL), w); err != nil {
 		h.logger.ErrorContext(r.Context(), "render response", "error", err)
 	}
 }

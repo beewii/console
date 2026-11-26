@@ -2,6 +2,7 @@
   "locale.name": "Español",
   "locale.label": "Idioma",
 
+  "layout.source_code": "Código fuente",
   "layout.skip_to_content": "Ir al contenido",
 
   "common.sign_out": "Cerrar sesión",

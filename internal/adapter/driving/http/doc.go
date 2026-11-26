@@ -122,6 +122,13 @@
 // the layout, which renders data-theme on the html element. The content security
 // policy refuses inline style attributes, so views use classes only.
 //
+// render places Options.SourceURL, the AGPLv3 section 13 source offer, in the
+// context of every template through ui.WithSourceURL, and ui.SourceLink renders
+// it in each shell header (shellHeader, HomeLayout), in entryCard and in
+// noticeCard rather than in layout: an HTMX fragment carries no layout, so a
+// link held there would disappear after a boosted navigation. Each document
+// and fragment therefore carries exactly one link; an empty URL renders none.
+//
 // The localize middleware sits in the common chain and resolves each request
 // language once: the console_locale cookie written by POST /locale, then
 // Accept-Language, then the configured default. It sets Content-Language and

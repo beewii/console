@@ -538,6 +538,7 @@ Important variables:
 | `CONSOLE_DEPLOYMENT_MODE` | `standalone` (`standalone` or `managed`) |
 | `CONSOLE_RESOURCE_OWNERSHIP` | empty; comma-separated `resource:local` or `resource:control_plane` overrides |
 | `CONSOLE_BASE_URL` | `http://localhost:8080` |
+| `CONSOLE_SOURCE_URL` | empty; development only, otherwise an absolute https URL of at most 2048 characters |
 | `CONSOLE_SESSION_TTL` | `336h` |
 | `CONSOLE_TENANT_CACHE_TTL` | `5s` (`0` disables, maximum `1m`) |
 | `CONSOLE_DEFAULT_LOCALE` | `en`; must name a catalog in `internal/i18n/locales` |
@@ -974,6 +975,15 @@ availability; retrying idempotent PUTs is safe.
 
 ## Upgrade and rollback boundary
 
+`CONSOLE_SOURCE_URL` is required outside development since the move to
+AGPL-3.0-only. Every command that loads the configuration (`serve`, `worker`,
+`migrate` and the others) fails validation without it. Set it to the public
+https location of the source code of the deployed build, including your own
+changes: every page links to it, as AGPLv3 section 13 requires. This change
+ships in the same release as the plugin SDK (`pkg/pluginsdk`), which
+`LICENSE-EXCEPTION` names. Before the release, check anonymously that the link
+on the sign-in page serves the source of the released revision.
+
 Migration `000006` is not compatible with old binaries. Stop replicas, back up
 the database, apply it with the owner URL, deploy the new server and worker,
 then verify every callback and hostname. The migration preserves accounts and
@@ -1114,3 +1124,27 @@ stop workers first. It preserves the event feed and resource data. The managed
 worker performs audit/publication, orphan-principal and terminal-delivery
 maintenance at startup and hourly. Review retention values for the deployment
 before first startup, and protect database backups containing signing secrets.
+
+## License
+
+The Console core is distributed under the [AGPL-3.0-only](LICENSE.md) license,
+with the additional permission granted by [LICENSE-EXCEPTION](LICENSE-EXCEPTION):
+a plugin may be distributed under any license when it
+
+1. runs as its own executable, outside the console;
+2. communicates with it only through the plugin SDK gRPC services and, for a
+   plugin that serves a user interface, the HTTP requests the host forwards
+   under the SDK contract;
+3. incorporates no source code of the core other than the SDK.
+
+The permission does not cover changes to the core, dynamic loading, direct
+database access, undocumented internal interfaces, or forks; see the LIMITS
+section of the exception.
+
+- The plugin SDK (`pkg/pluginsdk`) is distributed under the Apache License 2.0.
+- Bundled plugins under `plugins/` are part of the core and are AGPL-3.0-only.
+- Section 13 of the AGPLv3 requires offering the corresponding source code to
+  every user who interacts with the console over a network:
+  `CONSOLE_SOURCE_URL` is that offer, linked from every page.
+- Revisions committed before this change remain available under the MIT
+  license they were committed with.

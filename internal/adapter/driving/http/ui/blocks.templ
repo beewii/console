@@ -149,6 +149,15 @@ func signalWord(ctx context.Context, tone string) string {
 // submit button of one form, so it works without script; the current option
 // is pressed. current is system, light, or dark; returnTo is the page to come
 // back to.
+// SourceLink is the AGPLv3 section 13 source offer. It sits in each shell
+// header and entry or notice card rather than in the layout, because an HTMX
+// fragment carries no layout; an empty URL renders nothing.
+templ SourceLink(class string) {
+	if source := sourceURL(ctx); source != "" {
+		<a href={ templ.SafeURL(source) } rel="noopener" hx-boost="false" class={ "text-sm text-muted-foreground underline-offset-4 hover:underline focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", class }>{ t(ctx, "layout.source_code") }</a>
+	}
+}
+
 templ ThemeSwitch(current, returnTo string) {
 	<form method="post" action="/theme" hx-boost="false" class="flex items-center justify-between gap-2 px-2 py-1.5">
 		<span id="theme-switch-label" class="text-sm text-muted-foreground">{ t(ctx, "theme.label") }</span>

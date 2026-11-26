@@ -21,6 +21,8 @@ import (
 
 const Prefix = "CONSOLE_"
 
+const maxSourceURLLength = 2048
+
 type Environment string
 
 const (
@@ -68,6 +70,8 @@ type Config struct {
 	DefaultLocale  string        `env:"DEFAULT_LOCALE" envDefault:"en"`
 	// PrivacyNoticeURL is shown at sign-in and in every email when set.
 	PrivacyNoticeURL string `env:"PRIVACY_NOTICE_URL"`
+	// SourceURL is the AGPLv3 section 13 source offer linked from every page.
+	SourceURL string `env:"SOURCE_URL" envDefault:""`
 
 	AuthGitHubClientID               string        `env:"AUTH_GITHUB_CLIENT_ID"`
 	AuthGitHubClientSecret           string        `env:"AUTH_GITHUB_CLIENT_SECRET"`
@@ -296,6 +300,7 @@ func (c Config) Validate() error {
 			errs = append(errs, errors.New("privacy notice URL must be an absolute https URL without credentials"))
 		}
 	}
+	errs = append(errs, validateSourceURL(c.SourceURL, c.Environment)...)
 
 	baseURL, err := url.Parse(c.BaseURL)
 	if err != nil || !baseURL.IsAbs() || baseURL.Host == "" {
@@ -696,4 +701,22 @@ func validateCredentialPair(name, clientID, clientSecret string) []error {
 		return nil
 	}
 	return []error{fmt.Errorf("%s client ID and client secret must be configured together", name)}
+}
+
+func validateSourceURL(value string, environment Environment) []error {
+	if value == "" {
+		if environment != Development {
+			return []error{errors.New("source URL is required outside development")}
+		}
+		return nil
+	}
+	if len(value) > maxSourceURLLength {
+		return []error{fmt.Errorf("source URL must be at most %d characters", maxSourceURLLength)}
+	}
+	// A bare trailing "#" parses to an empty Fragment, so the raw value is checked.
+	source, err := url.Parse(value)
+	if err != nil || strings.TrimSpace(value) != value || !source.IsAbs() || source.Scheme != "https" || source.Hostname() == "" || source.User != nil || strings.Contains(value, "#") {
+		return []error{errors.New("source URL must be an absolute https URL without credentials or fragment")}
+	}
+	return nil
 }

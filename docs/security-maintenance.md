@@ -8,6 +8,9 @@ owner must verify deployment controls against the real environment.
 - Set `CONSOLE_ENVIRONMENT=production`, use an HTTPS shared public
   `CONSOLE_BASE_URL`, and set `sslmode=verify-full` on migration, data-plane,
   provisioning, and webhook PostgreSQL URLs. Startup requires four distinct usernames.
+- Set `CONSOLE_SOURCE_URL` to the public HTTPS location of the source code of
+  the deployed build, local changes included (AGPLv3 section 13). Startup
+  requires it outside development.
 - Create `console`, `console_app`, and `console_provisioner` before migration
   `000004`. Runtime roles stay `NOBYPASSRLS`; public traffic never uses the
   migration owner. Create the non-superuser `console_webhook` with CONNECT and

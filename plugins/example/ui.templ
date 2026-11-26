@@ -39,7 +39,9 @@ templ document(state pageState) {
 templ fragment(state pageState) {
 	<title>{ t(ctx, "plugin.example.title") }</title>
 	<a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-2 focus:outline-offset-2 focus:outline-ring">{ t(ctx, "layout.skip_to_content") }</a>
-	<div class="min-h-svh bg-surface">
+	// hx-history="false": htmx keeps no snapshot of the tenant's settings, so
+	// Back always asks the host, which checks manage_plugins again.
+	<div class="min-h-svh bg-surface" hx-history="false">
 		<main id="main-content" class="mx-auto w-full max-w-3xl px-4 py-10 sm:px-8 sm:py-14">
 			// A full load: the console head, which this document does not
 			// carry, comes back with its own scripts.

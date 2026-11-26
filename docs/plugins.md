@@ -133,6 +133,11 @@ origin, or with an escaped dot segment, is a 502; such an HTMX header is
 dropped. A plugin response cut off midway aborts the client connection, and
 a whole exchange with a plugin, body included, lasts at most 30 seconds.
 
+A page that shows tenant settings sets `hx-history="false"` on an element of
+its body, as the example does: htmx then keeps no snapshot of it in local
+storage, so going back always reaches the host, which checks the permission
+again.
+
 The host Content Security Policy applies unchanged: scripts, styles, images
 and fonts from the host origin only (`/assets` or the plugin base path), no
 inline script or style, and `frame-ancestors 'none'`, so plugin pages are

@@ -36,7 +36,8 @@
 //
 // UITarget restarts a dead plugin on demand, at most once per restart
 // cooldown counted from its previous start attempt, under a per-plugin
-// restart lock. Start runs once and stops launching when its context is done;
+// restart lock. The request that starts a restart cannot cancel it, since the
+// others wait on it and the cooldown is spent. Start runs once and stops launching when its context is done;
 // when it fails after launching plugins, it stops them first.
 // Shutdown stops every plugin concurrently, without waiting for a restart in
 // progress, and refuses later starts and restarts.

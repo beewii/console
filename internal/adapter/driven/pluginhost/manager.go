@@ -209,7 +209,10 @@ func (m *Manager) UITarget(ctx context.Context, name string) (Target, error) {
 		logger.WarnContext(ctx, "plugin not restarted", "plugin", name, "error", err)
 		return Target{}, ErrUnavailable
 	}
-	restarted, err := m.launch(ctx, found)
+	// The restart serves every request waiting on loaded.restart and has used
+	// up the cooldown, so the request that started it must not cancel it; the
+	// start timeout still bounds it.
+	restarted, err := m.launch(context.WithoutCancel(ctx), found)
 	if err != nil {
 		logger.WarnContext(ctx, "plugin not restarted", "plugin", name, "error", err)
 		return Target{}, ErrUnavailable

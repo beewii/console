@@ -44,7 +44,8 @@ modes, and Linux alone kills a plugin when the host dies.
    attempt, successful or not. Other requests for that plugin wait for the
    restart, up to twice the start timeout per attempt; when the cooldown is
    shorter than that, a failed attempt can be followed by another one they
-   also wait for.
+   also wait for. A restart completes even when the request that started it
+   goes away.
 7. On shutdown the host stops every plugin after the HTTP servers have drained
    and before the database pools close. On Linux the kernel also kills a plugin
    when the host dies.
@@ -55,10 +56,11 @@ change to `pluginv1` increments it. The SDK is tagged `pkg/pluginsdk/vX.Y.Z`.
 
 ## Environment and limits
 
-A plugin never inherits the host environment, so it never sees the database
-URLs or keys. It receives only go-plugin's own variables,
+A plugin never inherits the host environment: the database URLs and keys are
+not handed to it. It receives only go-plugin's own variables,
 `CONSOLE_PLUGIN_LOG_LEVEL` and, when `CONSOLE_PLUGINS_MEM_LIMIT` is set,
-`GOMEMLIMIT`.
+`GOMEMLIMIT`. This limits what the host gives a plugin, not what it can reach:
+see the trust model.
 
 `pluginsdk.Serve` points `slog.Default` at stderr in the format go-plugin
 forwards, so plugin log records reach the host log at their level.
@@ -76,9 +78,13 @@ no plugin.
 
 ## Trust model
 
-A plugin runs with the privileges of the console and is trusted with the
-data of every tenant; the host isolates plugins from one another. Only the
-operator may write to the plugins directory.
+A plugin runs under the account of the console, unsandboxed, and is trusted
+with the data of every tenant: it can read what that account can read,
+including the environment of the console process. Install only plugins you
+would trust as code running as that account. The host authenticates the gRPC
+connection (mutual TLS) and binds each Host service call to the plugin that
+makes it; the processes are not isolated from one another. Only the operator
+may write to the plugins directory.
 
 ## Build, name and install
 

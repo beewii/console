@@ -6,6 +6,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/beewii/console/pkg/pluginsdk"
 )
 
 // buildPlugins builds the example plugin and the UI fixture into one
@@ -182,6 +187,56 @@ func TestManagerKeepsTheCooldownForACancelledRequest(t *testing.T) {
 	}
 	if _, err := manager.UITarget(t.Context(), "ui-plugin"); err != nil {
 		t.Fatalf("a cancelled request used up the cooldown: %v", err)
+	}
+}
+
+// The request that starts a restart may go away during the handshake: the
+// restart still completes for the requests waiting on it.
+func TestManagerFinishesARestartWhoseRequestIsCancelled(t *testing.T) {
+	manager, logs := startManager(t, buildPlugins(t), time.Second)
+	oldPID := killPlugin(t, manager, "ui-plugin")
+	time.Sleep(time.Second)
+	first, cancel := context.WithCancel(t.Context())
+	var started sync.WaitGroup
+	started.Go(func() { _, _ = manager.UITarget(first, "ui-plugin") })
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	target, err := manager.UITarget(t.Context(), "ui-plugin")
+	started.Wait()
+	if err != nil || target.Port == 0 {
+		t.Fatalf("waiting request = %+v, %v\n%s", target, err, logs)
+	}
+	if currentPID(manager, "ui-plugin") == oldPID {
+		t.Fatal("plugin was not restarted")
+	}
+}
+
+func TestManagerTargetReachesThePluginUIWithItsTokenOnly(t *testing.T) {
+	manager, _ := startManager(t, buildPlugins(t), time.Second)
+	target, err := manager.UITarget(t.Context(), "ui-plugin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := fmt.Sprintf("http://127.0.0.1:%d/settings", target.Port)
+	for token, want := range map[string]int{"": http.StatusForbidden, "wrong": http.StatusForbidden, target.Token: http.StatusOK} {
+		request, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+		if token != "" {
+			request.Header.Set(pluginsdk.HeaderToken, token)
+		}
+		request.Header.Set(pluginsdk.HeaderTenantID, "tenant-1")
+		request.Header.Set(pluginsdk.HeaderBasePath, "/plugins/ui-plugin/")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if response.StatusCode != want {
+			t.Fatalf("token %q: status %d, want %d", token, response.StatusCode, want)
+		}
+		if want == http.StatusOK && string(body) != "ui-plugin /settings tenant=tenant-1 base=/plugins/ui-plugin/" {
+			t.Fatalf("body = %q", body)
+		}
 	}
 }
 

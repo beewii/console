@@ -121,7 +121,9 @@
 // cache headers of the response (plugin pages are no-store), skips 1xx
 // responses, and confines Location and the HTMX navigation headers under the
 // base path. Unknown or headless plugins are 404, unavailable ones 503,
-// failures 502, rendered as notice pages or fragments.
+// failures 502, rendered as notice pages or fragments. assets/app/console.js
+// swaps an HTML notice that answers a boosted navigation with a 4xx or 5xx
+// status, which htmx would otherwise leave unswapped.
 //
 // When Options.Teams is set, /o/{organizationSlug}/teams routes require the
 // manage_teams organization permission. Team and team-membership writes follow

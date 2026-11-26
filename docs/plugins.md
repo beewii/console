@@ -144,7 +144,12 @@ follows `Request.Theme` on the `html` element like the host layout.
 
 An unknown plugin, or one without pages, is a 404; a plugin that is not
 running and cannot restart yet is a 503; a plugin that fails to answer is a
-502. Each is rendered as a host page or fragment.
+502. Each is rendered as a host page or fragment, which a boosted navigation
+swaps like a page.
+
+A plugin page carries its own document head, without the console's scripts:
+a link from a plugin page back into the console sets `hx-boost="false"`, so
+the console reloads with its own head.
 
 ## Control-plane invariant
 

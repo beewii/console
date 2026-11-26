@@ -157,6 +157,9 @@ func TestPluginSettingsStoreIsolationSealingAndLifecycle(t *testing.T) {
 	if err := store.SaveConfig(ctx, tenantA, "example", `{"a": "\u0000"}`); !errors.As(err, &invalid) {
 		t.Fatalf("a NUL escape jsonb refuses: %v", err)
 	}
+	if err := store.SaveConfig(ctx, tenantA, "example", `{"n": 1e200000}`); !errors.As(err, &invalid) {
+		t.Fatalf("a number out of jsonb range: %v", err)
+	}
 	if err := store.SaveConfig(ctx, tenantA, "example", `{"greeting": "updated"}`); err != nil {
 		t.Fatal(err)
 	}

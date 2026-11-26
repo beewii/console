@@ -56,6 +56,7 @@
 // (one second through one hour). Expiry alone never authorizes a purge.
 // SourceURL is the AGPLv3 section 13 source offer. It may be empty only in
 // development; otherwise it must be an absolute https URL of at most 2048
-// characters, without credentials, fragment or surrounding whitespace.
+// characters, without credentials, fragment, out-of-range port or surrounding
+// whitespace.
 // Validation errors never echo the value.
 package config

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -715,8 +716,18 @@ func validateSourceURL(value string, environment Environment) []error {
 	}
 	// A bare trailing "#" parses to an empty Fragment, so the raw value is checked.
 	source, err := url.Parse(value)
-	if err != nil || strings.TrimSpace(value) != value || !source.IsAbs() || source.Scheme != "https" || source.Hostname() == "" || source.User != nil || strings.Contains(value, "#") {
+	if err != nil || strings.TrimSpace(value) != value || !source.IsAbs() || source.Scheme != "https" || source.Hostname() == "" || source.User != nil || strings.Contains(value, "#") || !validPort(source.Port()) {
 		return []error{errors.New("source URL must be an absolute https URL without credentials or fragment")}
 	}
 	return nil
+}
+
+// validPort accepts no port or one from 1 to 65535: url.Parse only checks
+// that a port is made of digits.
+func validPort(port string) bool {
+	if port == "" {
+		return true
+	}
+	number, err := strconv.Atoi(port)
+	return err == nil && number >= 1 && number <= 65535
 }

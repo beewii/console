@@ -407,7 +407,7 @@ func TestAdminPluginsPage(t *testing.T) {
 		body := response.Body.String()
 		for _, want := range []string{
 			"Example plugin", "Reference plugin bundled with the console",
-			`href="/plugins/example/"`, "Open Example plugin",
+			`href="/plugins/example/" hx-boost="false"`, "Open Example plugin",
 			"&lt;b&gt;Third&lt;/b&gt; party", "Exports rows.", "No pages", "Version 2.0.0",
 			`href="/admin/plugins" data-slot="sidebar-menu-button" data-sidebar="menu-button" data-size="default" data-active`,
 		} {

@@ -147,9 +147,10 @@ running and cannot restart yet is a 503; a plugin that fails to answer is a
 502. Each is rendered as a host page or fragment, which a boosted navigation
 swaps like a page.
 
-A plugin page carries its own document head, without the console's scripts:
-a link from a plugin page back into the console sets `hx-boost="false"`, so
-the console reloads with its own head.
+A plugin page carries its own document head, without the console's scripts,
+and a plugin may load its own assets there: the Plugins list opens a plugin
+with a full navigation, and a link from a plugin page back into the console
+sets `hx-boost="false"`, so each side loads with its own head.
 
 ## Control-plane invariant
 

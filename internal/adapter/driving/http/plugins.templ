@@ -21,7 +21,7 @@ templ adminPluginsMain(plugins []pluginRow) {
 						</div>
 					</div>
 					if plugin.HasUI {
-						<a href={ templ.SafeURL("/plugins/" + plugin.Name + "/") } class="text-sm font-medium underline underline-offset-4 focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{ t(ctx, "plugins.open", plugin.Title) }</a>
+						<a href={ templ.SafeURL("/plugins/" + plugin.Name + "/") } hx-boost="false" class="text-sm font-medium underline underline-offset-4 focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{ t(ctx, "plugins.open", plugin.Title) }</a>
 					} else {
 						<span class="text-sm text-muted-foreground">{ t(ctx, "plugins.no_ui") }</span>
 					}

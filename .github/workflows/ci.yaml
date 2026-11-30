@@ -113,7 +113,6 @@ jobs:
         with:
           repository: beewii/app-covenant
           ref: c2296d73736f30b612cb2c3963cb50be16cda113
-          ssh-key: ${{ secrets.APP_COVENANT_SSH_KEY }}
           persist-credentials: false
           path: .tmp/app-covenant
 

@@ -5,12 +5,12 @@ executable that `serve` starts as a child process and talks to over gRPC
 through [hashicorp/go-plugin](https://github.com/hashicorp/go-plugin). Plugins
 build against the plugin SDK, `github.com/beewii/console/pkg/pluginsdk`, a
 separate Apache-2.0 module described in
-[its README](../pkg/pluginsdk/README.md); the gRPC contract is
-[`pluginv1/plugin.proto`](../pkg/pluginsdk/pluginv1/plugin.proto).
+[its README](../../pkg/pluginsdk/README.md); the gRPC contract is
+[`pluginv1/plugin.proto`](../../pkg/pluginsdk/pluginv1/plugin.proto).
 
 ## License
 
-The core is AGPL-3.0-only. [LICENSE-EXCEPTION](../LICENSE-EXCEPTION) lets a
+The core is AGPL-3.0-only. [LICENSE-EXCEPTION](../../LICENSE-EXCEPTION) lets a
 plugin use any license when it:
 
 1. runs in a process separate from the console;

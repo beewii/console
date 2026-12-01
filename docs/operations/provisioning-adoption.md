@@ -112,7 +112,7 @@ registered resources require their own traversal. This is not a database backup:
 it excludes principal IDs, inferred provider links, sessions, authentication
 tokens, audit history, webhook configuration and signing secrets. Keep normal
 backup and restoration procedures. Identity declarations use the
-[explicit identity semantics](authentication.md#explicit-provisioned-identities);
+[explicit identity semantics](../reference/authentication.md#explicit-provisioned-identities);
 an omitted identity must not be invented from a contact email.
 
 ## Managed to standalone

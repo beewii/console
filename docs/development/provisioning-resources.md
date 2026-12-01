@@ -39,11 +39,11 @@ configuration for each resource. Locally owned resources remain readable but
 reject provisioning mutations with `409 resource_owned_locally`. The opposite
 gate applies to public-console mutations. Event types include retained local
 facts, provisioning created/updated facts, leaf deletion and parent lifecycle types.
-Changing ownership does not erase history. See [adoption](provisioning-adoption.md)
+Changing ownership does not erase history. See [adoption](../operations/provisioning-adoption.md)
 for stable UUIDs, the export format, coordinated restarts and DELETE semantics.
 Domains, organization memberships, team memberships and empty teams support
 immediate DELETE. Tenants,
-organizations and members use [scheduled deletion](resource-lifecycle.md),
+organizations and members use [scheduled deletion](../operations/resource-lifecycle.md),
 advertised in the full manifest's `lifecycle` object. There is no generic delete
 callback in the typed resource registry; product cleanup is a transactional SQL
 hook installed by product migrations.

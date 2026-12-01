@@ -118,7 +118,7 @@ tenant bootstrap requires all five participating resource families to be local.
 The authentication service's `Standalone` dependency follows this local
 administration decision, allowing a verified platform administrator to sign in
 without a tenant account. It never grants implicit tenant access. See
-[Adoption](provisioning-adoption.md) for the coordinated restart procedure.
+[Adoption](../operations/provisioning-adoption.md) for the coordinated restart procedure.
 
 Managed deployments use separate OIDC clients, secrets, and audiences for the
 application and control plane. User sessions never authorize provisioning;
@@ -286,4 +286,4 @@ accounts of the same principal survive. Tenant purge removes scoped auth request
 handoffs and tenant-host sessions, and clears base-origin active selections. Member
 purge preserves shared principals; existing orphan retention handles those no
 longer linked anywhere and without a platform role. See
-[Resource lifecycle](resource-lifecycle.md) for cache and in-flight boundaries.
+[Resource lifecycle](../operations/resource-lifecycle.md) for cache and in-flight boundaries.

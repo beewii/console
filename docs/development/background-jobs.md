@@ -228,7 +228,7 @@ runs the concrete webhook loop with `console_webhook`, a fourth database
 identity. The loops have separate connections and coordinated cancellation.
 When subscriptions are locally owned, startup refuses residual subscriptions;
 stop every server and worker and use `provision detach --discard-webhooks`
-before returning to local ownership. See [adoption](provisioning-adoption.md). It consumes the safe publication
+before returning to local ownership. See [adoption](../operations/provisioning-adoption.md). It consumes the safe publication
 prefix instead of changing every business write. One immutable CloudEvent per
 subscription is copied to `webhook_deliveries` with an atomic enqueue checkpoint.
 One pending row per subscription bounds the queue; terminal rows have retention.
@@ -245,7 +245,7 @@ flight. Suspension pauses future claims without discarding the checkpoint.
 The managed worker also runs journal/publication, orphan-principal and terminal
 delivery retention at startup and hourly through a restricted database function.
 It never needs owner credentials when automatic migrations are disabled.
-See [managed webhooks](../README.md#managed-webhooks) for the wire profile,
+See [managed webhooks](../reference/webhooks.md) for the wire profile,
 retry bounds, configuration, observability and coordinated key rotation.
 
 ## Authentication replay retention
@@ -266,7 +266,7 @@ transactions, and requires both expiry and a recorded export acknowledgement.
 It starts immediately and polls every `CONSOLE_PURGE_POLL_INTERVAL` (1m). Errors
 leave that scope queued and do not roll back other successful scopes. The shared
 worker lifecycle cancels email, webhook and purge loops together. See
-[Resource lifecycle](resource-lifecycle.md) for permissions, retry, observability
+[Resource lifecycle](../operations/resource-lifecycle.md) for permissions, retry, observability
 and product hooks. No generic job framework is introduced.
 
 ## History retention
@@ -275,4 +275,4 @@ The audit and publication retention runs at startup and hourly in every mode, th
 the same webhook database identity and `maintain_webhook_history`. The webhook worker
 does it when a control plane owns webhooks, and `retentionWorker` otherwise. A failure is
 logged and retried a minute later. See
-[Change journal maintenance](security-maintenance.md#change-journal-maintenance).
+[Change journal maintenance](../operations/security-maintenance.md#change-journal-maintenance).

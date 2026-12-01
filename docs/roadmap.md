@@ -11,7 +11,7 @@ bindings of D6.
 
 One reviewable change per slice. Every slice follows [AGENTS.md](../AGENTS.md):
 numbered up/down migration pairs, every middleware active on new routes, full
-document and HTMX fragment tests, README and `doc.go` updated with any
+document and HTMX fragment tests, documentation and `doc.go` updated with any
 structural change, and `make verify`.
 
 ## Starting point (2026-10-19)
@@ -40,8 +40,7 @@ structural change, and `make verify`.
   (`../app-covenant/contract/extensions/service-binding.md`): the provider's
   endpoint on the tenant host, the audience its tokens carry, and a status.
   Bindings are enabled by configuration (`CONSOLE_APP_<ID>_BINDINGS`), never
-  carry a credential and grant no right. See [Gateway](gateway.md) and its
-  [implementation plan](implement_gateway.md).
+  carry a credential and grant no right.
 
 ## Slice 0: product identity (0.5 day)
 
@@ -322,8 +321,8 @@ Outcome: the two shells of the design "BeeWii Console - UX des deux shells"
 
 ## Slice 8: interface language across applications
 
-Status: implemented on branch `feat/member-locale`. The plan and its
-synchronization model are in [Interface language](locale.md) (its slice 3).
+Status: implemented on branch `feat/member-locale`. The synchronization model is
+described in [Applications](operations/applications.md#interface-language).
 
 - `users.locale` (migration `000020_user_locale`) is the person's choice,
   chosen in the console (`POST /locale` while signed in) or adopted from an
@@ -337,10 +336,8 @@ synchronization model are in [Interface language](locale.md) (its slice 3).
 
 ## Slice 9: tenant record
 
-Status: step 1 of [Tenant record, contacts and owners](tenants.md), implemented on
-branch `feat/tenant-corrections`. It replaces the first version of this slice, which
-wrote the first owner's address blind. The inventory it comes from is in
-[Tenant feature](upgrade.md).
+Status: implemented on branch `feat/tenant-corrections`. It replaces the first
+version of this slice, which wrote the first owner's address blind.
 
 - Outcome: each tenant has a reference and a record both shells can correct, at
   `/platform/tenants/{id}/edit` and `/admin/settings` (permission `manage_tenant`).
@@ -362,8 +359,7 @@ wrote the first owner's address blind. The inventory it comes from is in
 
 ## Slice 10: tenant contacts
 
-Status: step 2 of [Tenant record, contacts and owners](tenants.md), implemented on
-branch `feat/tenant-corrections`.
+Status: implemented on branch `feat/tenant-corrections`.
 
 - Outcome: the operator sees and corrects a tenant's contacts and recovers a tenant
   with no owner, and the customer is told. A tenant owner manages contacts in
@@ -380,8 +376,7 @@ branch `feat/tenant-corrections`.
 
 ## Slice 10b: tenant follow-up
 
-Status: step 3 of [Tenant record, contacts and owners](tenants.md), implemented on
-branch `feat/tenant-corrections`.
+Status: implemented on branch `feat/tenant-corrections`.
 
 - Outcome: the operator judges a tenant's adoption without seeing its members, in the
   tenant list and on a Follow-up tab. The Contacts tab adds each contact's sign-in dates.
@@ -390,8 +385,7 @@ branch `feat/tenant-corrections`.
 
 ## Slice 10c: tenant journeys
 
-Status: step 4 of [Tenant record, contacts and owners](tenants.md), implemented on
-branch `feat/tenant-corrections`.
+Status: implemented on branch `feat/tenant-corrections`.
 
 - Outcome: no dead end at creation or when changing an owner. No migration.
 - Creation goes through server-rendered steps: identity, first owner and contacts,
@@ -405,9 +399,8 @@ branch `feat/tenant-corrections`.
 
 ## Slice 11: standalone offboarding
 
-Status: implemented. Slice 11 of [Tenant feature](upgrade.md), with the cancellation it
-gave to slice 15. The procedure is in
-[Resource lifecycle](resource-lifecycle.md#offboarding-a-local-tenant).
+Status: implemented, with the cancellation it gave to slice 15. The procedure is in
+[Resource lifecycle](operations/resource-lifecycle.md#offboarding-a-local-tenant).
 
 - Outcome: a tenant is deleted without SQL, with proof, and a mistake can be undone until
   the purge.
@@ -421,13 +414,25 @@ gave to slice 15. The procedure is in
 - Check: schedule, cancel, reactivate; schedule again, export, confirm an older file
   (refused) then the right one, see the purge and read its receipt.
 
+## Next slices
+
+Not started. Effort is an order of magnitude, to confirm when each slice is scoped.
+
+| Slice | Content | Outcome | Days |
+|---|---|---|---|
+| 12 Application erasure | Erasure propagated to applications at the end of a contract (GDPR Art. 17, 19 and 28.3.g) | End of contract reaches the applications | to estimate |
+| 13 Customer information | Self-service per-tenant export for the owner through a job, a per-tenant privacy notice URL, platform acts visible to the customer | Self-service export | to estimate |
+| 14 Per-application activation | No activation, no write; deactivation suspends. Opt-in for new tenants, existing ones stay active. Not billing | Data only goes to the applications in use | 3-4 |
+| 15 Explained suspension | Closed list of reasons (`contract_end`, `security`, `customer_request`, `non_compliance`), owners notified, the host stays 404 for anonymous visitors | Customer informed | 1.5 |
+| 16 Addresses | Add, remove and choose the primary domain on the platform, domains read-only in `/admin/settings`, slug change with a preview of hostnames and quarantined former slugs | Domains and slug can be changed | 4-5 |
+
 ## Deviations from repository rules (to document when implemented)
 
 1. The console reads the application list dynamically (`CONSOLE_APP_<ID>_*`);
    every field keeps a default and a validation rule. Documented in
-   `README.md` and `internal/config/doc.go` (slice 1).
+   [Configuration](operations/configuration.md) and `internal/config/doc.go` (slice 1).
 2. The provisioner role also runs outbound sync and observation. Documented
-   in `README.md` and `internal/cli/doc.go` (slice 2).
+   in [Applications](operations/applications.md) and `internal/cli/doc.go` (slice 2).
 3. `app_tenant_sync`, `app_sync_cursors` and the observation tables carry no
    RLS, like `tenants`, because they hold identifiers and codes only.
    Documented in migration `000018_app_sync` and

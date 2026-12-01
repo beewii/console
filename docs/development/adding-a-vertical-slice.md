@@ -109,7 +109,7 @@ provisioning adapter or another core context. Keep examples in tests, not in the
 production code. Participate in the shared lifecycle write barrier and
 reject writes to deleted owners through `persistence.RequireLiveResource`.
 Provide product export coverage and the migration-owned transactional purge hook
-as described in [Resource lifecycle](resource-lifecycle.md).
+as described in [Resource lifecycle](../operations/resource-lifecycle.md).
 
 ## 5. Verify the slice
 

@@ -1,0 +1,103 @@
+# Console shells
+
+The interface follows the design "BeeWii Console - UX des deux shells" on the
+BeeWii design system (`assets/css/beewii.css`, self-hosted fonts in
+`assets/fonts/`). The theme follows the operating system's light or dark
+setting until the viewer chooses Light or Dark in the account menu or under
+the sign-in card. `POST /theme` stores the choice in the per-browser
+`console_theme` cookie (not account data, no session needed), and the layout
+renders it as `data-theme` on the html element, so the first paint already has
+the chosen colors. The content security policy refuses inline style attributes, so the
+pages use classes only.
+
+The interface and the access email are available in English, French, and
+Spanish. Each request resolves its language once, in this order: on a page
+that requires a session, the signed-in account's locale (`users.locale`); then
+the `console_locale` cookie set by the language switch next to the theme
+switch (`POST /locale`), the `Accept-Language` header, then
+`CONSOLE_DEFAULT_LOCALE`. A stored account tag the console does not offer,
+such as `pt-BR`, is kept and served in the closest supported language (`en-GB`
+renders English, `es-419` Spanish), or in `CONSOLE_DEFAULT_LOCALE` when none
+is close; the cookie and `Accept-Language` apply only to an account without a
+stored locale. `POST /locale` always sets the cookie;
+while signed in it also stores the choice on the account
+(`SetOwnLocale`: an `account.updated` audit record and a `member.updated.v1`
+event in the same transaction, nothing on the same value), whatever the
+ownership of the member family, so every App Covenant `0.1.0-draft.3`
+application follows it. Signed out, it stays cookie only.
+Responses carry `Content-Language` and `Vary: Accept-Language, Cookie`. The
+access email uses `CONSOLE_DEFAULT_LOCALE`. Logs, the CLI, and the
+provisioning API stay in English. Templates and handlers reference stable
+message keys, never literal copy. English (`internal/i18n/locales/en.json`)
+is the source catalog; to add a language, copy it to
+`internal/i18n/locales/<tag>.json`, named after the canonical BCP 47 tag, and
+translate every value. It is discovered, offered in the switch, and
+negotiated without code changes; tests fail on a missing or unused key or a
+changed formatting verb.
+
+The user shell runs on tenant hosts and calls the tenant a workspace:
+
+| Route | Who | Page |
+|---|---|---|
+| `/` | everyone | home: launcher, what the role should handle, the viewer's access |
+| `/admin` | tenant owner | overview: figures, queue, owners, recent activity |
+| `/admin/accounts`, `/admin/accounts/{userID}` | tenant owner | people (filters, bulk actions), person (access, sign-in, resend access email, suspension with impact) |
+| `/admin/accounts/new` | tenant owner | Add people: addresses, access, review, per-person result |
+| `/admin/organizations`, `/admin/organizations/{slug}/members` | tenant owner | organizations with composition; one organization, join as owner |
+| `/admin/access` | tenant owner | people by organizations matrix |
+| `/admin/audit` | tenant owner | activity in sentences, filtered by kind and person |
+| `/admin/applications` | tenant owner | applications and their settings links per organization |
+| `/admin/settings` | tenant owner | the tenant's record: edit its name, legal name, country and registration number; read its reference, address and domains; manage contacts |
+| `/o/{slug}/overview`, `/members`, `/members/{userID}`, `/members/new`, `/teams`, `/activity` | organization owner or admin | organization pages; add member by exact address |
+| `/account/access`, `/account` | everyone | why each organization and application is open; profile |
+| `/search?q=` | everyone | people the viewer manages, for the Ctrl K dialog |
+
+The administrator shell runs on the base host under `/platform` with the
+`admin:platform` permission in standalone mode: Operations (`/platform`),
+Tenants (`/platform/tenants`, with views and search), a tenant page with tabs,
+the record form (`/platform/tenants/{id}/edit`), Create tenant
+(`/platform/tenants/new`), and Applications. Creation goes through server-rendered
+steps: identity, with a live address check and a slug suggested from the name; first
+owner and up to three contacts; address; review. Values travel between steps in POST
+bodies and nothing is stored before the last one, which writes everything in one
+transaction. Suspending a tenant requires typing its slug, and suspending a domain its
+hostname. Both shells are sidebar layouts collapsible with Ctrl B; Ctrl K opens search.
+
+An owner hands a tenant over in two steps. They appoint another owner from that person's
+page, then remove their own role from their own page, which offers this only while
+another active owner exists and returns them to `/`. The last-owner guard in the store
+still decides. A tenant owner appoints an organization's owner from
+`/admin/organizations/{slug}/members`.
+
+The access email of an account that never signed in can be sent again from the person
+page or, for a contact, from the tenant's Contacts tab. A resend is not written to the
+tenant audit, whose account events are published to the applications as member
+changes.
+
+A tenant's contacts are every owner and each account designated under a closed list of
+functions (`administrative`, `technical`, `security`, `privacy`). The Contacts tab,
+`/platform/tenants/{id}/contacts`, is the one platform page that names people; each
+opening is recorded with the read, and an act on any other account answers 404. From it
+the administrator adds a contact or an owner, which recovers a tenant with none, changes
+functions, suspends a contact except the last active owner, and resends the access
+email. They correct an address only until that person signs in. Replacing someone who
+has signed in takes adding an owner and suspending the old one. Their own address is
+refused. These forms follow the `member` resource. Each act enters the tenant journal
+under `urn:console:actor:platform`, and owners who have signed in receive a notice with
+no detail. A tenant owner manages contacts in `/admin/settings`, and changes another
+person's name and address on their page, never their own; a new address removes that
+person's access until they sign in with it.
+
+Each tenant has a record, whichever path created it: a generated, immutable
+reference such as `BW-2026-00042`, the name, and optional legal name, country,
+registration number and external reference. Both shells edit it, except that the
+external reference belongs to the operator and the tenant owner never sees it. Only
+a new name reaches applications; the rest stays in the console, so editing it moves
+neither the ETag nor the change feed. Lists and search find a tenant by its
+reference. The tenant owner reads the platform's acts in `/admin/audit` under
+`urn:console:actor:platform`, including the tenant's creation. The tenant page shows
+whether owners can reach the tenant as a state (`active`, `never_signed_in`,
+`no_active_owner`), which migration `000023_tenant_record` reads one tenant at a
+time, never who they are. A tenant whose owners never came and have no access
+email on its way needs attention, even once that email's record has reached its
+retention.

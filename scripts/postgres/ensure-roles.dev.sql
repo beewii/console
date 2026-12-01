@@ -1,7 +1,7 @@
 -- DEVELOPMENT ONLY. This script sets well-known passwords that are published in
 -- this repository, and it resets them on every run. Never run it against a
 -- shared or production cluster: create runtime roles there yourself before
--- applying migrations 000004 and 000011. See the deployment section of README.md.
+-- applying migrations 000004 and 000011. See docs/operations/deployment.md.
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'console_app') THEN

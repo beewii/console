@@ -103,7 +103,18 @@ A very small tenant makes a count and a last sign-in easier to tie to one person
 that in mind for the balancing test.
 
 A contact is a member, so an account created for one reaches every declared application
-(Art. 28.2 and 28.4 for third parties). A role address such as `dpo@` goes too.
+(Art. 28.2 and 28.4 for third parties). A role address such as `dpo@` goes too,
+and skews the activation rate.
+
+Other accepted risks, open to challenge:
+
+- **Adding by address is not fully blind.** Adding an address, reading the tab and
+  withdrawing the designation reveals the name, role and sign-ins of any account.
+  Only the journal and the notification deter it.
+- **Adding a suspended account as owner reactivates it**, including someone the
+  customer had removed. The act is recorded and notified.
+- **Recovering a tenant with no owner cannot notify anyone.** Only the journal
+  remains.
 
 ## Plugin settings
 
@@ -127,7 +138,7 @@ Include these files and any control-plane copies in the deployment's existing
 data inventory and deletion procedure. Store them in an access-controlled
 directory, transfer through an authenticated encrypted channel, and remove them
 when reconciliation is complete. The checksum detects incomplete/corrupt output;
-it is not an authenticity signature. See [adoption](provisioning-adoption.md).
+it is not an authenticity signature. See [adoption](../operations/provisioning-adoption.md).
 
 `provision export --tenant <id>` is the end-of-contract export of one tenant. It adds the
 record, the designated contacts and the tenant's journal, with actor member IDs and
@@ -256,4 +267,4 @@ Deleted accounts retain contact and declared identity data during the configured
 retention interval. Purged audit actors become `urn:console:actor:erased`; shared
 principals follow existing orphan retention. Exports, logs and backups remain
 separate copies with separately configured expiry. These are implementation
-behaviors, not a claim of compliance. See [Resource lifecycle](resource-lifecycle.md).
+behaviors, not a claim of compliance. See [Resource lifecycle](../operations/resource-lifecycle.md).

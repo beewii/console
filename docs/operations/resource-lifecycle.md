@@ -139,7 +139,7 @@ fact makes applications read it again.
 
 - The proof covers the console only. Applications receive a suspension and keep their
   data, so erasure at the end of a contract is not complete while applications hold
-  that tenant's data. See slice 12 in [Tenant feature](upgrade.md).
+  that tenant's data. See slice 12 in the [Roadmap](../roadmap.md#next-slices).
 - The console does not notify the customer.
 - Forcing a purge past an application that refuses the tenant still takes SQL, see
   below.

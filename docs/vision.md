@@ -74,7 +74,7 @@ it already has. On restart the console catches up from its own change feed.
   have signed in receive a notice with no detail. An administrator also schedules a
   tenant's deletion and cancels it until the purge, and only an operator who holds the
   export can make it irreversible
-  ([Resource lifecycle](resource-lifecycle.md#offboarding-a-local-tenant)). The support reads
+  ([Resource lifecycle](operations/resource-lifecycle.md#offboarding-a-local-tenant)). The support reads
   (`CONSOLE_APP_<ID>_SUPPORT_READS`) are still read by the core but no longer
   rendered; they are kept for a future support mode under its own control.
 

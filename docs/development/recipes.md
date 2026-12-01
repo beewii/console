@@ -7,7 +7,7 @@ choose according to its users, risk, and operating model.
 
 Sign-in, sessions, and identity mapping are already decided: the console
 supports direct GitHub, Google, and generic OpenID Connect providers, described
-in [Authentication](authentication.md). What is left open:
+in [Authentication](../reference/authentication.md). What is left open:
 
 1. The managed control plane may assert an explicit `(issuer, subject)` on a
    member, or leave verified-email matching as the default. Document who may
@@ -44,7 +44,7 @@ organization entry. Extend that model deliberately:
 4. Add custom-domain ownership proof before customer self-service; storing a
    domain alone does not prove control.
 5. Configure export, suspension and deletion retention through the
-   [resource lifecycle](resource-lifecycle.md). Product adapters must participate
+   [resource lifecycle](../operations/resource-lifecycle.md). Product adapters must participate
    in the write barrier, export their descendants and supply transactional cleanup
    through the migration-owned purge hook before parent deletion is enabled.
 

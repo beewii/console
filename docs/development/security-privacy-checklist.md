@@ -106,7 +106,7 @@ A contact is a member, so an account created for one reaches every declared appl
 (Art. 28.2 and 28.4 for third parties). A role address such as `dpo@` goes too,
 and skews the activation rate.
 
-Other accepted risks, open to challenge:
+Other accepted risks:
 
 - **Adding by address is not fully blind.** Adding an address, reading the tab and
   withdrawing the designation reveals the name, role and sign-ins of any account.
@@ -250,7 +250,7 @@ document rotation, destination ownership and operational access.
 - [ ] A DPIA is assessed when processing may present a high risk.
 - [ ] Abuse, cross-tenant access, log leakage, and incomplete deletion scenarios
       have explicit tests or controls.
-- [ ] Compatibility-tenant upgrades, tenant suspension, organization suspension,
+- [ ] Tenant suspension, organization suspension,
       account suspension, and the non-reversible provisioning boundary have
       release and incident procedures.
 - [ ] Open legal questions have an owner and block release when they materially

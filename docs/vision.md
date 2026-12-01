@@ -6,8 +6,7 @@ organizations, teams, members and rights. Every application implementing
 App Covenant then receives that configuration. Xolo is the first such
 application. Any service that serves the contract can be declared next to it.
 
-This page states the intent that every change must respect. The work planned to
-get there is in [Roadmap](roadmap.md).
+This page states the intent that every change must respect.
 
 ## Out of band, not a gateway
 
@@ -75,8 +74,8 @@ it already has. On restart the console catches up from its own change feed.
   tenant's deletion and cancels it until the purge, and only an operator who holds the
   export can make it irreversible
   ([Resource lifecycle](operations/resource-lifecycle.md#offboarding-a-local-tenant)). The support reads
-  (`CONSOLE_APP_<ID>_SUPPORT_READS`) are still read by the core but no longer
-  rendered; they are kept for a future support mode under its own control.
+  (`CONSOLE_APP_<ID>_SUPPORT_READS`) are read by the core but no page renders
+  them.
 
 ## Invariants
 
@@ -97,13 +96,12 @@ it already has. On restart the console catches up from its own change feed.
 - A transient failure is retried with backoff. A rejected write is recorded on
   the tenant, and the next full pass retries it.
 
-## How this fits the existing console
+## Foundations
 
-The console already owns the tenancy model, row-level security, the audit
-trail, the change publication feed, the resource lifecycle and authentication
-through direct OAuth/OIDC providers. The control plane builds on these. The
-change feed that drives outbound provisioning already exists, and every remote
-write derives from the console's own state.
+The control plane rests on the console's tenancy model, row-level security,
+audit trail, change publication feed, resource lifecycle and authentication
+through direct OAuth/OIDC providers. The change feed drives outbound
+provisioning, and every remote write derives from the console's own state.
 
 The console also serves App Covenant itself. In `standalone` mode it owns its
 tenancy writes and administers them in its own pages. In `managed` mode a
@@ -118,8 +116,7 @@ receives from above, it propagates below.
 - No identity provider management. The console does not create passwords or
   register OIDC clients in an identity provider. Each application signs its
   users in itself.
-- No demo stack in this repository. The out-of-band demo with chat-demo,
-  Xolo and Dex lives in `../demo/console-demo`.
+- No demo stack in this repository.
 - No billing, payment, or display of spend.
 - No impersonation of a user inside an application.
 - No editing of an application's business settings from the console beyond

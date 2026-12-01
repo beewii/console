@@ -43,8 +43,7 @@ endpoint or automatic coordination between independently configured processes.
 
 ## Standalone to managed
 
-1. Apply migration `000015_leaf_resource_deletion` and deploy the new binary.
-   Keep ownership local, enable the provisioning listener with its dedicated
+1. Keep ownership local, enable the provisioning listener with its dedicated
    database role and mTLS allowlist, and verify the full manifest reports local
    ownership. Reads work and external mutations are rejected.
 2. Capture `/v1/events/cursor` before traversing the seven resource collections,
@@ -121,7 +120,7 @@ an omitted identity must not be invented from a contact email.
    operator and sign in with that principal before detachment. The command
    checks a recorded platform administrator, not current provider availability;
    the operator must verify that provider access will survive the transition.
-2. Stop every server, worker and operator writer, including old replicas.
+2. Stop every server, worker and operator writer.
    Reconcile desired state and preserve any delivery diagnostics needed for
    operations. An already transmitted webhook cannot be recalled.
 3. With `CONSOLE_DATABASE_MIGRATION_URL` set to the owner connection, run:

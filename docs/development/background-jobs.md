@@ -267,7 +267,7 @@ It starts immediately and polls every `CONSOLE_PURGE_POLL_INTERVAL` (1m). Errors
 leave that scope queued and do not roll back other successful scopes. The shared
 worker lifecycle cancels email, webhook and purge loops together. See
 [Resource lifecycle](../operations/resource-lifecycle.md) for permissions, retry, observability
-and product hooks. No generic job framework is introduced.
+and product hooks. There is no generic job framework.
 
 ## History retention
 

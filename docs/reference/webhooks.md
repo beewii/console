@@ -34,9 +34,9 @@ there are no filters or subscription deletion endpoint.
 
 Run `console worker` as a separate process. In every mode it processes access
 emails using `CONSOLE_DATABASE_URL`, including mail queued before adoption, and applies
-`CHANGE_AUDIT_RETENTION` and `CHANGE_PUBLICATION_RETENTION` hourly. **Its first start after
-upgrading a standalone deployment deletes, for good, what is older than these two
-periods: set them first.**
+`CHANGE_AUDIT_RETENTION` and `CHANGE_PUBLICATION_RETENTION` at startup and hourly. **It
+deletes, for good, what is older than these two periods: set them before the first
+start.**
 When `webhook_subscription` is owned by `control_plane`, it also runs webhook
 delivery using `CONSOLE_WEBHOOK_DATABASE_URL`. Locally owned webhooks require an
 empty subscription store; detach explicitly before restarting that worker.
@@ -112,14 +112,11 @@ Each attempt logs subscription/event IDs, attempt, fixed result code, duration,
 queue age and event age. Aggregate successful `event_age_ms` values for a p95
 latency measure; polling interval alone is not an end-to-end SLA under backlog,
 retries or slow receivers. The status endpoint exposes lag even when no delivery
-succeeds. No metrics dependency or generic job engine is introduced.
+succeeds.
 
 ## Migration and maintenance
 
-Apply migration `000011_webhooks` before deploying this server and worker.
-In production, run migrations separately, set `CONSOLE_DATABASE_AUTO_MIGRATE=false`
-and keep owner credentials out of runtime processes.
-Its rollback destroys subscriptions, secrets, queue rows and checkpoints;
+Rolling back migration `000011_webhooks` destroys subscriptions, secrets, queue rows and checkpoints;
 stop workers first. It preserves the event feed and resource data. The managed
 worker performs audit/publication, orphan-principal and terminal-delivery
 maintenance at startup and hourly. Review retention values for the deployment

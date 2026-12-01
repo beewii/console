@@ -34,10 +34,10 @@
 // read it and refresh its safe horizon, but cannot insert into it directly.
 // refresh_change_horizon runs in a short read-committed transaction and uses a
 // nonblocking exclusive advisory lock against shared writer locks. Readers must
-// bound publication queries by that horizon. Historical audit is not replayed.
+// bound publication queries by that horizon.
 // Operator-only prune_change_history removes expired audit and a settled
 // publication prefix; its retained floor bounds event cursors, even when empty.
-// Rollout stops old writers; rollback discards URI audit and all publication.
+// Rolling back 000009 discards URI audit and all publication.
 // ChangeStore refreshes the horizon in a separate committed transaction, then
 // reads the floor, horizon and rows in one read-only repeatable-read snapshot.
 // AppSyncStore reads whole-tenant snapshots, teams included, under the

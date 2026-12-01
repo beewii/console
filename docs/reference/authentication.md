@@ -196,17 +196,12 @@ Verified-email attachment skips explicitly declared accounts and skips a tenant
 where the principal already has an account. Changing an IdP email therefore
 cannot silently acquire another account in the same tenant.
 
-Migration `000012_provisioned_identities` adds declared identities, permits
-email-less principals, and enforces `(tenant_id, principal_id)` uniqueness.
-It refuses existing duplicate bindings; choose the correct account and detach
-the others through an operator-controlled procedure before retrying migration.
-It grants the provisioner only execution of a narrow identity creation function,
+Principals may have no email, and `(tenant_id, principal_id)` is unique. The
+provisioner may only execute a narrow identity creation function,
 not unrestricted writes to principals or external identities. The public role
 cannot call that function. Identity creation, linking and audit commit together.
 
-Stop provisioning and sign-ins while applying the migration and replacing all
-replicas. Older writers and email-attachment code do not enforce these rules.
-Rollback refuses any principal still lacking a verified email; resolve or remove
+Rolling back migration `000012_provisioned_identities` refuses any principal still lacking a verified email; resolve or remove
 such principals first through an operator-controlled procedure. Never invent
 an email to bypass that check. Once possible, rollback drops declared identity
 metadata and the uniqueness index while retaining existing principal links.
@@ -260,23 +255,11 @@ Both worker modes purge expired guards at startup and hourly. The webhook
 worker can execute only the bounded purge function, not read replay rows.
 An unavailable worker delays deletion without allowing replay.
 
-Apply migration `000013_backchannel_logout`, then deploy all server and worker
-replicas with sign-ins paused before enabling the IdP's back-channel URI.
-Existing sessions survive the upgrade. Older binaries do not serialize session
-creation with logout, so mixed replicas cannot guarantee revocation. For
-rollback, disable provider delivery, stop sign-ins/workers, replace all binaries
-and roll back the migration. Rollback discards replay guards and logout
+To roll back migration `000013_backchannel_logout`, disable provider delivery,
+stop sign-ins and workers, then roll back. Rollback discards replay guards and logout
 watermarks, preserving sessions and accounts; it removes the new guarantees.
 When re-enabling after rollback/reapply, wait for the five-minute token lifetime
 plus one-minute skew window before accepting logout traffic.
-
-## Rollout compatibility
-
-Deploy replicas running this flow together, or briefly stop new sign-ins while
-replacing them. The former `POST /oidc/continue` endpoint now returns
-`405 Method Not Allowed`, so its removed intermediate form cannot complete on a
-new replica. Provider callbacks, cookies, stored payloads, and configuration
-are unchanged.
 
 ## Resource deletion
 

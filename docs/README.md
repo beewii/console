@@ -1,8 +1,7 @@
 # Documentation
 
 Start with [Vision](vision.md): it states the intent, invariants and non-goals
-every change respects. [Roadmap](roadmap.md) lists the implemented and planned
-slices.
+every change respects.
 
 ## Concepts
 
@@ -23,7 +22,7 @@ For people who deploy and run the console.
   production rules.
 - [Applications](operations/applications.md): declaring applications,
   launcher, outbound provisioning and observation.
-- [Upgrading](operations/upgrading.md): rollout requirements of each migration.
+- [Upgrading](operations/upgrading.md): upgrade procedure and the source URL requirement.
 - [Security maintenance](operations/security-maintenance.md): release gates,
   incident response, journal and webhook maintenance.
 - [Resource lifecycle](operations/resource-lifecycle.md): scheduled deletion,

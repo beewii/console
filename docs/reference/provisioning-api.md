@@ -4,9 +4,10 @@ The provisioning API is the mTLS JSON control plane of the console. It serves th
 
 ## Contract
 
-The common provisioning contract and independent harness now live in
+The common provisioning contract and independent harness live in
 [App Covenant](https://github.com/beewii/app-covenant), a public repository in
-the Beewii organization. The local sibling directory is `../app-covenant`.
+the Beewii organization. The contract tests expect a checkout next to this
+repository, `../app-covenant`, unless `COVENANT_DIR` names another one.
 Its `0.1.0-draft.3` contract remains a draft; supported capabilities are verified
 by the applicable conformance profile.
 
@@ -22,7 +23,7 @@ The application provides the full discovery profile at
 event types and role/permission catalogues shared with authorization.
 The default manifest stays compatible with the strict common draft. Product
 adapters can register typed PUT/GET/list resources from the composition root;
-migration `000014_resource_publication` lets their writes publish through the
+their writes publish through the
 existing transactional audit, feed and webhooks without importing tenancy into
 the product core. The example resource exists only in tests. See
 [Provisioning discovery and resource extensions](../development/provisioning-resources.md)
@@ -30,9 +31,8 @@ for the profile, registration contract, migration and rollback boundaries.
 The application supports per-resource ownership, authenticated reads before
 adoption,
 `provision export --output <new-file>` and an explicit webhook detachment
-command. Adoption preserves existing UUIDs and the database. Migration
-`000015_leaf_resource_deletion` permits conditional deletion of domains and
-organization memberships, preserving the last-owner guard and atomic facts.
+command. Adoption preserves existing UUIDs and the database. Domains and
+organization memberships support conditional deletion, preserving the last-owner guard and atomic facts.
 See [Adopting and detaching an instance](../operations/provisioning-adoption.md) for the
 maintenance procedure, export format and remaining scope boundaries.
 
@@ -40,23 +40,22 @@ maintenance procedure, export format and remaining scope boundaries.
 
 Resource lifecycle supports scheduled DELETE for tenants, organizations and
 members, read-only `deleted` representations, an explicit version-bound export acknowledgement,
-and atomic worker purge after retention. Migration `000016_resource_lifecycle`
-requires a coordinated rollout. The worker uses narrow maintenance functions
+and atomic worker purge after retention. The worker uses narrow maintenance functions
 without runtime table DELETE grants. Product cleanup runs in the same transaction;
 failure preserves the scope for retry. See [Resource lifecycle](../operations/resource-lifecycle.md)
 for routes, defaults, product hooks, terminal events and backup limitations.
 
-Migration `000027_tenant_offboarding` lets the public role schedule and cancel a tenant's
-deletion through two narrow functions. It still cannot confirm an export or purge. Those
+The public role schedules and cancels a tenant's deletion through two narrow
+functions. It cannot confirm an export or purge. Those
 steps are `provision export --tenant <id> --output <new-file>`, which writes the
 end-of-contract file with the record, contacts and journal, and
 `provision confirm-export --tenant <id> --export <file>`, which refuses a file that is
 modified or was exported before this deletion. `provision purges` prints the receipts,
 which leave with audit retention, so save them elsewhere. Applications keep their data
 after a purge: they only receive the suspension.
-Migration `000017_teams` adds teams and team memberships under forced RLS; a
+Teams and team memberships are under forced RLS; a
 pending organization or member deletion freezes them, and purges remove them
-with their parent. Its down migration refuses to run while teams exist.
+with their parent. The down migration of `000017_teams` refuses to run while teams exist.
 
 ## Read capabilities
 
@@ -78,8 +77,7 @@ the independent runner covers only the `provisioning` profile.
 
 ## Change journal
 
-The change journal uses migration `000009_change_journal` and requires
-PostgreSQL 18.
+The change journal requires PostgreSQL 18.
 Each effective PUT appends one created/updated fact; identical normalized PUTs
 append none. Resource, audit and publication commit or roll back together.
 The audit records the authenticated URI SAN and selected request ID. The CLI
@@ -95,8 +93,7 @@ Restricted database triggers publish facts from `tenancy_events` and
 contain only resource keys, resulting ETags, event IDs/types, sequence, request
 ID and timestamp. Internal `account.*` facts map to contract `member.*.v1`
 types. Runtime roles cannot write publication directly; the provisioner and dedicated
-webhook worker can read it. Historical audit rows are preserved but are not backfilled as
-new changes or assigned reconstructed ETags.
+webhook worker can read it.
 
 A shared sequence and nonblocking horizon protect replay from transactions
 that commit out of order. `refresh_change_horizon()` must run in a short,
@@ -107,8 +104,7 @@ The event reader releases the horizon lock before opening a read-only,
 repeatable-read transaction for the floor, horizon and publication page. A
 concurrent retention purge cannot produce a successful page with missing facts.
 
-Stop old writers before applying migration 000009 and starting the new binary.
-Its down migration destroys publication history and URI-attributed audit facts.
+The down migration of `000009_change_journal` destroys publication history and URI-attributed audit facts.
 The managed webhook worker performs retention; standalone deployments schedule
 owner maintenance. See
 [change journal maintenance](../operations/security-maintenance.md#change-journal-maintenance).
@@ -241,11 +237,10 @@ returns `400 invalid_cursor`; an expired recognized token returns
 `410 cursor_expired`. Start a fresh traversal after expiration. Pages are not
 one snapshot; use the change feed to reconcile writes during traversal.
 
-Migration `000008_provisioning_reads` preserves account timestamps during
-identity attachment and initializes a cursor key accessible only to the
-provisioning role and migration owner. Apply migrations before running the new
-binary. Replicas sharing the database can resume each other's cursors across
-restarts. A rollback removes the key and invalidates existing cursors; a cloned
+Identity attachment preserves account timestamps. List cursors are signed with
+a key accessible only to the provisioning role and migration owner. Replicas sharing the database can resume each other's cursors across
+restarts. Rolling back `000008_provisioning_reads` removes the key and
+invalidates existing cursors; a cloned
 independent instance must receive a different key. Cursor keys and response
 bodies must stay out of logs. GET responses use `Cache-Control: no-store`.
 
@@ -269,8 +264,7 @@ deliveries by `(source, id)`, not by resource key: multiple facts about the same
 resource remain distinct. GET the resource's current representation when
 processing a fact; replaying an old event must not overwrite newer state.
 
-Migration `000010_change_feed_identity` persists the CloudEvents source as a
-UUID URN, independent of hostnames and identical on replicas sharing the
+The CloudEvents source is a persistent UUID URN, independent of hostnames and identical on replicas sharing the
 database. Event cursors are signed with the persistent cursor key and bound to
 this feed identity. They are distinct from list cursors and independent of page
 size. They have no renewable wall-clock deadline: the durable retention floor
@@ -295,12 +289,9 @@ Full reconstruction belongs to the consumer:
    generation and its deduplication state. Capture a fresh `C0` and restart all
    collections; retaining an old partial generation can retain stale resources.
 
-No snapshot endpoint or server-side console cache is needed. Existing resources
-without publication history are recovered by enumeration. Configure publication
-retention longer than the required offline recovery and reconstruction windows.
-Apply migration 000010 before starting the new binary, and stop older writers
-before enabling conditional clients: old binaries ignore `If-Match`. Rolling
-back 000010 preserves journal rows but reapplying it changes the feed identity
+No snapshot endpoint or server-side console cache is needed. Configure
+publication retention longer than the required offline recovery and
+reconstruction windows. Rolling back `000010_change_feed_identity` preserves journal rows but reapplying it changes the feed identity
 and invalidates old event cursors. An independent database clone must receive
 both a new feed UUID and a new cursor signing key before accepting traffic;
 replicas and ordinary restarts retain both.
@@ -336,9 +327,7 @@ cannot satisfy the guard.
 Provisioning and console mutations share transaction-scoped PostgreSQL advisory
 locks keyed by tenant or organization. Counts and writes run in the same
 read-committed transaction after acquiring the lock, so concurrent removals of
-different owners cannot both succeed, even across replicas. The change needs
-no schema migration. During rollout, suspend owner-changing writes until all
-replicas run this version; older binaries do not participate in these locks.
+different owners cannot both succeed, even across replicas.
 
 ## Members and identities
 
@@ -354,9 +343,6 @@ remain usable. The member keeps its ID, roles and memberships. The replacement
 must sign in with a verified matching email before access is restored. Identical
 normalized retries preserve the link and ETag. See
 [Authentication](authentication.md) for session and owner semantics.
-This requires no migration. Pause email-changing provisioning writes until all
-replicas run the fix. It prevents new stale bindings but cannot infer historical
-reassignments: review previously changed accounts separately.
 
 Member provisioning supports the optional field
 `"identity":{"issuer":"https://issuer.example/","subject":"subject"}`.
@@ -369,9 +355,7 @@ Conflicts return `409 identity_conflict` for another principal already linked
 to the account, or `409 principal_conflict` for a second account in one tenant.
 No account or identity state is committed on failure.
 
-Apply migration `000012_provisioned_identities` with provisioning and sign-ins
-paused, then replace all replicas before resuming. It rejects duplicate legacy
-principal bindings within a tenant. Rollback requires resolving principals
+Rolling back `000012_provisioned_identities` requires resolving principals
 without verified emails, then discards declared identity metadata. See
 [Authentication](authentication.md#explicit-provisioned-identities) for
 trust, validation, email fallback, conflicts and rollback semantics. This is an
@@ -383,8 +367,6 @@ covers only the `provisioning` profile.
 Authentication implements OIDC back-channel logout on
 `POST /oidc/backchannel-logout` at the base origin, with principal-wide session
 and handoff revocation, strict signed-token validation, durable replay guards
-and worker purge. Migration `000013_backchannel_logout` is required. Deploy all
-replicas before activating provider delivery; see
+and worker purge; see
 [authentication](authentication.md#oidc-back-channel-logout) for registration,
-the five-minute token profile, concurrency guarantees and rollback. The legacy
-tenant-identity fallback is removed from production authentication.
+the five-minute token profile, concurrency guarantees and rollback.

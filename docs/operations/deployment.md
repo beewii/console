@@ -26,17 +26,11 @@ The database role names are fixed:
 - `console_webhook` runs managed delivery and is `NOBYPASSRLS`, without access
   to accounts, sessions or public application data.
 
-The migration history starts with this repository. Migrations `000004` to
-`000017` name the `console*` roles directly; no database was ever migrated
-with the template's earlier role names, so no upgrade migration exists for
-them. A database created from the template must be recreated.
-
-Roles are a deployment prerequisite, not a migration step. Migration `000004`
-aborts when any of the three roles is missing, so create them and their
-credentials before running migrations, in every environment including a fresh
-install. The migration grants minimum table/function privileges; it does not
-create credentials. Migration `000011` additionally requires the fourth role;
-create it with CONNECT on the database and USAGE on public before upgrading.
+Roles are a deployment prerequisite, not a migration step. Migrations abort
+when a role is missing, so create all four roles and their credentials before
+running migrations, in every environment including a fresh install; give
+`console_webhook` CONNECT on the database and USAGE on public. Migrations grant
+minimum table/function privileges; they do not create credentials.
 Production configuration requires four distinct PostgreSQL usernames and
 `sslmode=verify-full` on all four URLs. Principal account resolution uses hardened,
 fixed-search-path functions that are not executable by `PUBLIC`.

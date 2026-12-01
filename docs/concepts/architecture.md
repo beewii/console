@@ -195,21 +195,6 @@ Contacts tab, when the console owns members. A notice with no detail tells owner
 have signed in about each act of the operator; a tenant with no such owner only has
 its journal.
 
-## Migration boundary
-
-Migration 000006 preserves tenant accounts, consolidates existing identity
-links by normalized email and `(issuer, subject)`, and aborts on contradictory
-email mappings. Old sessions, pending requests, and handoffs are deleted because
-their tenant-scoped format cannot be upgraded to hostname binding safely.
-
-Migration 000007 repairs the global identity UUID default and gives the
-data-plane worker the outbox deletion privilege required by the documented
-retention lifecycle.
-
-Rollback of 000006 is destructive for new sessions, platform audit, and outbox
-history. Schedule a maintenance window and stop old replicas before applying
-it. Old and new binaries must not share the schema.
-
 ## Privacy consequence
 
 The global principal creates intentional cross-tenant correlation and the

@@ -54,14 +54,14 @@ organization and membership independently.
 
 ## Email and jobs
 
-Mailpit is available in the development stack. The application itself sends
-nothing, so there is no mailer adapter to reuse. Add one with the first product
-slice that must send a message.
+The console sends access emails and tenant notices through its SMTP adapter
+and the `worker` outbox; Mailpit receives them in the development stack. Reuse
+that adapter for a new message rather than adding a mailer.
 
-Add a worker only when the first durable business effect must be deferred. Then
-choose its engine in the application: keep PostgreSQL as the source of truth
-with an outbox when task creation must be atomic with a business transaction,
-and do not add a generic jobs API to the console.
+Defer a new durable effect only when it must not run in the request. Choose its
+engine in the application: keep PostgreSQL as the source of truth with an
+outbox when task creation must be atomic with a business transaction, and do
+not add a generic jobs API to the console.
 
 See [Compose background jobs](background-jobs.md) for Asynq and PostgreSQL
 recipes, idempotency, incident recovery, and the worker lifecycle.
@@ -94,4 +94,4 @@ Before adding a platform:
 6. connect alerts and service objectives to a clear human action.
 
 OpenTelemetry becomes useful when several processes or services must be
-correlated. It is not a requirement for the first feature.
+correlated.

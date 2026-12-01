@@ -142,13 +142,12 @@ new workers or retention settings. Product facts appear in the tenant audit
 and use its existing retention policy. Each product must declare every action
 it publishes in its resource descriptor and test this consistency.
 
-Apply migration 000014 before deploying product writers that supply explicit
-metadata. The console's built-in SQL remains compatible with older binaries.
-Before rolling back, stop product writes and deploy a binary that no longer
-publishes those resources. The down migration removes the audit key/version
-columns and restores the built-in publisher. It preserves the audit text,
-publication history, sequence, cursor identity and product data. Reapplying
-cannot reconstruct removed audit metadata; already published event keys remain.
+Before rolling back migration 000014, stop product writes and deploy a binary
+that no longer publishes those resources. The down migration removes the audit
+key/version columns and restores the built-in publisher. It preserves the audit
+text, publication history, sequence, cursor identity and product data.
+Reapplying cannot reconstruct removed audit metadata; already published event
+keys remain.
 
 ## Verification
 

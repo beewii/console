@@ -2,11 +2,7 @@
 
 Resource lifecycle supports scheduled deletion for tenants, organizations and
 members. Domains, organization memberships, team memberships and empty teams
-retain their immediate leaf DELETE.
-Apply migration
-`000016_resource_lifecycle` with all servers, workers and operator writers stopped;
-older binaries do not participate in the lifecycle write barrier. Restart the
-whole fleet together. The browser offers one parent deletion, of a local tenant, see
+retain their immediate leaf DELETE. The browser offers one parent deletion, of a local tenant, see
 [Offboarding a local tenant](#offboarding-a-local-tenant). Organizations and members
 have no such form.
 
@@ -139,7 +135,7 @@ fact makes applications read it again.
 
 - The proof covers the console only. Applications receive a suspension and keep their
   data, so erasure at the end of a contract is not complete while applications hold
-  that tenant's data. See slice 12 in the [Roadmap](../roadmap.md#next-slices).
+  that tenant's data.
 - The console does not notify the customer.
 - Forcing a purge past an application that refuses the tenant still takes SQL, see
   below.

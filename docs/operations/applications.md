@@ -31,9 +31,7 @@ their sign-in dates, a follow-up tab, provisioning per application, and platform
 activity. The follow-up tab and the tenant list count active, suspended and
 never-signed-in accounts and organizations, and show the last sign-in, naming nobody.
 No page names another member or an organization, or shows quotas or content. The core
-still reads
-`CONSOLE_APP_<ID>_SUPPORT_READS` for a future support mode, but no page
-renders them.
+reads `CONSOLE_APP_<ID>_SUPPORT_READS`, but no page renders them.
 
 ## Launcher
 

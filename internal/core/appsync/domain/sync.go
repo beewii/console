@@ -22,7 +22,7 @@ var (
 )
 
 // Statuses sent to applications. A deleted resource is sent as suspended:
-// the console never removes anything from an application (decision D1).
+// the console never removes anything from an application.
 const (
 	ResourceActive    = "active"
 	ResourceSuspended = "suspended"
@@ -173,7 +173,7 @@ type Hosts struct {
 // tenant's host is suspended before its purge can erase the hostnames sent,
 // so a purged UUID provisioned again under another slug finds its old host
 // suspended. Every previous hostname is suspended. Identities are never sent: members are
-// linked by verified email (decision D5). A member's locale is sent only to an
+// linked by verified email. A member's locale is sent only to an
 // application whose contract carries it (App.MemberLocale).
 //
 // After the domains comes one service binding per provider app calls, keyed by

@@ -33,8 +33,7 @@ invariants.
 ## Status
 
 The console is in active development, before 1.0. It targets the App Covenant
-`0.1.0-draft.3` contract, which is still a draft. Implemented and planned
-slices are in the [Roadmap](docs/roadmap.md).
+`0.1.0-draft.3` contract, which is still a draft.
 
 ## Quick start
 

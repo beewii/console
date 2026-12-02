@@ -94,12 +94,21 @@ func TestHomeIsTheLauncherOnTheBaseHost(t *testing.T) {
 		t.Errorf("launcher asked with %v", args)
 	}
 
-	// The tenant cannot be named: the page still renders, without launcher.
-	auth.tenantsErr = errors.New("database down")
-	rec = request(t, handler, http.MethodGet, "http://app.localhost:8080/", nil, session())
-	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "database down") {
-		t.Fatalf("unnamed tenant status=%d", rec.Code)
+	// The tenant cannot be named, because the read failed or the list no
+	// longer holds it: the page renders without launcher and says the
+	// applications are unavailable, not that none is declared.
+	unnamed := func(name string) {
+		t.Helper()
+		rec := request(t, handler, http.MethodGet, "http://app.localhost:8080/", nil, session())
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || strings.Contains(body, "database down") || strings.Contains(body, "demo.chat.example.com") || strings.Contains(body, "This deployment has no application to open.") || !strings.Contains(body, "Applications are unavailable right now.") {
+			t.Fatalf("%s: status=%d body=%s", name, rec.Code, body)
+		}
 	}
+	auth.tenants = auth.tenants[:1]
+	unnamed("tenant missing from the list")
+	auth.tenantsErr = errors.New("database down")
+	unnamed("failed read")
 }
 
 func TestLauncherSettingsOnlyForTenantOwners(t *testing.T) {

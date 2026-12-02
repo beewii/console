@@ -13,7 +13,8 @@ type homeState struct {
 	FirstName string
 	Apps      []appsyncdomain.Launch
 	// AppsDeclared is false when the deployment declares no application, as
-	// opposed to a tenant whose applications could not be read.
+	// opposed to a tenant whose applications could not be read. A tenant the
+	// base host could not name counts as unread: its launcher has no slug.
 	AppsDeclared bool
 	AppsUnread   bool
 	Attention    []ui.Signal
@@ -49,7 +50,7 @@ func (h *handler) home(w http.ResponseWriter, r *http.Request) {
 		h.renderHome(w, r, http.StatusForbidden, shell, homeNoOrganization())
 		return
 	}
-	state := homeState{FirstName: firstName(identity.DisplayName), Organizations: len(accesses), AppsDeclared: h.applications != nil && tenant.Slug != ""}
+	state := homeState{FirstName: firstName(identity.DisplayName), Organizations: len(accesses), AppsDeclared: h.applications != nil}
 	if state.AppsDeclared {
 		state.Apps = h.launches(r, "")
 		state.AppsUnread = state.Apps == nil

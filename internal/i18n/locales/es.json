@@ -174,7 +174,7 @@
   "home.welcome_name": "Bienvenido de nuevo, %s",
   "home.lead": "Abra una aplicación. Cada una se inicia en una pestaña nueva.",
   "home.apps.none.title": "Aún no hay aplicaciones",
-  "home.apps.none.description": "Este despliegue no declara ninguna aplicación.",
+  "home.apps.none.description": "Este despliegue no tiene ninguna aplicación que abrir.",
   "home.apps.unavailable": "Las aplicaciones no están disponibles ahora. Recargue la página en un momento.",
   "home.apps.failed": "%s no se pudo configurar para este espacio de trabajo. Sus administradores pueden ver por qué.",
   "home.apps.preparing": "%s se está preparando para este espacio de trabajo. Recargue en unos segundos.",

@@ -174,7 +174,7 @@
   "home.welcome_name": "Bon retour, %s",
   "home.lead": "Ouvrez une application. Chacune démarre dans un nouvel onglet.",
   "home.apps.none.title": "Pas encore d'application",
-  "home.apps.none.description": "Ce déploiement ne déclare aucune application.",
+  "home.apps.none.description": "Ce déploiement n'a aucune application à ouvrir.",
   "home.apps.unavailable": "Les applications sont indisponibles pour le moment. Rechargez la page dans un instant.",
   "home.apps.failed": "%s n'a pas pu être configurée pour cet espace de travail. Vos administrateurs peuvent en voir la raison.",
   "home.apps.preparing": "%s est en cours de préparation pour cet espace de travail. Rechargez dans quelques secondes.",

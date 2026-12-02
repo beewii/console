@@ -94,7 +94,7 @@ func TestHomeWithoutDeclaredApplications(t *testing.T) {
 func TestHomeWithOnlyHeadlessApplications(t *testing.T) {
 	rec := request(t, launcherHandler(t, "member", fakeDirectory{launches: []appsyncdomain.Launch{}}), http.MethodGet, "http://demo.localhost/", nil, session())
 	body := rec.Body.String()
-	if rec.Code != http.StatusOK || !strings.Contains(body, "No applications yet") || strings.Contains(body, "Applications are unavailable right now.") || strings.Contains(body, `<ul class="grid`) {
+	if rec.Code != http.StatusOK || !strings.Contains(body, "This deployment has no application to open.") || strings.Contains(body, "Applications are unavailable right now.") || strings.Contains(body, `<ul class="grid`) {
 		t.Fatalf("status=%d body=%s", rec.Code, body)
 	}
 }

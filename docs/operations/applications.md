@@ -35,20 +35,19 @@ reads `CONSOLE_APP_<ID>_SUPPORT_READS`, but no page renders them.
 
 ## Launcher
 
-On a tenant host, in both deployment modes, the home page `/` is the
-launcher: one tile per declared application that is not headless, with its
-status for the tenant,
-read from the console's own sync records (`ready`, `pending` until the first
-successful sync, `updating` while drift is reconciled, or `error <code>`,
-which keeps the link). A tile opens the application in a new tab on
+On a tenant host, in both deployment modes, the home page `/` is the launcher:
+one tile per declared application that is not headless, with its status for
+the tenant, read from the console's own sync records (`ready`, `pending` until
+the first successful sync, `updating` while drift is reconciled, or `error
+<code>`, which keeps the link). A tile opens the application in a new tab on
 `<slug>.<application public host>` at `CONSOLE_APP_<ID>_LAUNCH_PATH`; the
 console is not involved afterwards. Tenant owners find each application's
 `CONSOLE_APP_<ID>_SETTINGS_LINKS` deep links, per organization, on
 `/admin/applications`. If the sync records cannot be read, the home shows a
 notice instead of the launcher. `/o/{organizationSlug}/` now leads an
 organization manager to its overview and anyone else to the home. A tenant
-created on the platform without a console domain gets
-`<slug>.<base URL hostname>`, so every owner has a tenant host and a launcher.
+created on the platform without a console domain gets `<slug>.<base URL
+hostname>`, so every owner has a tenant host and a launcher.
 
 An application declared with `CONSOLE_APP_<ID>_HEADLESS=true` has no page for
 its users, such as a bridge that turns the console's writes into accounts of an

@@ -105,6 +105,10 @@ type signInState struct {
 	PrivacyNoticeURL string
 }
 
+// tenantFromRequest returns the tenant of the request. On a tenant host it is
+// the tenant resolved from the hostname, with every field. On the base host
+// it carries only the ID, and the slug and the name once withSelectedTenant
+// has run: Status, Domain and the rest are zero there.
 func tenantFromRequest(r *http.Request) tenantdomain.Tenant {
 	tenant, _ := r.Context().Value(tenantKey).(tenantdomain.Tenant)
 	if tenant.ID == "" {
@@ -145,7 +149,11 @@ func (h *handler) withSelectedTenant(ctx context.Context, identity authdomain.Id
 	if _, ok := ctx.Value(tenantKey).(tenantdomain.Tenant); ok || identity.TenantID == "" {
 		return ctx
 	}
-	accesses, err := h.auth.ListPrincipalTenants(ctx, identity.PrincipalID)
+	// Bounded like the launcher read: a slow store must not hold back pages
+	// that never use the slug.
+	read, cancel := context.WithTimeout(ctx, launcherReadBudget)
+	defer cancel()
+	accesses, err := h.auth.ListPrincipalTenants(read, identity.PrincipalID)
 	if err != nil {
 		h.logger.ErrorContext(ctx, "name the selected tenant", "error", err)
 		return ctx

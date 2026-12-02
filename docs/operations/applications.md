@@ -36,7 +36,8 @@ reads `CONSOLE_APP_<ID>_SUPPORT_READS`, but no page renders them.
 ## Launcher
 
 On a tenant host, in both deployment modes, the home page `/` is the
-launcher: one tile per declared application with its status for the tenant,
+launcher: one tile per declared application that is not headless, with its
+status for the tenant,
 read from the console's own sync records (`ready`, `pending` until the first
 successful sync, `updating` while drift is reconciled, or `error <code>`,
 which keeps the link). A tile opens the application in a new tab on
@@ -51,12 +52,13 @@ created on the platform without a console domain gets
 
 An application declared with `CONSOLE_APP_<ID>_HEADLESS=true` has no page for
 its users, such as a bridge that turns the console's writes into accounts of an
-identity provider. The launcher and `/admin/applications` leave it out. The
+identity provider. The launcher and `/admin/applications` leave it out, and a
+home whose declared applications are all headless shows the empty state. The
 console still provisions and observes it, and the platform pages still list it
 with its status. Its sync errors show there only: a tenant owner's overview
-counts and flags the applications of the launcher. `PUBLIC_URL` stays required, because the console sends each
-application the tenant's host below it. A headless application cannot declare
-`SETTINGS_LINKS`.
+counts and flags the applications of the launcher. `PUBLIC_URL` stays
+required, because the console sends each application the tenant's host below
+it. A headless application cannot declare `SETTINGS_LINKS`.
 
 ## Outbound provisioning
 

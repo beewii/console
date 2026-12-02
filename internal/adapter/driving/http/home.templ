@@ -24,6 +24,9 @@ templ homeMain(state homeState) {
 			@ui.Notice("warning") {
 				{ t(ctx, "home.apps.unavailable") }
 			}
+		} else if len(state.Apps) == 0 {
+			// Every declared application is headless: nothing to open.
+			@ui.EmptyState(t(ctx, "home.apps.none.title"), t(ctx, "home.apps.none.description"))
 		} else {
 			<ul class="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
 				for _, app := range state.Apps {

@@ -137,6 +137,8 @@ type fakeAuth struct {
 	handoff                                   authdomain.SessionHandoffRequest
 	handoffToken                              string
 	signOutURL                                string
+	tenants                                   []authdomain.TenantAccess
+	tenantsErr                                error
 }
 
 func (f *fakeAuth) Providers() []authdomain.Provider { return f.providers }
@@ -175,7 +177,7 @@ func (f *fakeAuth) ResolveHostSession(_ context.Context, hostname, tenant, token
 		return authdomain.Identity{}, authservice.ErrSessionNotFound
 	}
 	identity := f.identity
-	if identity.TenantID != tenant {
+	if tenant != "" && identity.TenantID != tenant {
 		return authdomain.Identity{}, authservice.ErrSessionNotFound
 	}
 	return identity, nil
@@ -975,7 +977,7 @@ func TestUnexpectedSessionFailureReturnsInternalError(t *testing.T) {
 }
 
 func (f *fakeAuth) ListPrincipalTenants(context.Context, string) ([]authdomain.TenantAccess, error) {
-	return nil, nil
+	return f.tenants, f.tenantsErr
 }
 func (f *fakeAuth) SelectTenant(context.Context, string, string, string) (authdomain.Identity, error) {
 	return f.identity, nil

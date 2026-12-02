@@ -121,7 +121,8 @@ func (h *handler) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			switch {
 			case err == nil:
 				r = h.withAccountLanguage(w, r, identity)
-				next(w, r.WithContext(context.WithValue(r.Context(), identityKey, identity)))
+				ctx := context.WithValue(r.Context(), identityKey, identity)
+				next(w, r.WithContext(h.withSelectedTenant(ctx, identity)))
 				return
 			case errors.Is(err, authservice.ErrSessionNotFound):
 			default:
@@ -132,6 +133,29 @@ func (h *handler) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		http.Redirect(w, r, "/sign-in", http.StatusSeeOther)
 	}
+}
+
+// withSelectedTenant names the tenant of a base-host session. A tenant host
+// resolves its tenant from the hostname before authentication. The base host
+// has none, and its session carries only the ID of the tenant the person
+// selected: without the slug and the name, the launcher and the workspace
+// name stay empty. A failed read leaves the tenant unnamed and the page
+// without its launcher.
+func (h *handler) withSelectedTenant(ctx context.Context, identity authdomain.Identity) context.Context {
+	if _, ok := ctx.Value(tenantKey).(tenantdomain.Tenant); ok || identity.TenantID == "" {
+		return ctx
+	}
+	accesses, err := h.auth.ListPrincipalTenants(ctx, identity.PrincipalID)
+	if err != nil {
+		h.logger.ErrorContext(ctx, "name the selected tenant", "error", err)
+		return ctx
+	}
+	for _, access := range accesses {
+		if access.TenantID == identity.TenantID {
+			return context.WithValue(ctx, tenantKey, tenantdomain.Tenant{ID: access.TenantID, Slug: access.TenantSlug, Name: access.TenantName})
+		}
+	}
+	return ctx
 }
 
 func identityFromRequest(r *http.Request) authdomain.Identity {

@@ -712,6 +712,8 @@ func TestLoadRejectsInvalidApplications(t *testing.T) {
 		"settings unknown placeholder":     {"APP_XOLO_SETTINGS_LINKS": "Quota=/orgs/{tenant}/admin/quota"},
 		"settings absolute URL":            {"APP_XOLO_SETTINGS_LINKS": "Quota=https://evil.example/quota"},
 		"settings network path":            {"APP_XOLO_SETTINGS_LINKS": "Quota=//evil.example/quota"},
+		"headless with settings":           {"APP_XOLO_HEADLESS": "true", "APP_XOLO_SETTINGS_LINKS": "Quota=/orgs/{organization}/admin/quota"},
+		"headless not a boolean":           {"APP_XOLO_HEADLESS": "maybe"},
 		"support read without tenant":      {"APP_XOLO_SUPPORT_READS": "Quotas=/v1/xolo/quotas|scope"},
 		"support read unknown placeholder": {"APP_XOLO_SUPPORT_READS": "Quotas=/v1/xolo/tenants/{tenant}/{user}|scope"},
 		"support read absolute URL":        {"APP_XOLO_SUPPORT_READS": "Quotas=https://evil.example/{tenant}|scope"},
@@ -796,6 +798,19 @@ func TestLoadLauncherSettings(t *testing.T) {
 	links, err := xolo.ParsedSettingsLinks()
 	if err != nil || xolo.LaunchPath != "/usage" || len(links) != 2 || links[1] != (SettingsLink{Label: "Quotas", Path: "/orgs/{organization}/admin/quota"}) {
 		t.Fatalf("launch=%q links=%+v err=%v", xolo.LaunchPath, links, err)
+	}
+}
+
+func TestLoadHeadlessApplication(t *testing.T) {
+	values := validApplicationEnvironment()
+	values["APP_XOLO_HEADLESS"] = "true"
+	setEnvironment(t, values)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Applications[0].Headless || !cfg.Applications[1].Headless {
+		t.Fatalf("headless = %v, %v, want false, true", cfg.Applications[0].Headless, cfg.Applications[1].Headless)
 	}
 }
 

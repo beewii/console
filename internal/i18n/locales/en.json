@@ -174,7 +174,7 @@
   "home.welcome_name": "Welcome back, %s",
   "home.lead": "Open an application. Each one starts in a new tab.",
   "home.apps.none.title": "No applications yet",
-  "home.apps.none.description": "This deployment does not declare any application.",
+  "home.apps.none.description": "This deployment has no application to open.",
   "home.apps.unavailable": "Applications are unavailable right now. Reload the page in a moment.",
   "home.apps.failed": "%s could not be set up for this workspace. Your administrators can see why.",
   "home.apps.preparing": "%s is being prepared for this workspace. Reload in a few seconds.",

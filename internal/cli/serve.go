@@ -210,7 +210,7 @@ func declaredApps(applications []config.Application) []appsyncdomain.App {
 			target := byID[id]
 			bindings = append(bindings, appsyncdomain.Binding{ServiceID: target.ID, PublicURL: target.PublicURL, APIPath: target.APIPath, Audience: target.Audience})
 		}
-		apps = append(apps, appsyncdomain.App{ID: app.ID, Name: app.Name, ProvisioningURL: app.ProvisioningURL, PublicURL: app.PublicURL, HealthPath: app.HealthPath, OwnershipPath: app.OwnershipPath, LaunchPath: app.LaunchPath, SettingsLinks: links, SupportReads: reads, Bindings: bindings})
+		apps = append(apps, appsyncdomain.App{ID: app.ID, Name: app.Name, ProvisioningURL: app.ProvisioningURL, PublicURL: app.PublicURL, HealthPath: app.HealthPath, OwnershipPath: app.OwnershipPath, LaunchPath: app.LaunchPath, SettingsLinks: links, Headless: app.Headless, SupportReads: reads, Bindings: bindings})
 	}
 	return apps
 }

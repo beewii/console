@@ -46,7 +46,8 @@
 // spaces or control characters. Binding IDs are trimmed when loaded.
 // LaunchPath defaults to / and must be an absolute path; SettingsLinks entries
 // are label=path with a 1 to 40 character label and an absolute path whose only
-// placeholder is {organization}.
+// placeholder is {organization}. Headless defaults to false; a headless
+// application has no launcher card and declares no SettingsLinks.
 // AppSyncPollInterval (2s, 100ms to one minute) paces the worker's change-feed
 // reads; AppSyncFullInterval (5m, one minute to 24 hours) paces full passes and
 // must exceed the poll interval. These application sync settings are validated

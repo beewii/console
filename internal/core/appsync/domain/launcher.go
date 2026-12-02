@@ -18,7 +18,8 @@ type Launch struct {
 
 type Link struct{ Label, URL string }
 
-// Launches builds the launcher cards in declaration order. An application is
+// Launches builds the launcher cards in declaration order, leaving out
+// headless applications, which have nothing to open. An application is
 // openable once the tenant has been synced into it at least once, even if a
 // later sync failed: the tenant exists there. Settings links are filled in
 // with the organization slug and returned only when withSettings is set.
@@ -29,6 +30,9 @@ func Launches(apps []App, statuses []TenantAppStatus, tenantSlug, organizationSl
 	}
 	launches := make([]Launch, 0, len(apps))
 	for _, app := range apps {
+		if app.Headless {
+			continue
+		}
 		status, ok := byApp[app.ID]
 		if !ok {
 			status = TenantAppStatus{AppID: app.ID, AppName: app.Name, State: SyncPending}

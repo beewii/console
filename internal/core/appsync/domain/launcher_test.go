@@ -34,6 +34,19 @@ func TestLaunches(t *testing.T) {
 	}
 }
 
+func TestLaunchesLeaveOutAHeadlessApplication(t *testing.T) {
+	synced := time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC)
+	apps := []App{
+		{ID: "accounts", Name: "Accounts", PublicURL: "https://accounts.example.com", Headless: true},
+		{ID: "chat", Name: "Chat", PublicURL: "https://chat.example.com"},
+	}
+	statuses := []TenantAppStatus{{AppID: "accounts", State: SyncSynced, SyncedAt: synced}, {AppID: "chat", State: SyncSynced, SyncedAt: synced}}
+	launches := Launches(apps, statuses, "acme", "home", true)
+	if len(launches) != 1 || launches[0].AppID != "chat" {
+		t.Fatalf("launches = %+v", launches)
+	}
+}
+
 func TestLaunchesNeverOfferAnApplicationWithoutASuccessfulSync(t *testing.T) {
 	apps := []App{{ID: "chat", Name: "Chat", PublicURL: "https://chat.example.com", SettingsLinks: []SettingsLink{{Label: "Help", Path: "/help"}}}}
 	launches := Launches(apps, []TenantAppStatus{{AppID: "chat", State: SyncError, ErrorCode: "conflict"}}, "acme", "home", true)

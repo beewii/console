@@ -148,6 +148,11 @@ type Application struct {
 	// path may contain {organization}, replaced by the organization slug.
 	LaunchPath    string   `env:"LAUNCH_PATH" envDefault:"/"`
 	SettingsLinks []string `env:"SETTINGS_LINKS"`
+	// Headless declares an application with no page for its users, such as
+	// a bridge to an identity provider: the launcher shows no card for it.
+	// It is provisioned, observed and listed on the platform pages like any
+	// other.
+	Headless bool `env:"HEADLESS" envDefault:"false"`
 	// SupportReads are label=path|field|... entries the core can read from
 	// the provisioning API for a future support mode, limited to the listed
 	// fields; no page renders them.
@@ -599,6 +604,9 @@ func (c Config) validateApplications(baseURL *url.URL) []error {
 		}
 		if _, err := app.ParsedSettingsLinks(); err != nil {
 			errs = append(errs, fmt.Errorf("application %q settings links: %w", app.ID, err))
+		}
+		if app.Headless && len(app.SettingsLinks) > 0 {
+			errs = append(errs, fmt.Errorf("application %q is headless and cannot declare settings links", app.ID))
 		}
 		if _, err := app.ParsedSupportReads(); err != nil {
 			errs = append(errs, fmt.Errorf("application %q support reads: %w", app.ID, err))

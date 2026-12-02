@@ -49,6 +49,15 @@ organization manager to its overview and anyone else to the home. A tenant
 created on the platform without a console domain gets
 `<slug>.<base URL hostname>`, so every owner has a tenant host and a launcher.
 
+An application declared with `CONSOLE_APP_<ID>_HEADLESS=true` has no page for
+its users, such as a bridge that turns the console's writes into accounts of an
+identity provider. The launcher and `/admin/applications` leave it out. The
+console still provisions and observes it, and the platform pages still list it
+with its status. Its sync errors show there only: a tenant owner's overview
+counts and flags the applications of the launcher. `PUBLIC_URL` stays required, because the console sends each
+application the tenant's host below it. A headless application cannot declare
+`SETTINGS_LINKS`.
+
 ## Outbound provisioning
 
 The worker reconciles every console tenant into each declared application, in

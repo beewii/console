@@ -23,6 +23,9 @@ type App struct {
 	// LaunchPath and SettingsLinks drive the launcher; see Launches.
 	LaunchPath    string
 	SettingsLinks []SettingsLink
+	// Headless reports an application with no page for its users: Launches
+	// leaves it out.
+	Headless bool
 	// SupportReads are the settings Directory.Support reads; see SupportRead.
 	SupportReads []SupportRead
 	// Bindings are the other applications this one calls; Plan writes it an

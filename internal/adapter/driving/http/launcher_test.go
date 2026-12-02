@@ -12,6 +12,7 @@ import (
 	"time"
 
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
+	authdomain "github.com/beewii/console/internal/core/auth/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
@@ -68,6 +69,46 @@ func TestHomeIsTheLauncherOnATenantHost(t *testing.T) {
 	if fmt.Sprint(args) != fmt.Sprint([]any{httpTenantID, "demo", "", false}) {
 		t.Errorf("launcher asked with %v", args)
 	}
+}
+
+// The base host resolves no tenant from its hostname: the session names the
+// one the person selected, and the launcher and the workspace name follow it.
+func TestHomeIsTheLauncherOnTheBaseHost(t *testing.T) {
+	var args []any
+	auth, tenancy := defaultFakes()
+	auth.identity.TenantRole = "member"
+	auth.tenants = []authdomain.TenantAccess{
+		{TenantID: "00000000-0000-0000-0000-000000000999", TenantSlug: "other", TenantName: "Other"},
+		{TenantID: httpTenantID, TenantSlug: "demo", TenantName: "Demo"},
+	}
+	tenancy.organizations = []tenantdomain.Organization{tenancy.resolveOrganization}
+	options := Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Development: true, Applications: fakeDirectory{launches: sampleLaunches, launchArgs: &args}}
+	handler := NewHandler(options)
+
+	rec := request(t, handler, http.MethodGet, "http://app.localhost:8080/", nil, session())
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `href="https://demo.chat.example.com/"`) || strings.Contains(body, "This deployment has no application to open.") || !strings.Contains(body, "Demo") {
+		t.Fatalf("status=%d body=%s", rec.Code, body)
+	}
+	if len(args) < 2 || args[0] != httpTenantID || args[1] != "demo" {
+		t.Errorf("launcher asked with %v", args)
+	}
+
+	// The tenant cannot be named, because the read failed or the list no
+	// longer holds it: the page renders without launcher and says the
+	// applications are unavailable, not that none is declared.
+	unnamed := func(name string) {
+		t.Helper()
+		rec := request(t, handler, http.MethodGet, "http://app.localhost:8080/", nil, session())
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || strings.Contains(body, "database down") || strings.Contains(body, "demo.chat.example.com") || strings.Contains(body, "This deployment has no application to open.") || !strings.Contains(body, "Applications are unavailable right now.") {
+			t.Fatalf("%s: status=%d body=%s", name, rec.Code, body)
+		}
+	}
+	auth.tenants = auth.tenants[:1]
+	unnamed("tenant missing from the list")
+	auth.tenantsErr = errors.New("database down")
+	unnamed("failed read")
 }
 
 func TestLauncherSettingsOnlyForTenantOwners(t *testing.T) {

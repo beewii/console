@@ -20,7 +20,11 @@
 // session bound to its exact hostname. Production cookies use the __Host-
 // prefix. Hostname resolution is memoized for a short
 // configured window, unknown hostnames included, so dispatch does not cost one
-// query per request.
+// query per request. The base origin resolves no tenant from its hostname:
+// once a session is authenticated there, the tenant the person selected is
+// named from their own tenant list, so the launcher and the workspace name
+// work on the base origin as they do on a tenant host. That costs one read
+// per authenticated base-origin request, which is not memoized.
 // Use cases are orchestrated by the auth core context through the narrow
 // authenticator contract.
 //

@@ -1,0 +1,75 @@
+package httpadapter
+
+import (
+	"strings"
+
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	"github.com/beewii/console/pkg/pluginsdk"
+)
+
+// platformPluginsMain lists every plugin with what its manifest declares.
+// Only a platform plugin opens here: a tenant plugin serves tenant owners.
+templ platformPluginsMain(plugins []PluginInfo) {
+	@pageHeader(t(ctx, "platform.plugins.title"), t(ctx, "platform.plugins.intro"))
+	if len(plugins) == 0 {
+		@ui.EmptyState(t(ctx, "plugins.empty.title"), t(ctx, "plugins.empty.description"))
+	} else {
+		<ul class="divide-y rounded-xl border bg-card shadow-xs">
+			for _, plugin := range plugins {
+				<li class="grid gap-3 p-4">
+					<div class="flex flex-wrap items-start justify-between gap-4">
+						<div class="flex min-w-0 items-start gap-3">
+							@ui.AppTile(pluginTitle(plugin), "")
+							<div class="min-w-0">
+								<h2 class="font-medium">{ pluginTitle(plugin) }</h2>
+								if plugin.Description != "" {
+									<p class="mt-1 text-sm leading-6 text-muted-foreground">{ plugin.Description }</p>
+								}
+								<p class="mt-1 flex flex-wrap gap-3 font-mono text-xs text-muted-foreground">
+									<span>{ plugin.Name }</span>
+									<span>{ t(ctx, "plugins.version", plugin.Version) }</span>
+									if plugin.Manifest.Scope == pluginsdk.ScopePlatform {
+										<span>{ t(ctx, "platform.plugins.scope_platform") }</span>
+									} else {
+										<span>{ t(ctx, "platform.plugins.scope_tenant") }</span>
+									}
+								</p>
+							</div>
+						</div>
+						if plugin.HasUI && plugin.Manifest.Scope == pluginsdk.ScopePlatform {
+							<a href={ templ.SafeURL("/platform/plugins/" + plugin.Name + "/") } hx-boost="false" class="text-sm font-medium underline underline-offset-4 focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{ t(ctx, "plugins.open", pluginTitle(plugin)) }</a>
+						} else if !plugin.HasUI {
+							<span class="text-sm text-muted-foreground">{ t(ctx, "plugins.no_ui") }</span>
+						}
+					</div>
+					if len(plugin.Manifest.Routes) > 0 {
+						<div class="text-sm">
+							<h3 class="font-medium">{ t(ctx, "platform.plugins.routes") }</h3>
+							<ul class="mt-1 grid gap-1 font-mono text-xs text-muted-foreground">
+								for _, route := range plugin.Manifest.Routes {
+									<li>{ route.Prefix } &middot; { t(ctx, routeHostKey(route.Host)) } &middot; { t(ctx, routeAccessKey(route.Access)) }</li>
+								}
+							</ul>
+						</div>
+					}
+					if len(plugin.Manifest.Permissions) > 0 {
+						<div class="text-sm">
+							<h3 class="font-medium">{ t(ctx, "platform.plugins.permissions") }</h3>
+							<ul class="mt-1 grid gap-1 font-mono text-xs text-muted-foreground">
+								for _, permission := range plugin.Manifest.Permissions {
+									<li>{ permission.Key } { strings.Join(permission.DefaultRoles, ", ") }</li>
+								}
+							</ul>
+						</div>
+					}
+					if len(plugin.Manifest.EventTypes) > 0 {
+						<div class="text-sm">
+							<h3 class="font-medium">{ t(ctx, "platform.plugins.events") }</h3>
+							<p class="mt-1 font-mono text-xs text-muted-foreground">{ strings.Join(plugin.Manifest.EventTypes, ", ") }</p>
+						</div>
+					}
+				</li>
+			}
+		</ul>
+	}
+}

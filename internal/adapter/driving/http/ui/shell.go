@@ -88,7 +88,10 @@ type PlatformShell struct {
 	Attention     int
 	// Create offers tenant creation, which needs every bootstrap family
 	// written locally.
-	Create      bool
+	Create bool
+	// Plugins links the platform plugin console, mounted in standalone mode
+	// only.
+	Plugins     bool
 	Theme, Path string
 }
 

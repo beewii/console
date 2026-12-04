@@ -77,13 +77,15 @@ templ UserShell(s Shell) {
 						{ t(ctx, "nav.group.you") }
 					}
 					@sidebar.Menu() {
-						@navItem("/account/access", t(ctx, "nav.your_access"), icon.KeyRound, s.Section == "your-access", 0)
+						if !s.NoTenant {
+							@navItem("/account/access", t(ctx, "nav.your_access"), icon.KeyRound, s.Section == "your-access", 0)
+						}
 						@navItem("/account", t(ctx, "nav.profile"), icon.UserRound, s.Section == "account", 0)
 					}
 				}
 			}
 			@sidebar.Footer() {
-				@accountMenu(s.UserName, s.UserEmail, s.WorkspacesHref, s.PlatformHref, "", s.Theme, s.Path)
+				@accountMenu(s.UserName, s.UserEmail, s.WorkspacesHref, s.PlatformHref, "", s.Theme, s.Path, !s.NoTenant)
 			}
 			@sidebar.Rail()
 		}
@@ -148,7 +150,7 @@ templ PlatformLayout(p PlatformShell) {
 				}
 			}
 			@sidebar.Footer() {
-				@accountMenu(p.UserName, p.UserEmail, "", "", p.WorkspaceHref, p.Theme, p.Path)
+				@accountMenu(p.UserName, p.UserEmail, "", "", p.WorkspaceHref, p.Theme, p.Path, !p.NoTenant)
 			}
 			@sidebar.Rail()
 		}
@@ -375,7 +377,7 @@ templ orgGroup(s Shell) {
 
 // accountMenu offers the context switches. Each is an explicit full-page
 // navigation because sessions are bound to one hostname.
-templ accountMenu(name, email, workspacesHref, platformHref, returnHref, theme, path string) {
+templ accountMenu(name, email, workspacesHref, platformHref, returnHref, theme, path string, access bool) {
 	@sidebar.Menu() {
 		@sidebar.MenuItem() {
 			@dropdownmenu.DropdownMenu() {
@@ -390,7 +392,7 @@ templ accountMenu(name, email, workspacesHref, platformHref, returnHref, theme, 
 					@icon.ChevronsUpDown(icon.Props{Class: "ml-auto"})
 				}
 				@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideTop, Class: "min-w-56"}) {
-					@accountMenuItems(workspacesHref, platformHref, returnHref, theme, path)
+					@accountMenuItems(workspacesHref, platformHref, returnHref, theme, path, access)
 				}
 			}
 		}
@@ -421,15 +423,19 @@ templ homeAccountMenu(s Shell) {
 					{ t(ctx, "account_menu.settings") }
 				}
 			}
-			@accountMenuItems(s.WorkspacesHref, s.PlatformHref, "", s.Theme, s.Path)
+			@accountMenuItems(s.WorkspacesHref, s.PlatformHref, "", s.Theme, s.Path, !s.NoTenant)
 		}
 	}
 }
 
-templ accountMenuItems(workspacesHref, platformHref, returnHref, theme, path string) {
-	@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/account/access"}) {
-		@icon.KeyRound()
-		{ t(ctx, "nav.your_access") }
+// accountMenuItems links the viewer's access when access is set: the page
+// needs a tenant.
+templ accountMenuItems(workspacesHref, platformHref, returnHref, theme, path string, access bool) {
+	if access {
+		@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/account/access"}) {
+			@icon.KeyRound()
+			{ t(ctx, "nav.your_access") }
+		}
 	}
 	if workspacesHref != "" {
 		@dropdownmenu.Item(dropdownmenu.ItemProps{Href: workspacesHref, Attributes: templ.Attributes{"hx-boost": "false"}}) {

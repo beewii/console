@@ -28,7 +28,10 @@ func userCommands(ctx context.Context, s Shell) []Command {
 	if s.Can.ManageTenant {
 		commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.settings"), Href: "/admin/settings"})
 	}
-	commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.your_access"), Href: "/account/access"}, Command{Group: pages, Label: t(ctx, "nav.profile"), Href: "/account"})
+	if !s.NoTenant {
+		commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.your_access"), Href: "/account/access"})
+	}
+	commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.profile"), Href: "/account"})
 	for _, org := range s.Orgs {
 		commands = append(commands, Command{Group: t(ctx, "search.group.organizations"), Label: org.Name, Href: org.Href()})
 		commands = append(commands, Command{Group: actions, Label: t(ctx, "search.action.add_member_to", org.Name), Href: "/o/" + org.Slug + "/members/new"})

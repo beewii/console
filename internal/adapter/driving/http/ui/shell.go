@@ -83,6 +83,9 @@ type Shell struct {
 	// session holds admin:platform in standalone mode.
 	PlatformHref   string
 	WorkspacesHref string
+	// NoTenant hides the entries that need a tenant: a principal with none
+	// selected reaches the user shell on the base host.
+	NoTenant bool
 	// Plugins are the plugin entries of the tenant console on a tenant host,
 	// or of the principal pages on the base host; OrgPlugins the member
 	// entries of each organization of the viewer.
@@ -113,6 +116,8 @@ type PlatformShell struct {
 	Plugins bool
 	// PluginLinks are the plugin entries of the platform console.
 	PluginLinks []PluginLink
+	// NoTenant hides the entries that need a tenant.
+	NoTenant    bool
 	Theme, Path string
 }
 

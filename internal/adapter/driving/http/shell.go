@@ -21,7 +21,8 @@ const sidebarCookieName = "sidebar_state"
 
 // userShell gathers the chrome every user-shell page renders. A failed read of
 // the organizations or the applications leaves the chrome without them rather
-// than failing a page that does not depend on them.
+// than failing a page that does not depend on them. Without a tenant, on the
+// base host, it reads neither.
 func (h *handler) userShell(r *http.Request, section, title string, crumbs ...ui.Crumb) ui.Shell {
 	tenant, identity := tenantFromRequest(r), identityFromRequest(r)
 	s := ui.Shell{
@@ -34,6 +35,7 @@ func (h *handler) userShell(r *http.Request, section, title string, crumbs ...ui
 		Can:            canFor(actorFromRequest(r).TenantRole),
 		Collapsed:      sidebarCollapsed(r),
 		WorkspacesHref: h.sharedURL("/tenants", nil),
+		NoTenant:       tenant.ID == "",
 		Theme:          themeFromRequest(r),
 		Path:           r.URL.RequestURI(),
 	}
@@ -43,9 +45,12 @@ func (h *handler) userShell(r *http.Request, section, title string, crumbs ...ui
 	if h.standalone && identity.PlatformRole == platformAdminRole {
 		s.PlatformHref = h.sharedURL("/platform", nil)
 	}
-	accesses, err := h.tenancy.ListAccessibleOrganizations(r.Context(), tenant.ID, identity.ID)
-	if err != nil {
-		h.logger.ErrorContext(r.Context(), "list organizations for shell", "error", err)
+	var accesses []tenantdomain.OrganizationAccess
+	if !s.NoTenant {
+		var err error
+		if accesses, err = h.tenancy.ListAccessibleOrganizations(r.Context(), tenant.ID, identity.ID); err != nil {
+			h.logger.ErrorContext(r.Context(), "list organizations for shell", "error", err)
+		}
 	}
 	for _, access := range accesses {
 		if org := shellOrg(access, h.teamConsole != nil); org.ManageMembers {
@@ -97,6 +102,7 @@ func (h *handler) platformShell(r *http.Request, section, title string, crumbs .
 		Create:        h.localBootstrap(),
 		Plugins:       h.platformPluginsConsole,
 		PluginLinks:   h.platformPluginNavigation(r),
+		NoTenant:      identity.TenantID == "",
 		Theme:         themeFromRequest(r),
 		Path:          r.URL.RequestURI(),
 	}

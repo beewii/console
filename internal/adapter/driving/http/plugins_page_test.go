@@ -1,8 +1,10 @@
 package httpadapter
 
 import (
+	"bytes"
 	"compress/gzip"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -395,7 +397,7 @@ func TestPluginNavigationInTheTenantShells(t *testing.T) {
 	// them; without a selected tenant it links neither.
 	for _, path := range []string{"/account", "/plugins/billing/", "/o/main/plugins/billing/invoices"} {
 		body := serve(handler, platformRequest(http.MethodGet, path, nil, false)).Body.String()
-		if !activeLink(body, path) && path != "/account" || !strings.Contains(sidebarGroup(body, "Plugins"), `href="/plugins/billing/"`) || !strings.Contains(sidebarGroup(body, organization), `href="/o/main/plugins/billing/invoices"`) {
+		if !activeLink(body, path) && path != "/account" || !strings.Contains(sidebarGroup(body, "Plugins"), `href="/plugins/billing/"`) || !strings.Contains(sidebarGroup(body, organization), `href="/o/main/plugins/billing/invoices"`) || !strings.Contains(body, `href="/account/access"`) {
 			t.Fatalf("base host %s: tenant links missing:\n%s", path, body)
 		}
 	}
@@ -416,12 +418,16 @@ func TestPluginNavigationInThePlatformShells(t *testing.T) {
 	auth, tenancy := defaultFakes()
 	auth.identity = platformAdmin
 	grants := &fakePluginGrants{grants: map[string][]string{"admin:platform": {"site.manage"}}}
-	handler := NewHandler(pluginHandlerOptions(auth, tenancy, navigationPlugins(upstream.port(t)), grants, true))
+	var logs bytes.Buffer
+	options := pluginHandlerOptions(auth, tenancy, navigationPlugins(upstream.port(t)), grants, true)
+	options.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	handler := NewHandler(options)
+	// Without a tenant, no shell links the access page, which needs one.
 	for _, fragment := range []bool{false, true} {
 		for _, path := range []string{"/platform", "/platform/plugins", "/platform/plugins/site/"} {
 			body := serve(handler, platformRequest(http.MethodGet, path, nil, fragment)).Body.String()
 			nav := sidebarGroup(body, "Plugins")
-			if !strings.Contains(nav, `href="/platform/plugins/site/"`) || activeLink(nav, "/platform/plugins/site/") != (path == "/platform/plugins/site/") || strings.Contains(body, "plugins/billing/") {
+			if !strings.Contains(nav, `href="/platform/plugins/site/"`) || activeLink(nav, "/platform/plugins/site/") != (path == "/platform/plugins/site/") || strings.Contains(body, "plugins/billing/") || strings.Contains(body, `href="/account/access"`) {
 				t.Fatalf("fragment=%v %s: plugin navigation:\n%s", fragment, path, nav)
 			}
 		}
@@ -434,9 +440,18 @@ func TestPluginNavigationInThePlatformShells(t *testing.T) {
 			t.Fatalf("%s: principal links:\n%s", path, body)
 		}
 	}
-	framed := serve(handler, platformRequest(http.MethodGet, "/me/plugins/site/account", nil, false)).Body.String()
-	if !activeLink(sidebarGroup(framed, "Plugins"), "/me/plugins/site/account") || !strings.Contains(framed, "<h1>Plugin /account</h1>") {
-		t.Fatalf("framed principal page:\n%s", framed)
+	// A principal page is framed in the user shell, which without a tenant
+	// reads no organization.
+	for _, fragment := range []bool{false, true} {
+		response := serve(handler, platformRequest(http.MethodGet, "/me/plugins/site/account", nil, fragment))
+		assertDocumentShape(t, response, fragment)
+		framed := response.Body.String()
+		if response.Code != http.StatusOK || !activeLink(sidebarGroup(framed, "Plugins"), "/me/plugins/site/account") || !strings.Contains(framed, "<h1>Plugin /account</h1>") || strings.Contains(framed, `"/account/access"`) {
+			t.Fatalf("fragment=%v: framed principal page: %d\n%s", fragment, response.Code, framed)
+		}
+	}
+	if strings.Contains(logs.String(), "list organizations for shell") {
+		t.Fatalf("the shell read organizations without a tenant:\n%s", logs.String())
 	}
 	// Without the platform role, or in managed mode, no platform link.
 	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000304"}

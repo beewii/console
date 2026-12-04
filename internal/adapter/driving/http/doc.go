@@ -45,7 +45,9 @@
 // the role's queue) plus a collapsible sidebar layout whose groups follow the
 // viewer's permissions: Workspace (the tenant console under /admin), the
 // Organization the viewer manages (/o/{organizationSlug}/...), and You
-// (/account, /account/access). The administrator shell, on the base host
+// (/account, /account/access). On the base host without a selected tenant
+// it reads no organization and links no /account/access, which needs one,
+// nor does the administrator shell. The administrator shell, on the base host
 // under /platform, adds a permanent context bar and an incident banner while
 // an application does not answer. A shell renders the whole body, so an HTMX
 // fragment is the shell and the page with its title, and a boosted navigation

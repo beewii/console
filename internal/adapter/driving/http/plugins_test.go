@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/beewii/console/pkg/pluginsdk"
 )
 
 type fakePluginHost struct {
@@ -520,7 +522,7 @@ func TestPluginProxyDropsRequestTrailers(t *testing.T) {
 	request.Host = "demo.localhost"
 	request.AddCookie(session())
 	request.ContentLength = -1
-	request.Trailer = http.Header{"Authorization": {"Bearer trailer"}, "X-Console-Tenant-Id": {"forged"}}
+	request.Trailer = http.Header{"Authorization": {"Bearer trailer"}, pluginsdk.HeaderTenantID: {"forged"}}
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -529,8 +531,8 @@ func TestPluginProxyDropsRequestTrailers(t *testing.T) {
 	if response.StatusCode != http.StatusOK || upstream.count() != 1 {
 		t.Fatalf("status=%d upstream requests=%d", response.StatusCode, upstream.count())
 	}
-	if got := upstream.requests[0]; len(got.Trailer) != 0 || got.Header.Get("Authorization") != "" {
-		t.Fatalf("upstream trailers=%v", got.Trailer)
+	if got := upstream.requests[0]; len(got.Trailer) != 0 || got.Header.Get("Authorization") != "" || got.Header.Get(pluginsdk.HeaderTenantID) != httpTenantID {
+		t.Fatalf("upstream trailers=%v tenant=%q", got.Trailer, got.Header.Get(pluginsdk.HeaderTenantID))
 	}
 }
 

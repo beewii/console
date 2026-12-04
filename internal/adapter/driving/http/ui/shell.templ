@@ -132,6 +132,9 @@ templ PlatformLayout(p PlatformShell) {
 						@navItem("/platform", t(ctx, "nav.operations"), icon.Inbox, p.Section == "operations", p.Attention)
 						@navItem("/platform/tenants", t(ctx, "nav.tenants"), icon.Boxes, p.Section == "tenants", 0)
 						@navItem("/platform/applications", t(ctx, "nav.applications"), icon.Server, p.Section == "applications", 0)
+						if p.Plugins {
+							@navItem("/platform/plugins", t(ctx, "nav.plugins"), icon.Puzzle, p.Section == "plugins", 0)
+						}
 					}
 				}
 			}

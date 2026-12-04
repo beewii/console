@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -34,22 +35,43 @@ var (
 type PluginTarget struct {
 	Port  uint32
 	Token string
+	// Routes are those of the process that serves the target.
+	Routes []pluginsdk.Route
 }
 
-// PluginInfo describes a loaded plugin for the console.
+// PluginInfo describes a loaded plugin for the consoles.
 type PluginInfo struct {
 	Name        string
 	Version     string
 	DisplayName string
 	Description string
 	HasUI       bool
+	Manifest    pluginsdk.Manifest
 }
 
-// PluginHost lists the loaded plugins and resolves the UI target of one; it
-// returns errors wrapping ErrPluginNotFound or ErrPluginUnavailable.
+// PluginHost lists the loaded plugins and resolves the UI target of one of
+// the given scope; it returns errors wrapping ErrPluginNotFound, also for a
+// plugin of another scope, or ErrPluginUnavailable.
 type PluginHost interface {
 	List() []PluginInfo
-	UITarget(ctx context.Context, name string) (PluginTarget, error)
+	UITarget(ctx context.Context, name string, scope pluginsdk.Scope) (PluginTarget, error)
+}
+
+// pluginMount is where a plugin UI is served and who it is served to: the
+// public base path, the number of path segments before the plugin path, the
+// scope a plugin needs there, and the identity headers the host states.
+type pluginMount struct {
+	name     string
+	basePath string
+	segments int
+	scope    pluginsdk.Scope
+	identity func(http.Header)
+	// public marks an anonymous route of host: it is served only while the
+	// plugin declares the path anonymous, and keeps its own Cache-Control.
+	public    bool
+	prefix    string
+	exactRoot bool
+	host      pluginsdk.RouteHost
 }
 
 // pluginResponseHeaders are the upstream headers the host never relays: a
@@ -73,6 +95,10 @@ var pluginNavigationHeaders = []string{"HX-Redirect", "HX-Location", "HX-Push", 
 var pluginHistoryHeaders = map[string]bool{"HX-Push": true, "HX-Push-Url": true, "HX-Replace-Url": true}
 
 var errPluginLocation = errors.New("plugin redirect outside its base path")
+
+// escapedOctet is an escape left in a path once decoded, which a plugin
+// decoding again would read as another character.
+var escapedOctet = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 
 // pluginRequestTimeout bounds a whole plugin exchange, body included, like
 // the public server's write timeout: a plugin that stops writing after its
@@ -139,12 +165,33 @@ func (b *cancelOnClose) Close() error {
 	return err
 }
 
-// pluginProxy forwards a request under /plugins/{plugin}/ to the plugin UI.
-// It runs after authentication and the permission check, inside every global
-// middleware. The client's credentials never reach the plugin: the host
-// states who is asking through its own headers.
+// pluginProxy forwards a request under /plugins/{plugin}/ to the UI of a
+// tenant plugin, for the tenant user asking.
 func (h *handler) pluginProxy(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("plugin")
+	name, actor := r.PathValue("plugin"), actorFromRequest(r)
+	h.proxyPlugin(w, r, pluginMount{name: name, basePath: "/plugins/" + name + "/", segments: 2, scope: pluginsdk.ScopeTenant, identity: func(header http.Header) {
+		header.Set(pluginsdk.HeaderTenantID, actor.TenantID)
+		header.Set(pluginsdk.HeaderUserID, actor.UserID)
+	}})
+}
+
+// platformPluginProxy forwards a request under /platform/plugins/{plugin}/
+// to the UI of a platform plugin, for the platform administrator asking. It
+// names no tenant or user, even for an administrator who owns a tenant.
+func (h *handler) platformPluginProxy(w http.ResponseWriter, r *http.Request) {
+	name, actor := r.PathValue("plugin"), platformActor(r)
+	h.proxyPlugin(w, r, pluginMount{name: name, basePath: "/platform/plugins/" + name + "/", segments: 3, scope: pluginsdk.ScopePlatform, identity: func(header http.Header) {
+		header.Set(pluginsdk.HeaderPrincipalID, actor.PrincipalID)
+		header.Set(pluginsdk.HeaderPlatformRole, actor.PlatformRole)
+	}})
+}
+
+// proxyPlugin forwards a request under a mount to the plugin UI. It runs
+// after authentication and the access check, inside every global middleware.
+// The client's credentials never reach the plugin: the host states who is
+// asking through its own headers.
+func (h *handler) proxyPlugin(w http.ResponseWriter, r *http.Request, mount pluginMount) {
+	name := mount.name
 	// The body is read first so an oversized one is refused before the
 	// plugin is resolved, which may restart it, or sees anything.
 	body, err := io.ReadAll(r.Body)
@@ -157,7 +204,7 @@ func (h *handler) pluginProxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
-	target, err := h.plugins.UITarget(r.Context(), name)
+	target, err := h.plugins.UITarget(r.Context(), name, mount.scope)
 	switch {
 	case errors.Is(err, ErrPluginNotFound):
 		h.pluginNotice(w, r, http.StatusNotFound, notFoundPage(), notFoundMain())
@@ -169,14 +216,22 @@ func (h *handler) pluginProxy(w http.ResponseWriter, r *http.Request) {
 		h.pluginNotice(w, r, http.StatusServiceUnavailable, pluginUnavailablePage(), pluginUnavailableMain())
 		return
 	}
-	prefix := "/plugins/" + name
-	upstreamPath, escapedUpstreamPath, err := pluginRequestPath(r.URL)
+	upstreamPath, escapedUpstreamPath, err := pluginRequestPath(r.URL, mount.segments)
 	if err != nil {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
-	basePath := prefix + "/"
-	actor := actorFromRequest(r)
+	// The check reads the path once decoded, which the plugin must read the
+	// same way: a dot or empty segment, or a segment still escaped, could
+	// lead it to another path than the one checked.
+	// The live process must still declare the prefix the mount comes from,
+	// anonymous, and the path must be anonymous for it.
+	if mount.public && (ambiguousPath(upstreamPath, escapedUpstreamPath) || !declaresAnonymous(target.Routes, mount.host, mount.prefix) || !publicAllowed(target.Routes, mount.host, upstreamPath, mount.exactRoot)) {
+		h.notFound(w, r)
+		return
+	}
+	basePath := mount.basePath
+	requestID, _ := r.Context().Value(requestIDKey).(string)
 	upstream := "127.0.0.1:" + strconv.FormatUint(uint64(target.Port), 10)
 	proxy := &httputil.ReverseProxy{
 		Transport: h.pluginTransport,
@@ -195,11 +250,10 @@ func (h *handler) pluginProxy(w http.ResponseWriter, r *http.Request) {
 			out.Header.Del("Cookie")
 			out.Header.Del("Authorization")
 			out.Header.Del("Proxy-Authorization")
-			out.Header.Set(pluginsdk.HeaderTenantID, actor.TenantID)
-			out.Header.Set(pluginsdk.HeaderUserID, actor.UserID)
+			mount.identity(out.Header)
 			out.Header.Set(pluginsdk.HeaderLocale, lang(r.Context()))
 			out.Header.Set(pluginsdk.HeaderBasePath, basePath)
-			out.Header.Set(pluginsdk.HeaderRequestID, actor.RequestID)
+			out.Header.Set(pluginsdk.HeaderRequestID, requestID)
 			out.Header.Set(pluginsdk.HeaderSourceURL, h.sourceURL)
 			out.Header.Set(pluginsdk.HeaderTheme, themeFromContext(r.Context()))
 			out.Header.Set(pluginsdk.HeaderToken, target.Token)
@@ -214,6 +268,7 @@ func (h *handler) pluginProxy(w http.ResponseWriter, r *http.Request) {
 			out.TransferEncoding = nil
 		},
 		ModifyResponse: func(response *http.Response) error {
+			cacheControl := strings.Join(response.Header.Values("Cache-Control"), ", ")
 			for _, header := range pluginResponseHeaders {
 				response.Header.Del(header)
 			}
@@ -221,8 +276,15 @@ func (h *handler) pluginProxy(w http.ResponseWriter, r *http.Request) {
 			response.Trailer = nil
 			response.Header.Del("Trailer")
 			response.Body = &withoutTrailers{ReadCloser: response.Body, response: response}
-			// Plugin pages are owner-only: no shared cache may keep one.
-			response.Header.Set("Cache-Control", "no-store")
+			// Console pages are private: no cache may keep one. A public page
+			// keeps the plugin's choice, no-store by default, and varies with
+			// HX-Request, which selects the document or the fragment.
+			switch {
+			case !mount.public || cacheControl == "":
+				response.Header.Set("Cache-Control", "no-store")
+			default:
+				response.Header.Set("Cache-Control", cacheControl)
+			}
 			for header := range response.Header {
 				if strings.HasPrefix(http.CanonicalHeaderKey(header), http.CanonicalHeaderKey(pluginsdk.HeaderPrefix)) {
 					delete(response.Header, header)
@@ -290,16 +352,53 @@ func (h *handler) pluginNotice(w http.ResponseWriter, r *http.Request, status in
 	h.renderPageOrFragment(w, r, status, page, fragment)
 }
 
+// adminPlugins lists the tenant plugins: a platform plugin stays invisible
+// to every tenant role.
 func (h *handler) adminPlugins(w http.ResponseWriter, r *http.Request) {
 	var rows []pluginRow
 	if h.plugins != nil {
 		for _, plugin := range h.plugins.List() {
+			if plugin.Manifest.Scope != pluginsdk.ScopeTenant {
+				continue
+			}
 			rows = append(rows, pluginRow{Name: plugin.Name, Version: plugin.Version, Title: pluginTitle(plugin), Description: plugin.Description, HasUI: plugin.HasUI})
 		}
 	}
 	title := t(r.Context(), "nav.plugins")
 	shell := h.userShell(r, "plugins", title, ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: title})
 	h.renderUser(w, r, http.StatusOK, shell, adminPluginsMain(rows))
+}
+
+// platformPlugins lists every plugin with its manifest for the platform
+// administrator.
+func (h *handler) platformPlugins(w http.ResponseWriter, r *http.Request) {
+	var plugins []PluginInfo
+	if h.plugins != nil {
+		plugins = h.plugins.List()
+	}
+	title := t(r.Context(), "platform.plugins.title")
+	h.renderPlatform(w, r, http.StatusOK, h.platformShell(r, "plugins", title, ui.Crumb{Label: title}), platformPluginsMain(plugins))
+}
+
+// routeHostKey is the message key naming a route host.
+func routeHostKey(host pluginsdk.RouteHost) string {
+	if host == pluginsdk.RouteHostBase {
+		return "platform.plugins.host_base"
+	}
+	return "platform.plugins.host_tenant"
+}
+
+// routeAccessKey is the message key naming a route access.
+func routeAccessKey(access pluginsdk.RouteAccess) string {
+	switch access {
+	case pluginsdk.RouteAccessAnonymous:
+		return "platform.plugins.access_anonymous"
+	case pluginsdk.RouteAccessPrincipal:
+		return "platform.plugins.access_principal"
+	case pluginsdk.RouteAccessMember:
+		return "platform.plugins.access_member"
+	}
+	return "platform.plugins.access_admin"
 }
 
 // pluginTitle is the display name the plugin describes itself with, or its
@@ -312,22 +411,43 @@ func pluginTitle(plugin PluginInfo) string {
 	return plugin.Name
 }
 
-// pluginRequestPath is the request path below /plugins/{plugin}, decoded and
-// escaped. The mount is removed by segment from the escaped form: the plugin
-// name may itself be escaped, and the remainder keeps its escaped segments.
-func pluginRequestPath(requestURL *url.URL) (string, string, error) {
-	// Either of the two mount segments may be escaped, so they are skipped
-	// by position, not matched.
-	segments := strings.SplitN(strings.TrimPrefix(requestURL.EscapedPath(), "/"), "/", 3)
-	if len(segments) < 3 {
+// pluginRequestPath is the request path below the first mount segments, such
+// as /plugins/{plugin}, decoded and escaped. The mount is removed by segment
+// from the escaped form: the plugin name may itself be escaped, and the
+// remainder keeps its escaped segments.
+func pluginRequestPath(requestURL *url.URL, mount int) (string, string, error) {
+	// Any mount segment may be escaped, so they are skipped by position, not
+	// matched.
+	segments := strings.SplitN(strings.TrimPrefix(requestURL.EscapedPath(), "/"), "/", mount+1)
+	if len(segments) <= mount {
 		return "/", "", nil
 	}
-	escaped := "/" + segments[2]
+	escaped := "/" + segments[mount]
 	decoded, err := url.PathUnescape(escaped)
 	if err != nil {
 		return "", "", err
 	}
 	return decoded, escaped, nil
+}
+
+// ambiguousPath reports a path the plugin could split otherwise than the
+// host checks it: an escaped slash or backslash in the escaped form, which a
+// plugin router keeps inside one segment, or, once decoded, a dot or empty
+// segment or a segment still escaped. A trailing slash is kept.
+func ambiguousPath(path, escaped string) bool {
+	if lower := strings.ToLower(escaped); strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") {
+		return true
+	}
+	if escapedOctet.MatchString(path) || strings.Contains(path, "\\") {
+		return true
+	}
+	segments := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	for index, segment := range segments {
+		if segment == "." || segment == ".." || segment == "" && index < len(segments)-1 {
+			return true
+		}
+	}
+	return false
 }
 
 // confinePluginNavigation confines an HTMX navigation header. HX-Location
@@ -382,5 +502,10 @@ func confinePluginLocation(location string, request *url.URL, basePath string) (
 	prefix := strings.TrimSuffix(basePath, "/")
 	escaped := resolved.EscapedPath()
 	resolved.Path, resolved.RawPath = prefix+resolved.Path, prefix+escaped
+	// Under the root mount a path starting with // would read as another
+	// host.
+	if strings.HasPrefix(resolved.Path, "//") || strings.HasPrefix(resolved.Path, "/\\") {
+		return "", false
+	}
 	return resolved.String(), true
 }

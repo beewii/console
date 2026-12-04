@@ -108,11 +108,12 @@
 // tenant owner's Applications page only. A failed read shows a notice and
 // keeps the page.
 //
-// GET /admin/plugins lists the loaded plugins for manage_plugins, held by the
-// tenant owner alone, also when Options.Plugins is nil, so the Workspace link
-// never fails. Each title and description is the descriptor's display name
-// (or the plugin name) and description, escaped: the one UI text not from a
-// catalog, since a plugin ships its own catalogs.
+// GET /admin/plugins lists the loaded tenant plugins for manage_plugins, held
+// by the tenant owner alone, also when Options.Plugins is nil, so the
+// Workspace link never fails; a platform plugin is invisible there and is 404
+// under /plugins/. Each title and description is the descriptor's display
+// name (or the plugin name) and description, escaped: the one UI text not
+// from a catalog, since a plugin ships its own catalogs.
 //
 // When Options.Plugins is set, /plugins/{plugin}/ forwards any method to the
 // plugin UI, after requireAuth and the tenant manage_plugins permission and
@@ -124,14 +125,41 @@
 // never forwards Cookie or Authorization, drops Set-Cookie, the security and
 // cache headers of the response (plugin pages are no-store), skips 1xx
 // responses, and confines Location and the HTMX navigation headers under the
-// base path. Unknown or headless plugins are 404, unavailable ones 503,
-// failures 502, and a viewer without manage_plugins 403
-// (requirePluginPermission), rendered as no-store notice pages or fragments;
-// a boosted GET also gets HX-Redirect to the same URL, so the notice loads as
-// a full page even in a plugin document, which has no console.js. In console documents,
-// assets/app/console.js swaps an HTML notice that answers a boosted
-// navigation with a 4xx or 5xx status, which htmx would otherwise leave
-// unswapped.
+// base path. Unknown or headless plugins, and plugins of another scope, are
+// 404, unavailable ones 503, failures 502, and a viewer without
+// manage_plugins 403 (requirePluginPermission); the scope is checked on the
+// process that serves the target. These answers are no-store notice pages or
+// fragments; a boosted GET also gets HX-Redirect to the same URL, so the
+// notice loads as a full page even in a plugin document, which has no
+// console.js. In console documents, assets/app/console.js swaps an HTML
+// notice that answers a boosted navigation with a 4xx or 5xx status, which
+// htmx would otherwise leave unswapped.
+//
+// When Options.Standalone and Options.PlatformPlugins are both set (the
+// composition root sets PlatformPlugins in standalone mode only), the base
+// host serves GET /platform/plugins, every plugin with its manifest, and
+// /platform/plugins/{plugin}/, the same proxy for a platform plugin, both
+// behind requirePlatform. A platform page carries the principal ID and the
+// platform role instead of the tenant and user headers.
+//
+// Public plugin routes are mounted at NewHandler time from the manifests the
+// plugin host lists, after every host route and before the not-found
+// fallbacks. Only anonymous routes of plugins with a UI are public. A
+// platform plugin claims the base root (exact) and first-level base paths
+// directly; every other route is /p/<plugin><prefix>, on tenant hosts for a
+// tenant plugin and on the base host for a platform one, which never serves a
+// tenant host. A direct claim whose first segment is reserved
+// (reservedPluginPaths) or that the base mux already routes is refused, and
+// two plugins claiming one path on one host are both refused; each refusal is
+// a warning. A plugin owning the base root replaces the home page there. A
+// public route goes through a rate limiter of the sign-in kind with buckets
+// of its own, refuses a service worker script on a direct mount and a path
+// still escaped once decoded, states no user (the
+// tenant ID only, on a tenant host), keeps the plugin Cache-Control (no-store
+// by default) and varies with HX-Request; it is served only while the
+// process behind the target still declares the path anonymous, the most
+// specific declared prefix deciding. Route changes take effect at the next
+// start. Console pages stay no-store.
 //
 // When Options.Teams is set, /o/{organizationSlug}/teams routes require the
 // manage_teams organization permission. Team and team-membership writes follow

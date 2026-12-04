@@ -94,6 +94,7 @@ func (h *handler) platformShell(r *http.Request, section, title string, crumbs .
 		Collapsed:     sidebarCollapsed(r),
 		WorkspaceHref: "/tenants",
 		Create:        h.localBootstrap(),
+		Plugins:       h.platformPluginsConsole,
 		Theme:         themeFromRequest(r),
 		Path:          r.URL.RequestURI(),
 	}

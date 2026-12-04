@@ -221,7 +221,7 @@ templ shellHeader(crumbs []Crumb) {
 
 templ navItem(href, label string, glyph func(...icon.Props) templ.Component, active bool, count int) {
 	@sidebar.MenuItem() {
-		@sidebar.MenuButton(sidebar.MenuButtonProps{Href: href, IsActive: active, Tooltip: label, Attributes: ariaCurrent(active)}) {
+		@sidebar.MenuButton(sidebar.MenuButtonProps{Href: href, IsActive: active, Tooltip: label, Attributes: navAttributes(href, active)}) {
 			@glyph()
 			<span>{ label }</span>
 		}
@@ -262,7 +262,7 @@ templ appSwitcher(apps []App, workspace string) {
 						@dropdownmenu.Label() {
 							{ t(ctx, "switcher.app.heading") }
 						}
-						@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/"}) {
+						@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/", Attributes: templ.Attributes{"hx-boost": "false"}}) {
 							<span aria-hidden="true" class="bw-tile size-6 text-[10px] bg-tint-slate-soft text-tint-slate-strong">C</span>
 							<span class="flex-1">Console</span>
 							@icon.Check(icon.Props{Size: 16, Attributes: templ.Attributes{"aria-label": t(ctx, "switcher.app.current")}})
@@ -488,4 +488,18 @@ func ariaCurrent(active bool) templ.Attributes {
 		return templ.Attributes{"aria-current": "page"}
 	}
 	return nil
+}
+
+// navAttributes marks the current page and loads the root as a full page: a
+// platform plugin may own it, and its document needs its own head.
+func navAttributes(href string, active bool) templ.Attributes {
+	attributes := ariaCurrent(active)
+	if href != "/" {
+		return attributes
+	}
+	if attributes == nil {
+		attributes = templ.Attributes{}
+	}
+	attributes["hx-boost"] = "false"
+	return attributes
 }

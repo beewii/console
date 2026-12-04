@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -337,12 +338,26 @@ func TestPublicPluginRouteFailsClosedAfterARestart(t *testing.T) {
 
 // A host notice links home outside boosted navigation: a platform plugin may
 // own the root, and its document must load with its own head.
-func TestHostNoticesLinkHomeWithoutBoost(t *testing.T) {
+// Host pages of the base host link home outside boosted navigation: a
+// platform plugin may own the root, and its document must load with its own
+// head.
+func TestBaseHostPagesLinkHomeWithoutBoost(t *testing.T) {
 	base := pluginsdk.RouteHostBase
 	handler, _ := newPublicPluginHandler(t, &fakePluginHost{plugins: []PluginInfo{platformPlugin("site", anonymous("/", base))}})
-	response := serve(handler, publicRequest(http.MethodGet, "http://app.localhost:8080/admin/nothing", nil, false))
-	if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), `href="/" hx-boost="false"`) {
-		t.Fatalf("notice: %d\n%s", response.Code, response.Body.String())
+	homeLink := regexp.MustCompile(`<a\b[^>]*\shref="/"[^>]*>`)
+	for path, status := range map[string]int{"/admin/nothing": http.StatusNotFound, "/account": http.StatusOK} {
+		request := publicRequest(http.MethodGet, "http://app.localhost:8080"+path, nil, false)
+		request.AddCookie(session())
+		response := serve(handler, request)
+		links := homeLink.FindAllString(response.Body.String(), -1)
+		if response.Code != status || len(links) == 0 {
+			t.Fatalf("%s: %d, %d home links", path, response.Code, len(links))
+		}
+		for _, link := range links {
+			if !strings.Contains(link, `hx-boost="false"`) {
+				t.Fatalf("%s: boosted home link %s", path, link)
+			}
+		}
 	}
 }
 

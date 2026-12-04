@@ -76,6 +76,15 @@ it already has. On restart the console catches up from its own change feed.
   ([Resource lifecycle](operations/resource-lifecycle.md#offboarding-a-local-tenant)). The support reads
   (`CONSOLE_APP_<ID>_SUPPORT_READS`) are read by the core but no page renders
   them.
+- Plugins: out-of-process programs extend the console itself. A platform plugin
+  serves the whole instance from the platform pages. A tenant plugin is offered by
+  the platform and enabled by each tenant owner, and serves only the tenants that
+  enabled it. Plugin pages render inside the console shell, with their own
+  navigation, behind permissions granted to console roles. A plugin can keep its own
+  data, receive the console's change events, render blocks in console pages, and,
+  for a platform plugin, run declared tenancy commands under its own actor. Plugins
+  extend the control plane, never an application
+  ([Plugins](development/plugins.md)).
 
 ## Invariants
 
@@ -95,6 +104,16 @@ it already has. On restart the console catches up from its own change feed.
   others.
 - A transient failure is retried with backoff. A rejected write is recorded on
   the tenant, and the next full pass retries it.
+- No application data ever reaches a plugin. A plugin receives identifiers,
+  names, slugs, roles and statuses from the console, like an application does.
+- A plugin never receives the console's credentials, its environment, or access
+  to a core table. It owns one database role and one schema, and reads the core
+  only through the frozen views of `plugin_api_v1`, which expose no email,
+  display name or locale.
+- A tenant plugin is off for a tenant until that tenant enables it. Its pages,
+  settings, events and views reach the tenants that enabled it only.
+- Plugin processes are started by the server, which also delivers their events,
+  and by the purge worker to notify a tenant purge. No other job starts a plugin.
 
 ## Foundations
 

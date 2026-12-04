@@ -3,6 +3,7 @@ package httpadapter
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -417,6 +418,8 @@ func TestPluginNavigationInThePlatformShells(t *testing.T) {
 	upstream := htmlUpstream(t, nil)
 	auth, tenancy := defaultFakes()
 	auth.identity = platformAdmin
+	// Any organization read fails and logs: none may happen without a tenant.
+	tenancy.listErr = errors.New("organization read")
 	grants := &fakePluginGrants{grants: map[string][]string{"admin:platform": {"site.manage"}}}
 	var logs bytes.Buffer
 	options := pluginHandlerOptions(auth, tenancy, navigationPlugins(upstream.port(t)), grants, true)
@@ -450,12 +453,40 @@ func TestPluginNavigationInThePlatformShells(t *testing.T) {
 			t.Fatalf("fragment=%v: framed principal page: %d\n%s", fragment, response.Code, framed)
 		}
 	}
-	if strings.Contains(logs.String(), "list organizations for shell") {
-		t.Fatalf("the shell read organizations without a tenant:\n%s", logs.String())
+	if response := serve(handler, platformRequest(http.MethodGet, "/search?q=ada", nil, true)); response.Code != http.StatusOK || strings.Contains(response.Body.String(), "cmdk-item") {
+		t.Fatalf("search without a tenant: %d\n%s", response.Code, response.Body.String())
+	}
+	if strings.Contains(logs.String(), "organization read") {
+		t.Fatalf("organizations read without a tenant:\n%s", logs.String())
 	}
 	// Without the platform role, or in managed mode, no platform link.
 	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000304"}
 	if body := serve(handler, platformRequest(http.MethodGet, "/tenants", nil, false)).Body.String(); strings.Contains(body, "/platform/plugins/site/") || !strings.Contains(body, `href="/me/plugins/site/account"`) {
 		t.Fatalf("principal without the platform role:\n%s", body)
+	}
+}
+
+// A member page of an organization the viewer does not manage keeps the
+// Organization group on the managed ones: the member organization only
+// names the page.
+func TestMemberPluginPageKeepsTheManagedOrganization(t *testing.T) {
+	upstream := htmlUpstream(t, nil)
+	auth, tenancy := defaultFakes()
+	managed := tenantdomain.Organization{ID: "00000000-0000-0000-0000-000000000103", TenantID: httpTenantID, Slug: "ops", Name: "Ops", Status: tenantdomain.StatusActive}
+	tenancy.organizations = []tenantdomain.Organization{managed, tenancy.resolveOrganization}
+	tenancy.organizationRoles = map[string]tenantdomain.OrganizationRole{"ops": tenantdomain.OrganizationRoleAdmin}
+	grants := &fakePluginGrants{grants: map[string][]string{"organization:member": {"billing.read"}}}
+	handler := newPluginGrantsHandler(auth, tenancy, navigationPlugins(upstream.port(t)), grants)
+	for _, fragment := range []bool{false, true} {
+		response := serve(handler, pluginRequest(http.MethodGet, "/o/main/plugins/billing/invoices", nil, fragment))
+		body := response.Body.String()
+		if response.Code != http.StatusOK || !strings.Contains(body, `href="/o/ops/overview"`) || !activeLink(sidebarGroup(body, tenancy.resolveOrganization.Name), "/o/main/plugins/billing/invoices") {
+			t.Fatalf("fragment=%v: %d\n%s", fragment, response.Code, body)
+		}
+		for _, hidden := range []string{`href="/o/main/overview"`, `href="/o/main/members"`, `href="/o/main/activity"`} {
+			if strings.Contains(body, hidden) {
+				t.Fatalf("fragment=%v: links %s", fragment, hidden)
+			}
+		}
 	}
 }

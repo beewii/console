@@ -58,9 +58,13 @@ func (h *handler) userShell(r *http.Request, section, title string, crumbs ...ui
 		}
 	}
 	h.userPluginNavigation(r, &s, accesses)
+	// The organization of the page selects the Organization group only when
+	// the viewer manages it: a member page of another one keeps the group on
+	// the organizations the viewer manages.
 	if access, ok := r.Context().Value(organizationAccessKey).(tenantdomain.OrganizationAccess); ok {
-		org := shellOrg(access, h.teamConsole != nil)
-		s.Org = &org
+		if org := shellOrg(access, h.teamConsole != nil); org.ManageMembers {
+			s.Org = &org
+		}
 	}
 	s.Apps = shellApps(h.launches(r, ""))
 	return s

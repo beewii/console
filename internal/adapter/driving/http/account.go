@@ -61,7 +61,8 @@ const searchResultLimit = 8
 // search returns the people the viewer manages whose name or address
 // contains the query, as items for the search dialog. Pages and actions are
 // rendered with the dialog itself. A tenant owner searches the workspace's
-// accounts; an organization manager searches their organizations' members.
+// accounts; an organization manager searches their organizations' members;
+// without a tenant, nobody is searched.
 func (h *handler) search(w http.ResponseWriter, r *http.Request) {
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	var commands []ui.Command
@@ -89,6 +90,9 @@ func (h *handler) searchPeople(r *http.Request, query string) []ui.Command {
 			}
 		}
 		return commands
+	}
+	if tenant.ID == "" {
+		return nil
 	}
 	accesses, err := h.tenancy.ListAccessibleOrganizations(r.Context(), tenant.ID, identity.ID)
 	if err != nil {

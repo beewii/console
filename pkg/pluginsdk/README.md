@@ -50,6 +50,8 @@ func main() { pluginsdk.Serve(example{}) }
   `Request.BasePath`; redirects use plugin paths, which the host maps, or an
   https URL on one of the declared `RedirectOrigins`. See
   `docs/development/plugins.md` for the whole contract.
+- A host answers `Unimplemented` to a Host call it does not serve; its own
+  documentation lists the calls it serves.
 - A plugin that implements `HostClientSetter` receives a `HostClient` during
   `Initialize`. It reads and writes the configuration and secrets of that
   plugin only, per tenant or per instance (`GetInstanceConfig` and the other

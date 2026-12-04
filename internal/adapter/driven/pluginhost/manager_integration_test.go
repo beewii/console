@@ -151,7 +151,7 @@ func TestManagerRefusesAnInvalidManifest(t *testing.T) {
 	// The example declares its manifest; the identity-only fixture is a
 	// tenant plugin that declares nothing and keeps its UI.
 	example := plugins[0].Manifest
-	if example.Scope != pluginsdk.ScopeTenant || len(example.Routes) != 1 || example.Routes[0] != (pluginsdk.Route{Prefix: "/", Host: pluginsdk.RouteHostTenant, Access: pluginsdk.RouteAccessAdmin}) {
+	if example.Scope != pluginsdk.ScopeTenant || len(example.Routes) != 1 || example.Routes[0] != (pluginsdk.Route{Prefix: "/", Host: pluginsdk.RouteHostTenant, Access: pluginsdk.RouteAccessAdmin, FullDocument: true}) {
 		t.Fatalf("example manifest = %+v", example)
 	}
 	if plugins[1].Manifest.Scope != pluginsdk.ScopeTenant || len(plugins[1].Manifest.Routes) != 0 {

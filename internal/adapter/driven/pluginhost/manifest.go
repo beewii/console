@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/beewii/console/pkg/pluginsdk"
 	"github.com/beewii/console/pkg/pluginsdk/pluginv1"
 )
 
@@ -17,8 +19,6 @@ var (
 	routePrefix = regexp.MustCompile(`^/(?:[a-z0-9-]+(?:/[a-z0-9-]+)*)?$`)
 	// A dotted lower-case name, such as invoices.read or tenant.home.
 	dottedName = regexp.MustCompile(`^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$`)
-	// A role name, such as owner or admin:platform.
-	roleName = regexp.MustCompile(`^[a-z][a-z0-9_]*(?::[a-z][a-z0-9_]*)?$`)
 	// An event type follows the application facts: <resource>.<action>.v<n>.
 	eventType = regexp.MustCompile(`^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.v[1-9][0-9]*$`)
 	// A Host command is the name of a Host RPC, such as CreateTenant.
@@ -26,6 +26,16 @@ var (
 	// A language tag, such as en, pt-BR or x-demo.
 	languageTag = regexp.MustCompile(`^(?:[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*|[Xx](?:-[A-Za-z0-9]{1,8})+)$`)
 )
+
+// grantableRoles is the closed set of roles a permission can be granted to.
+var grantableRoles = []string{
+	pluginsdk.RoleTenantOwner,
+	pluginsdk.RoleTenantMember,
+	pluginsdk.RoleOrganizationOwner,
+	pluginsdk.RoleOrganizationAdmin,
+	pluginsdk.RoleOrganizationMember,
+	pluginsdk.RolePlatformAdmin,
+}
 
 // validateManifest checks what a descriptor declares before the host starts
 // its Host service. An unspecified scope is TENANT; every other enum must
@@ -74,8 +84,8 @@ func validateManifest(descriptor *pluginv1.Descriptor) error {
 		}
 		permissions[permission.GetKey()] = true
 		for j, role := range permission.GetDefaultRoles() {
-			if !roleName.MatchString(role) {
-				return fmt.Errorf("%s.default_roles[%d]: %q is not a role name", field, j, role)
+			if !slices.Contains(grantableRoles, role) {
+				return fmt.Errorf("%s.default_roles[%d]: %q is not a role the host grants", field, j, role)
 			}
 		}
 	}
@@ -142,8 +152,8 @@ func validateManifest(descriptor *pluginv1.Descriptor) error {
 
 // refuseUnserved refuses a declaration this host does not serve yet, so no
 // plugin runs with part of its manifest silently ignored: only a tenant
-// plugin with tenant-host administration routes is served, behind
-// manage_plugins.
+// plugin with one tenant-host administration route at /, answering whole
+// documents, is served at /plugins/<name>/ behind manage_plugins.
 func refuseUnserved(descriptor *pluginv1.Descriptor) error {
 	if descriptor.GetScope() == pluginv1.Scope_SCOPE_PLATFORM {
 		return errors.New("scope: this host serves no platform plugin yet")
@@ -152,8 +162,14 @@ func refuseUnserved(descriptor *pluginv1.Descriptor) error {
 		if route.GetHost() != pluginv1.RouteHost_ROUTE_HOST_TENANT || route.GetAccess() != pluginv1.RouteAccess_ROUTE_ACCESS_ADMIN {
 			return fmt.Errorf("routes[%d]: this host serves tenant-host administration routes only", i)
 		}
+		if route.GetPrefix() != "/" {
+			return fmt.Errorf("routes[%d].prefix: this host serves the / prefix only", i)
+		}
 		if route.GetPermission() != "" {
 			return fmt.Errorf("routes[%d].permission: this host does not serve route permissions yet", i)
+		}
+		if !route.GetFullDocument() {
+			return fmt.Errorf("routes[%d].full_document: this host frames no plugin page yet", i)
 		}
 	}
 	for _, section := range []struct {

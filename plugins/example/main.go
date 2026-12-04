@@ -30,7 +30,7 @@ func (example) Describe(context.Context) (pluginsdk.Descriptor, error) {
 		// A tenant plugin with one page in the tenant administration space.
 		Manifest: pluginsdk.Manifest{
 			Scope:  pluginsdk.ScopeTenant,
-			Routes: []pluginsdk.Route{{Prefix: "/", Host: pluginsdk.RouteHostTenant, Access: pluginsdk.RouteAccessAdmin}},
+			Routes: []pluginsdk.Route{{Prefix: "/", Host: pluginsdk.RouteHostTenant, Access: pluginsdk.RouteAccessAdmin, FullDocument: true}},
 		},
 	}, nil
 }

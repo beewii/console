@@ -78,18 +78,19 @@ of them. The SDK is tagged `pkg/pluginsdk/vX.Y.Z`.
 `Describe` returns the identity of the plugin and, in
 `pluginsdk.Descriptor.Manifest`, everything it declares it does. The host
 validates and records it (`Plugin.Manifest` of `pluginhost`). It serves a
-tenant plugin whose routes are tenant-host administration routes, mounted at
-`/plugins/<name>/` behind `manage_plugins`, and refuses any other declaration
-until it serves it: a platform scope, another route host or access, a route
-permission, and any permission, navigation entry, slot, event type, redirect
-origin, command, data schema version or extension service. No plugin runs with
-part of its manifest ignored.
+tenant plugin with at most one route: prefix `/`, tenant host, admin access,
+`FullDocument` set, mounted at `/plugins/<name>/` behind `manage_plugins`. It
+refuses any other declaration until it serves it: a platform scope, another
+route prefix, host or access, a route permission, a route without
+`FullDocument`, and any permission, navigation entry, slot, event type,
+redirect origin, command, data schema version or extension service. No plugin
+runs with part of its manifest ignored.
 
 | Field | Meaning and rule |
 | --- | --- |
-| `Scope` | `ScopeTenant` (the zero value, and what a plugin that declares nothing gets) serves the tenants that enable it; `ScopePlatform` serves the platform only and stays invisible to tenants. Any other value is refused. |
+| `Scope` | `ScopeTenant` (what an unspecified scope, the zero value, is read as) serves the tenants that enable it; `ScopePlatform` serves the platform only and stays invisible to tenants. Any other value is refused. |
 | `Routes` | `Prefix`, `Host` (`RouteHostBase` or `RouteHostTenant`, required) and `Access` (`RouteAccessAnonymous`, `RouteAccessPrincipal`, `RouteAccessMember` or `RouteAccessAdmin`, required). A prefix is `/` or an absolute path of lower-case letters, digits and hyphens with no empty segment and no trailing slash, such as `/privacy-policy`; a prefix appears once per host. A tenant plugin declares no base-host route, and a plugin with routes must serve a UI. |
-| `Permissions` | `Key`, a dotted lower-case action unique in the plugin, such as `invoices.read`, and `DefaultRoles`, role names such as `owner` or `admin:platform`. |
+| `Permissions` | `Key`, a dotted lower-case action unique in the plugin, such as `invoices.read`, and `DefaultRoles`, roles the host grants: `tenant:owner`, `tenant:member`, `organization:owner`, `organization:admin`, `organization:member` or `admin:platform` (the `Role*` constants). |
 | `Navigation` | `Label` by language tag, with a non-empty `en`; `Path`, a route prefix or a path below one; `Permission`, empty or a declared key. |
 | `Slots` | `Name`, a dotted lower-case host slot unique in the plugin, such as `tenant.home`. |
 | `EventTypes` | Change events of the console, `<resource>.<action>.v<n>` with `n` from 1, such as `member.updated.v1`. |

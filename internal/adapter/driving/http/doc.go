@@ -154,7 +154,8 @@
 // a warning. A plugin owning the base root replaces the home page there. A
 // public route goes through a rate limiter of the sign-in kind with buckets
 // of its own, refuses a service worker script on a direct mount and a path
-// still escaped once decoded, states no user (the
+// still escaped once decoded (a literal unclean path gets the mux's 307 to
+// its canonical path first), answers its own refusals no-store, states no user (the
 // tenant ID only, on a tenant host), keeps the plugin Cache-Control (no-store
 // by default) and varies with HX-Request; it is served only while the
 // process behind the target still declares the path anonymous, the most

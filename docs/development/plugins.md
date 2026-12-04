@@ -354,6 +354,10 @@ base host. The plugin receives the path with its declared prefix, such as
   `Service-Worker`. A path with an escaped slash or backslash, or with a dot
   or empty segment, or a segment still escaped, once decoded, is refused on
   every public mount, so the plugin cannot split it otherwise than the host.
+  A literal `//`, `.` or `..` segment is redirected first, like on every host
+  route, to its canonical path with a `307`, which keeps the method; the
+  canonical path is checked when the client follows it. A refusal on a public
+  mount is `no-store`.
 - Routes are read at start: a plugin restarted with other routes keeps the
   mounts of the start, and a mount whose declared prefix the new process no
   longer declares anonymous answers 404, whatever deeper routes it declares.

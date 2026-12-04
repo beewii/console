@@ -145,6 +145,7 @@ func (h *handler) publicPluginHandler(route publicRoute) http.HandlerFunc {
 		// of the site, or at the slashless /p/<plugin>, it would control host
 		// pages or other plugins.
 		if r.Header.Get("Service-Worker") != "" && (route.direct() || !strings.HasPrefix(r.URL.EscapedPath(), route.basePath)) {
+			w.Header().Set("Cache-Control", "no-store")
 			h.notFound(w, r)
 			return
 		}

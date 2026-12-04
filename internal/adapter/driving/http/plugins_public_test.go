@@ -319,8 +319,8 @@ func TestPublicPluginRouteFailsClosedAfterARestart(t *testing.T) {
 	} {
 		plugins.liveRoutes = live
 		for _, path := range []string{"/pricing", "/pricing/annual"} {
-			if response := serve(handler, publicRequest(http.MethodGet, "http://app.localhost:8080"+path, nil, false)); response.Code != http.StatusNotFound {
-				t.Fatalf("%s %s: status %d", name, path, response.Code)
+			if response := serve(handler, publicRequest(http.MethodGet, "http://app.localhost:8080"+path, nil, false)); response.Code != http.StatusNotFound || response.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("%s %s: status %d, Cache-Control %q", name, path, response.Code, response.Header().Get("Cache-Control"))
 			}
 		}
 	}
@@ -386,8 +386,8 @@ func TestPublicPluginMountsRefuseWorkersAndEscapedPaths(t *testing.T) {
 	for _, path := range []string{"/", "/pricing/sw.js"} {
 		request := publicRequest(http.MethodGet, "http://app.localhost:8080"+path, nil, false)
 		request.Header.Set("Service-Worker", "script")
-		if response := serve(handler, request); response.Code != http.StatusNotFound {
-			t.Fatalf("worker script at %s: %d", path, response.Code)
+		if response := serve(handler, request); response.Code != http.StatusNotFound || response.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("worker script at %s: %d, Cache-Control %q", path, response.Code, response.Header().Get("Cache-Control"))
 		}
 	}
 	tenant := pluginsdk.RouteHostTenant
@@ -406,6 +406,14 @@ func TestPublicPluginMountsRefuseWorkersAndEscapedPaths(t *testing.T) {
 	for _, path := range []string{"/pricing/%252e%252e/admin", "/pricing/a%252Fb", "/pricing/a%255cb", "/pricing/%2e%2e/admin", "/pricing/%2e/x", "/pricing/a%2F%2Fb", "/pricing/a%5cb", "/pricing/a%2Fb", "/pricing/a%2fb", "/pricing/%2570rivate"} {
 		if response := serve(handler, publicRequest(http.MethodGet, "http://app.localhost:8080"+path, nil, false)); response.Code != http.StatusNotFound {
 			t.Fatalf("%s: %d", path, response.Code)
+		}
+	}
+	// A literal dot or empty segment is redirected to the canonical path,
+	// method kept, which is checked again when the client follows it.
+	for _, path := range []string{"/pricing//a", "/pricing/./a", "/pricing/a/../b"} {
+		response := serve(handler, publicRequest(http.MethodPost, "http://app.localhost:8080"+path, nil, false))
+		if response.Code != http.StatusTemporaryRedirect || !strings.HasPrefix(response.Header().Get("Location"), "/pricing/") {
+			t.Fatalf("%s: %d %q", path, response.Code, response.Header().Get("Location"))
 		}
 	}
 	if upstream.count() != 1 {

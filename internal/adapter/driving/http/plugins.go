@@ -227,6 +227,8 @@ func (h *handler) proxyPlugin(w http.ResponseWriter, r *http.Request, mount plug
 	// The live process must still declare the prefix the mount comes from,
 	// anonymous, and the path must be anonymous for it.
 	if mount.public && (ambiguousPath(upstreamPath, escapedUpstreamPath) || !declaresAnonymous(target.Routes, mount.host, mount.prefix) || !publicAllowed(target.Routes, mount.host, upstreamPath, mount.exactRoot)) {
+		// A later process may serve the path again: no cache keeps the refusal.
+		w.Header().Set("Cache-Control", "no-store")
 		h.notFound(w, r)
 		return
 	}

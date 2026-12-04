@@ -43,15 +43,16 @@ func (h *handler) userShell(r *http.Request, section, title string, crumbs ...ui
 	if h.standalone && identity.PlatformRole == platformAdminRole {
 		s.PlatformHref = h.sharedURL("/platform", nil)
 	}
-	if accesses, err := h.tenancy.ListAccessibleOrganizations(r.Context(), tenant.ID, identity.ID); err != nil {
+	accesses, err := h.tenancy.ListAccessibleOrganizations(r.Context(), tenant.ID, identity.ID)
+	if err != nil {
 		h.logger.ErrorContext(r.Context(), "list organizations for shell", "error", err)
-	} else {
-		for _, access := range accesses {
-			if org := shellOrg(access, h.teamConsole != nil); org.ManageMembers {
-				s.Orgs = append(s.Orgs, org)
-			}
+	}
+	for _, access := range accesses {
+		if org := shellOrg(access, h.teamConsole != nil); org.ManageMembers {
+			s.Orgs = append(s.Orgs, org)
 		}
 	}
+	h.userPluginNavigation(r, &s, accesses)
 	if access, ok := r.Context().Value(organizationAccessKey).(tenantdomain.OrganizationAccess); ok {
 		org := shellOrg(access, h.teamConsole != nil)
 		s.Org = &org
@@ -95,6 +96,7 @@ func (h *handler) platformShell(r *http.Request, section, title string, crumbs .
 		WorkspaceHref: "/tenants",
 		Create:        h.localBootstrap(),
 		Plugins:       h.platformPluginsConsole,
+		PluginLinks:   h.platformPluginNavigation(r),
 		Theme:         themeFromRequest(r),
 		Path:          r.URL.RequestURI(),
 	}

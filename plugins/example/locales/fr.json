@@ -1,7 +1,6 @@
 {
   "title": "Plugin d'exemple",
   "intro": "Cette page est servie par le plugin d'exemple au travers de la console. Ses réglages appartiennent à cet espace de travail.",
-  "back": "Retour aux plugins",
   "greeting.title": "Message d'accueil",
   "greeting.label": "Texte d'accueil",
   "greeting.help": "200 caractères au plus.",
@@ -21,7 +20,5 @@
   "token.cleared": "Jeton effacé.",
   "token.unknown": "Le jeton enregistré est illisible. Enregistrez-en un nouveau ou effacez-le.",
   "token.disabled": "Les secrets sont désactivés sur ce serveur : aucun jeton ne peut être enregistré.",
-  "error": "La console n'a pas pu terminer la requête. Réessayez.",
-  "skip_to_content": "Aller au contenu",
-  "source_code": "Code source"
+  "error": "La console n'a pas pu terminer la requête. Réessayez."
 }

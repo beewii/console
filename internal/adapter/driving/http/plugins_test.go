@@ -28,6 +28,9 @@ type fakePluginHost struct {
 	// liveRoutes, when set, are the routes of the serving process instead of
 	// the listed manifest, as after a restart into another binary.
 	liveRoutes []pluginsdk.Route
+	// origins, when set, are the redirect origins of each plugin instead of
+	// those of target.
+	origins map[string][]string
 }
 
 func (f *fakePluginHost) List() []PluginInfo { return f.plugins }
@@ -35,14 +38,26 @@ func (f *fakePluginHost) List() []PluginInfo { return f.plugins }
 var (
 	tenantManifest   = pluginsdk.Manifest{Scope: pluginsdk.ScopeTenant}
 	platformManifest = pluginsdk.Manifest{Scope: pluginsdk.ScopePlatform}
+	// exampleRoutes serve the whole example plugin in the tenant console.
+	exampleRoutes = []pluginsdk.Route{{Prefix: "/", Host: pluginsdk.RouteHostTenant, Access: pluginsdk.RouteAccessAdmin, Permission: "example.manage"}}
+	// fullDocumentRoutes serve the same console as documents of the plugin.
+	fullDocumentRoutes = []pluginsdk.Route{{Prefix: "/", Host: pluginsdk.RouteHostTenant, Access: pluginsdk.RouteAccessAdmin, Permission: "example.manage", FullDocument: true}}
+	examplePermissions = []pluginsdk.Permission{{Key: "example.manage", DefaultRoles: []string{"tenant:owner"}}}
 )
 
-// UITarget serves example as a tenant plugin, and any listed plugin with a UI
-// in its own scope.
+// UITarget serves example as a tenant plugin, with exampleRoutes unless the
+// target names its own, and any listed plugin with a UI in its own scope.
 func (f *fakePluginHost) UITarget(_ context.Context, name string, scope pluginsdk.Scope) (PluginTarget, error) {
 	f.resolved++
 	if name == "example" && scope == pluginsdk.ScopeTenant {
-		return f.target, f.err
+		target := f.target
+		if target.Routes == nil {
+			target.Routes, target.Permissions = exampleRoutes, examplePermissions
+		}
+		if f.origins != nil {
+			target.RedirectOrigins = f.origins[name]
+		}
+		return target, f.err
 	}
 	for _, plugin := range f.plugins {
 		if plugin.Name == name && name != "example" && plugin.HasUI && plugin.Manifest.Scope == scope {
@@ -51,10 +66,53 @@ func (f *fakePluginHost) UITarget(_ context.Context, name string, scope pluginsd
 			if f.liveRoutes != nil {
 				target.Routes = f.liveRoutes
 			}
+			target.Permissions = plugin.Manifest.Permissions
+			if f.origins != nil {
+				target.RedirectOrigins = f.origins[name]
+			}
 			return target, f.err
 		}
 	}
 	return PluginTarget{}, ErrPluginNotFound
+}
+
+// fakePluginGrants grants by role the keys of grants, to the plugin each key
+// is prefixed with.
+type fakePluginGrants struct {
+	mu     sync.Mutex
+	grants map[string][]string
+	err    error
+	asked  [][]string
+}
+
+func (f *fakePluginGrants) Granted(_ context.Context, plugin string, roles []string) (map[string][]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, slices.Clone(roles))
+	if f.err != nil {
+		return nil, f.err
+	}
+	granted := map[string][]string{}
+	for _, role := range roles {
+		for _, key := range f.grants[role] {
+			if strings.HasPrefix(key, plugin+".") {
+				granted[key] = append(granted[key], role)
+			}
+		}
+	}
+	return granted, nil
+}
+
+func (f *fakePluginGrants) set(role string, keys ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.grants[role] = keys
+}
+
+// defaultGrants give the tenant owner the example console and the platform
+// administrator the billing console.
+func defaultGrants() *fakePluginGrants {
+	return &fakePluginGrants{grants: map[string][]string{"tenant:owner": {"example.manage"}, "admin:platform": {"billing.manage"}}}
 }
 
 // pluginUpstream is a plugin UI that records what it receives.
@@ -101,7 +159,11 @@ func (u *pluginUpstream) count() int {
 }
 
 func newPluginTestHandler(auth *fakeAuth, tenancy *fakeTenancy, plugins PluginHost) http.Handler {
-	return NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Plugins: plugins, BaseURL: "http://app.localhost:8080", SourceURL: "https://git.example.test/app", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Development: true})
+	return newPluginGrantsHandler(auth, tenancy, plugins, defaultGrants())
+}
+
+func newPluginGrantsHandler(auth *fakeAuth, tenancy *fakeTenancy, plugins PluginHost, grants PluginGrants) http.Handler {
+	return NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Plugins: plugins, PluginGrants: grants, BaseURL: "http://app.localhost:8080", SourceURL: "https://git.example.test/app", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Development: true})
 }
 
 func pluginRequest(method, target string, body io.Reader, fragment bool) *http.Request {
@@ -137,7 +199,8 @@ func TestPluginProxyForwardsAsTheHostStates(t *testing.T) {
 		_, _ = io.WriteString(w, "<!doctype html><main>document</main>")
 	})
 	auth, tenancy := ownerFakes()
-	handler := newPluginTestHandler(auth, tenancy, &fakePluginHost{target: PluginTarget{Port: upstream.port(t), Token: "s3cret"}})
+	// A full-document route: the host relays the plugin's own page.
+	handler := newPluginTestHandler(auth, tenancy, &fakePluginHost{target: PluginTarget{Port: upstream.port(t), Token: "s3cret", Routes: fullDocumentRoutes, Permissions: examplePermissions}})
 
 	for _, fragment := range []bool{false, true} {
 		request := pluginRequest(http.MethodPost, "/plugins/example/settings/a%2Fb?x=1&y=2", strings.NewReader("greeting=hi"), fragment)
@@ -444,13 +507,23 @@ func TestPluginProxyResponsePolicy(t *testing.T) {
 
 func TestAdminPluginsPage(t *testing.T) {
 	host := &fakePluginHost{plugins: []PluginInfo{
-		{Name: "example", Version: "0.1.0", DisplayName: "Example plugin", Description: "Reference plugin bundled with the application.", HasUI: true, Manifest: tenantManifest},
+		{Name: "example", Version: "0.1.0", DisplayName: "Example plugin", Description: "Reference plugin bundled with the application.", HasUI: true, Manifest: pluginsdk.Manifest{Scope: pluginsdk.ScopeTenant, Routes: exampleRoutes, Permissions: []pluginsdk.Permission{{Key: "example.manage", DefaultRoles: []string{"tenant:owner"}}}}},
+		// Member pages only: nothing opens in the console.
+		{Name: "members-only", Version: "1.0.0", HasUI: true, Manifest: pluginsdk.Manifest{Scope: pluginsdk.ScopeTenant, Routes: []pluginsdk.Route{{Prefix: "/app", Host: pluginsdk.RouteHostTenant, Access: pluginsdk.RouteAccessMember, Permission: "members-only.use"}}}},
+		// The console opens at the shortest admin route the owner is granted.
+		{Name: "reports", Version: "1.0.0", HasUI: true, Manifest: pluginsdk.Manifest{Scope: pluginsdk.ScopeTenant, Routes: []pluginsdk.Route{
+			{Prefix: "/audit", Host: pluginsdk.RouteHostTenant, Access: pluginsdk.RouteAccessAdmin, Permission: "reports.audit"},
+			{Prefix: "/settings/advanced", Host: pluginsdk.RouteHostTenant, Access: pluginsdk.RouteAccessAdmin, Permission: "reports.manage"},
+			{Prefix: "/settings", Host: pluginsdk.RouteHostTenant, Access: pluginsdk.RouteAccessAdmin, Permission: "reports.manage"},
+		}, Permissions: []pluginsdk.Permission{{Key: "reports.audit", DefaultRoles: []string{"tenant:member"}}, {Key: "reports.manage", DefaultRoles: []string{"tenant:owner"}}}}},
 		{Name: "third-party", Version: "2.0.0", DisplayName: "<b>Third</b> party", Description: "Exports rows.", HasUI: false, Manifest: tenantManifest},
 		{Name: "unnamed", Version: "1.0.0", HasUI: false, Manifest: tenantManifest},
 		{Name: "billing", Version: "3.0.0", DisplayName: "Billing", HasUI: true, Manifest: platformManifest},
 	}}
 	auth, tenancy := ownerFakes()
-	handler := newPluginTestHandler(auth, tenancy, host)
+	// reports.audit is stored for the owner too, but the manifest grants it
+	// to members only: the console link skips /audit.
+	handler := newPluginGrantsHandler(auth, tenancy, host, &fakePluginGrants{grants: map[string][]string{"tenant:owner": {"example.manage", "reports.audit", "reports.manage"}}})
 	for _, fragment := range []bool{false, true} {
 		response := serve(handler, pluginRequest(http.MethodGet, "/admin/plugins", nil, fragment))
 		if response.Code != http.StatusOK {
@@ -460,7 +533,7 @@ func TestAdminPluginsPage(t *testing.T) {
 		body := response.Body.String()
 		for _, want := range []string{
 			"Example plugin", "Reference plugin bundled with the application.",
-			`href="/plugins/example/" hx-boost="false"`, "Open Example plugin",
+			`href="/plugins/example/"`, "Open Example plugin", `href="/plugins/reports/settings"`,
 			"&lt;b&gt;Third&lt;/b&gt; party", "Exports rows.", "No pages", "Version 2.0.0",
 			`href="/admin/plugins" data-slot="sidebar-menu-button" data-sidebar="menu-button" data-size="default" data-active`,
 		} {
@@ -468,7 +541,7 @@ func TestAdminPluginsPage(t *testing.T) {
 				t.Errorf("fragment=%v: page lacks %q", fragment, want)
 			}
 		}
-		if strings.Contains(body, `href="/plugins/third-party/"`) {
+		if strings.Contains(body, `href="/plugins/third-party/"`) || strings.Contains(body, `href="/plugins/members-only`) || strings.Contains(body, `href="/plugins/reports/audit"`) {
 			t.Fatalf("headless link: %s", body)
 		}
 		// A plugin without a display name is listed by name, with no

@@ -5,6 +5,9 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"crypto/rand"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func buildBinary(t *testing.T, output, pkg string) {
@@ -47,7 +52,7 @@ func startServe(t *testing.T, binary, pluginsDir, databaseURL string, extraEnv .
 		"PATH=" + os.Getenv("PATH"),
 		"CONSOLE_ENVIRONMENT=development",
 		"CONSOLE_HTTP_ADDRESS=127.0.0.1:0",
-		"CONSOLE_DATABASE_AUTO_MIGRATE=false",
+		"CONSOLE_DATABASE_AUTO_MIGRATE=true",
 		"CONSOLE_DATABASE_URL=" + databaseURL,
 		"CONSOLE_DATABASE_MIGRATION_URL=" + databaseURL,
 		"CONSOLE_PROVISIONING_DATABASE_URL=" + databaseURL,
@@ -134,11 +139,42 @@ func waitGone(t *testing.T, pid int, logs *serveLogs) {
 	t.Fatalf("plugin process %d still runs:\n%s", pid, logs.String())
 }
 
+// ownDatabase creates a database for this test only, which serve migrates on
+// start: the migration tests of other packages, run meanwhile on the shared
+// one, step it down and up, and serve writes the plugin grants on load.
+func ownDatabase(t *testing.T, databaseURL string) string {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	name := "cli_plugins_" + strings.ToLower(rand.Text())
+	if _, err := conn.Exec(t.Context(), "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		conn, err := pgx.Connect(context.Background(), databaseURL)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close(context.Background()) }()
+		_, _ = conn.Exec(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+	})
+	parsed, err := url.Parse(databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed.Path = "/" + name
+	return parsed.String()
+}
+
 func TestServeRunsPluginsWithoutTheHostEnvironment(t *testing.T) {
 	databaseURL := os.Getenv("CONSOLE_TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("CONSOLE_TEST_DATABASE_URL is not set")
 	}
+	databaseURL = ownDatabase(t, databaseURL)
 	dir := t.TempDir()
 	pluginsDir := filepath.Join(dir, "plugins")
 	binary := filepath.Join(dir, "console")

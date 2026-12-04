@@ -143,7 +143,7 @@ func TestPublicPluginPagesOnTheBaseHost(t *testing.T) {
 			if response.Code != http.StatusOK || response.Body.String() != want {
 				t.Fatalf("fragment=%v %s: %d %q", fragment, path, response.Code, response.Body)
 			}
-			if response.Header().Get("Set-Cookie") != "" || response.Header().Get("Content-Security-Policy") == "" || !strings.Contains(strings.Join(response.Header().Values("Vary"), ","), "HX-Request") {
+			if response.Header().Get("Set-Cookie") != "" || response.Header().Get("Content-Security-Policy") == "" || !strings.Contains(strings.Join(response.Header().Values("Vary"), ","), "HX-Request") || !strings.Contains(strings.Join(response.Header().Values("Vary"), ","), "HX-Boosted") {
 				t.Fatalf("%s headers: %v", path, response.Header())
 			}
 			wantCache := "no-store"
@@ -380,8 +380,8 @@ func TestPublicPluginRedirectsStayOnTheOrigin(t *testing.T) {
 		w.Header().Set("Location", location)
 		w.WriteHeader(http.StatusSeeOther)
 	})
-	handler, _ := newPublicPluginHandler(t, &fakePluginHost{target: PluginTarget{Port: upstream.port(t)}, plugins: []PluginInfo{platformPlugin("site", anonymous("/", pluginsdk.RouteHostBase))}})
-	for target, want := range map[string]string{"/thanks": "/thanks", "thanks": "/thanks", "//evil.example/x": "", "/.//evil.example/x": "", "https://evil.example/": ""} {
+	handler, _ := newPublicPluginHandler(t, &fakePluginHost{target: PluginTarget{Port: upstream.port(t), RedirectOrigins: []string{"https://pay.example.com"}}, plugins: []PluginInfo{platformPlugin("site", anonymous("/", pluginsdk.RouteHostBase))}})
+	for target, want := range map[string]string{"/thanks": "/thanks", "thanks": "/thanks", "//evil.example/x": "", "/.//evil.example/x": "", "https://evil.example/": "", "https://pay.example.com/c?s=1": "https://pay.example.com/c?s=1", "//pay.example.com/c": ""} {
 		location = target
 		response := serve(handler, publicRequest(http.MethodGet, "http://app.localhost:8080/", nil, false))
 		if want == "" {

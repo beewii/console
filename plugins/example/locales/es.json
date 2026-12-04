@@ -1,7 +1,6 @@
 {
   "title": "Plugin de ejemplo",
   "intro": "Esta página la sirve el plugin de ejemplo a través de la consola. Su configuración pertenece a este espacio de trabajo.",
-  "back": "Volver a los plugins",
   "greeting.title": "Saludo",
   "greeting.label": "Texto del saludo",
   "greeting.help": "200 caracteres como máximo.",
@@ -21,7 +20,5 @@
   "token.cleared": "Token borrado.",
   "token.unknown": "El token guardado no se puede leer. Guarde uno nuevo o bórrelo.",
   "token.disabled": "Los secretos están desactivados en este servidor: no se puede guardar ningún token.",
-  "error": "La consola no pudo completar la solicitud. Inténtelo de nuevo.",
-  "skip_to_content": "Ir al contenido",
-  "source_code": "Código fuente"
+  "error": "La consola no pudo completar la solicitud. Inténtelo de nuevo."
 }

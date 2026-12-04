@@ -7,6 +7,14 @@ import (
 )
 
 templ layout(title string) {
+	@documentLayout(title, true) {
+		{ children... }
+	}
+}
+
+// documentLayout is the console document; boost false loads every link and
+// form of the page as a full navigation, portaled content included.
+templ documentLayout(title string, boost bool) {
 	<!doctype html>
 	<html
 		lang={ lang(ctx) }
@@ -24,7 +32,7 @@ templ layout(title string) {
 			<script defer src="/assets/app/console.js"></script>
 			@components.Scripts()
 		</head>
-		<body class="min-h-screen style-nova" hx-boost="true">
+		<body class="min-h-screen style-nova" hx-boost={ boostValue(boost) }>
 			@skipLink()
 			{ children... }
 		</body>

@@ -143,3 +143,15 @@ func TestStartLogsPluginVariablesWithoutADirectory(t *testing.T) {
 		t.Fatalf("logs = %s", logs.String())
 	}
 }
+
+func TestLiveTargetCarriesTheRedirectOriginsOfTheServingProcess(t *testing.T) {
+	plugin := Plugin{Name: "billing", Manifest: pluginsdk.Manifest{RedirectOrigins: []string{"https://pay.example.com"}}}
+	target := liveTarget(plugin, Target{Port: 1})
+	if len(target.RedirectOrigins) != 1 || target.RedirectOrigins[0] != "https://pay.example.com" {
+		t.Fatalf("RedirectOrigins = %v", target.RedirectOrigins)
+	}
+	target.RedirectOrigins[0] = "https://changed.example.com"
+	if plugin.Manifest.RedirectOrigins[0] != "https://pay.example.com" {
+		t.Fatal("the target shares the origins of the manifest")
+	}
+}

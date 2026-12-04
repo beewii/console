@@ -211,4 +211,10 @@
 // to the application role only; its rollback refuses while rows remain. The
 // Instance methods of PluginSettingsStore seal with the additional data
 // instance|plugin|key, which no tenant secret shares.
+// Migration 000030 adds plugin_role_grants, the role definitions, such as
+// tenant:owner, each plugin permission is granted to, without tenant or RLS,
+// granted to the application role for reads and inserts only.
+// PluginRoleGrants.Seed adds the manifest defaults of a plugin and removes
+// nothing, so replicas on different manifests never undo each other; the
+// rollback drops the rows, since the next load writes them again.
 package persistence

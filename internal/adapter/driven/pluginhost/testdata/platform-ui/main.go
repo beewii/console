@@ -14,8 +14,18 @@ import (
 
 type fixture struct{}
 
+// Describe declares console pages for the platform administrator and pages
+// for any signed-in principal.
 func (fixture) Describe(context.Context) (pluginsdk.Descriptor, error) {
-	return pluginsdk.Descriptor{Name: filepath.Base(os.Args[0]), Version: "0.0.0", Manifest: pluginsdk.Manifest{Scope: pluginsdk.ScopePlatform}}, nil
+	name := filepath.Base(os.Args[0])
+	return pluginsdk.Descriptor{Name: name, Version: "0.0.0", Manifest: pluginsdk.Manifest{
+		Scope: pluginsdk.ScopePlatform,
+		Routes: []pluginsdk.Route{
+			{Prefix: "/", Host: pluginsdk.RouteHostBase, Access: pluginsdk.RouteAccessAdmin, Permission: name + ".manage"},
+			{Prefix: "/account", Host: pluginsdk.RouteHostBase, Access: pluginsdk.RouteAccessPrincipal},
+		},
+		Permissions: []pluginsdk.Permission{{Key: name + ".manage", DefaultRoles: []string{pluginsdk.RolePlatformAdmin}}},
+	}}, nil
 }
 
 func main() {

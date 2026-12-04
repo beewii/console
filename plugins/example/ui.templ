@@ -1,83 +1,37 @@
 package main
 
 import (
-	"github.com/axadrn/shadcn-templ/v2/components"
 	"github.com/axadrn/shadcn-templ/v2/components/button"
 	"github.com/axadrn/shadcn-templ/v2/components/input"
-
 )
 
-// document is the full page for a direct load, with the same assets as the
-// host layout, which the host serves from its own origin: the stylesheet,
-// HTMX and the shadcn-templ bundle of the same module version, so the hash
-// matches the one the host serves.
-templ document(state pageState) {
-	<!doctype html>
-	<html
-		lang={ state.Lang }
-		if dataTheme(state.Theme) != "" {
-			data-theme={ dataTheme(state.Theme) }
+// content is the page the host renders in its console shell, for a direct
+// load and an HTMX request alike. hx-history="false": htmx keeps no snapshot
+// of the tenant's settings, so Back always asks the host, which checks the
+// permission again.
+templ content(state pageState) {
+	<div hx-history="false">
+		<h1 class="text-2xl font-semibold tracking-tight">{ t(ctx, "title") }</h1>
+		<p class="mb-6 mt-1 max-w-2xl text-sm text-muted-foreground">{ t(ctx, "intro") }</p>
+		switch state.Notice {
+			case noticeGreetingSaved:
+				@notice(t(ctx, "greeting.saved"))
+			case noticeTokenStored:
+				@notice(t(ctx, "token.stored"))
+			case noticeTokenCleared:
+				@notice(t(ctx, "token.cleared"))
 		}
-	>
-		<head>
-			<meta charset="utf-8"/>
-			<meta name="viewport" content="width=device-width, initial-scale=1"/>
-			<meta name="color-scheme" content={ colorScheme(state.Theme) }/>
-			<title>{ t(ctx, "title") }</title>
-			<link rel="stylesheet" href="/assets/css/output.css"/>
-			<script defer src="/assets/vendor/htmx.min.js"></script>
-			@components.Scripts()
-		</head>
-		<body class="min-h-screen style-nova" hx-boost="true">
-			@fragment(state)
-		</body>
-	</html>
-}
-
-// fragment is what a boosted navigation swaps into the body.
-templ fragment(state pageState) {
-	<title>{ t(ctx, "title") }</title>
-	<a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-2 focus:outline-offset-2 focus:outline-ring">{ t(ctx, "skip_to_content") }</a>
-	// hx-history="false": htmx keeps no snapshot of the tenant's settings, so
-	// Back always asks the host, which checks manage_plugins again.
-	<div class="min-h-svh bg-surface" hx-history="false">
-		<main id="main-content" class="mx-auto w-full max-w-3xl px-4 py-10 sm:px-8 sm:py-14">
-			// A full load: the console head, which this document does not
-			// carry, comes back with its own scripts.
-			<p class="text-sm"><a href="/admin/plugins" hx-boost="false" class="text-muted-foreground underline-offset-4 hover:underline focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{ t(ctx, "back") }</a></p>
-			<h1 class="mt-4 text-2xl font-semibold tracking-tight">{ t(ctx, "title") }</h1>
-			<p class="mb-6 mt-1 max-w-2xl text-sm text-muted-foreground">{ t(ctx, "intro") }</p>
-			switch state.Notice {
-				case noticeGreetingSaved:
-					@notice() {
-						{ t(ctx, "greeting.saved") }
-					}
-				case noticeTokenStored:
-					@notice() {
-						{ t(ctx, "token.stored") }
-					}
-				case noticeTokenCleared:
-					@notice() {
-						{ t(ctx, "token.cleared") }
-					}
-			}
-			switch state.Error {
-				case errorGreetingTooLong:
-					@failure(t(ctx, "greeting.too_long"))
-				case errorTokenRequired:
-					@failure(t(ctx, "token.required"))
-				case errorHost:
-					@failure(t(ctx, "error"))
-			}
-			if !state.Unavailable {
-				@settings(state)
-			}
-			// The page body carries the source offer: a boosted navigation
-			// swaps the body only.
-			if state.SourceURL != "" {
-				<p class="mt-8"><a href={ templ.SafeURL(state.SourceURL) } rel="noopener" hx-boost="false" class="text-sm text-muted-foreground underline-offset-4 hover:underline focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{ t(ctx, "source_code") }</a></p>
-			}
-		</main>
+		switch state.Error {
+			case errorGreetingTooLong:
+				@failure(t(ctx, "greeting.too_long"))
+			case errorTokenRequired:
+				@failure(t(ctx, "token.required"))
+			case errorHost:
+				@failure(t(ctx, "error"))
+		}
+		if !state.Unavailable {
+			@settings(state)
+		}
 	</div>
 }
 
@@ -138,8 +92,6 @@ templ failure(text string) {
 	<div role="alert" class="mb-6 rounded-xl border px-4 py-3 text-sm bw-veil-danger">{ text }</div>
 }
 
-templ notice() {
-	<div role="status" class="mb-6 rounded-xl border px-4 py-3 text-sm bw-veil-success">
-		{ children... }
-	</div>
+templ notice(text string) {
+	<div role="status" class="mb-6 rounded-xl border px-4 py-3 text-sm bw-veil-success">{ text }</div>
 }

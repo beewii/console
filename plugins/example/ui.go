@@ -9,7 +9,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/a-h/templ"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -34,16 +33,12 @@ const (
 )
 
 type pageState struct {
-	Lang           string
 	BasePath       string
 	Greeting       string
 	GreetingInput  string
 	TokenStored    bool
 	TokenUnknown   bool
 	SecretsEnabled bool
-	SourceURL      string
-	// Theme is light, dark or system, as the host states it.
-	Theme string
 	// Unavailable hides the settings, which could not be read.
 	Unavailable bool
 	Notice      string
@@ -75,8 +70,7 @@ func newUI(catalogs *pluginsdk.Catalogs) http.Handler {
 
 func (u *ui) base(ctx context.Context) pageState {
 	request := pluginsdk.RequestFromContext(ctx)
-	localizer, _ := ctx.Value(localizerKey{}).(pluginsdk.Localizer)
-	return pageState{Lang: localizer.Tag, BasePath: request.BasePath, SourceURL: request.SourceURL, Theme: request.Theme, SecretsEnabled: true}
+	return pageState{BasePath: request.BasePath, SecretsEnabled: true}
 }
 
 // state reads the settings of the tenant the host names. The token value is
@@ -215,33 +209,12 @@ func (u *ui) fail(w http.ResponseWriter, r *http.Request, err error) {
 	u.render(w, r, code, state)
 }
 
-// dataTheme is the html attribute the host layout renders: empty leaves the
-// operating system in charge.
-func dataTheme(theme string) string {
-	if theme == "light" || theme == "dark" {
-		return theme
-	}
-	return ""
-}
-
-// colorScheme tells the browser which built-in controls to draw.
-func colorScheme(theme string) string {
-	if theme := dataTheme(theme); theme != "" {
-		return theme
-	}
-	return "light dark"
-}
-
-// render answers like the host: the fragment for an HTMX request, the full
-// document otherwise.
+// render answers the content of the page: the host renders it in its own
+// document, or in the fragment of an HTMX request.
 func (u *ui) render(w http.ResponseWriter, r *http.Request, code int, state pageState) {
-	var component templ.Component = document(state)
-	if strings.EqualFold(r.Header.Get("HX-Request"), "true") {
-		component = fragment(state)
-	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
-	if err := component.Render(r.Context(), w); err != nil {
+	if err := content(state).Render(r.Context(), w); err != nil {
 		slog.ErrorContext(r.Context(), "render example plugin page", "error", err)
 	}
 }

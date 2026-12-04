@@ -35,8 +35,10 @@ type Options struct {
 	Tenancy   tenancyResolver
 	Teams     teamManager
 	Platform  platformManager
-	// Plugins serves /plugins/{plugin}/ when set.
-	Plugins PluginHost
+	// Plugins serves the plugin pages when set; PluginGrants holds the roles
+	// their permissions are granted to, none without it.
+	Plugins      PluginHost
+	PluginGrants PluginGrants
 	// Applications reads the declared applications for /platform/applications.
 	// Nil means none are declared.
 	Applications applicationDirectory
@@ -85,6 +87,7 @@ type handler struct {
 	teamConsole            teamManager
 	platform               platformManager
 	plugins                PluginHost
+	pluginGrants           PluginGrants
 	pluginTransport        http.RoundTripper
 	applications           applicationDirectory
 	authOrigin             *url.URL
@@ -99,16 +102,19 @@ type handler struct {
 	consoleWrites          bool
 	standalone             bool
 	platformPluginsConsole bool
-	development            bool
-	sessionCookieName      string
-	authRequestCookieName  string
-	authHandoffCookieName  string
-	locales                *i18n.Bundle
-	defaultLocale          language.Tag
-	globalMux              *http.ServeMux
-	baseMux                *http.ServeMux
-	tenantMux              *http.ServeMux
-	overview               overviewCache
+	// formActionOrigins are the origins the shared policy lets forms lead
+	// to, which the pages of a plugin extend with its redirect origins.
+	formActionOrigins     []string
+	development           bool
+	sessionCookieName     string
+	authRequestCookieName string
+	authHandoffCookieName string
+	locales               *i18n.Bundle
+	defaultLocale         language.Tag
+	globalMux             *http.ServeMux
+	baseMux               *http.ServeMux
+	tenantMux             *http.ServeMux
+	overview              overviewCache
 }
 
 func NewHandler(options Options) http.Handler {
@@ -143,7 +149,7 @@ func NewHandler(options Options) http.Handler {
 		tenancy = newCachedTenancyResolver(tenancy, options.TenantCacheTTL)
 	}
 	h := &handler{
-		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform, applications: options.Applications, plugins: options.Plugins, pluginTransport: newPluginTransport(),
+		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform, applications: options.Applications, plugins: options.Plugins, pluginGrants: options.PluginGrants, pluginTransport: newPluginTransport(),
 		authOrigin:       authOrigin,
 		privacyNoticeURL: options.PrivacyNoticeURL, sourceURL: options.SourceURL, deletionRetention: options.DeletionRetention, baseHostname: baseHostname,
 		sessionTTL: options.SessionTTL, authRequestTTL: options.AuthRequestTTL, authHandoffTTL: options.AuthHandoffTTL,
@@ -175,6 +181,9 @@ func NewHandler(options Options) http.Handler {
 	h.baseMux = http.NewServeMux()
 	h.registerApplicationRoutes(h.baseMux, authLimiter)
 	h.baseMux.HandleFunc("GET /tenants", h.requireAuth(h.tenants))
+	if h.plugins != nil {
+		h.baseMux.HandleFunc("/me/plugins/{plugin}/{path...}", h.requireAuth(h.principalPluginProxy))
+	}
 	h.baseMux.HandleFunc("POST /tenants/{tenantID}/select", h.requireAuth(h.selectTenant))
 	if options.Standalone && options.Platform != nil {
 		h.baseMux.HandleFunc("GET /platform", h.requirePlatform(h.platformOperations))
@@ -250,6 +259,7 @@ func NewHandler(options Options) http.Handler {
 	formActionOrigins := make([]string, 0, len(options.FormActionOrigins)+1)
 	formActionOrigins = append(formActionOrigins, authOrigin.Scheme+"://"+authOrigin.Host)
 	formActionOrigins = append(formActionOrigins, options.FormActionOrigins...)
+	h.formActionOrigins = formActionOrigins
 	result = securityHeaders(formActionOrigins, result)
 	return result
 }
@@ -320,6 +330,7 @@ func (h *handler) registerApplicationRoutes(mux *http.ServeMux, authLimiter *aut
 	mux.HandleFunc("GET /admin/plugins", h.requirePermission(tenantdomain.PermissionManagePlugins, h.adminPlugins))
 	if h.plugins != nil {
 		mux.HandleFunc("/plugins/{plugin}/{path...}", h.requirePluginPermission(h.pluginProxy))
+		mux.HandleFunc("/o/{organizationSlug}/plugins/{plugin}/{path...}", h.requireAuth(h.memberPluginProxy))
 	}
 }
 

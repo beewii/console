@@ -18,10 +18,22 @@
 // The manifest of the descriptor is validated before the Host service starts
 // for the plugin: an unspecified scope is TENANT, every enum must hold a
 // defined value, a TENANT plugin declares no base-host route and no command,
-// and prefixes, permissions, navigation, slots, event types, origins and
-// commands follow their grammar. After Initialize, a plugin that declares
-// routes must report a UI port. Plugins returns a copy of each manifest, so a
-// caller never changes the accepted one; a refused restart keeps it.
+// a PLATFORM plugin no tenant-host route, and prefixes, permissions, navigation, slots, event types, origins and
+// commands follow their grammar. A permission key starts with the plugin
+// name and a dot, a default role is one of the pluginsdk.Role* names, the
+// base host serves anonymous, principal and admin routes and a tenant host
+// anonymous, member and admin routes, and a member or admin route names a
+// declared permission while an anonymous one names none. A declaration this
+// host does not serve yet (slots, event types, commands, a data schema
+// version, extension services) is refused, so no plugin runs with part of its
+// manifest ignored. After Initialize, a plugin that declares routes must
+// report a UI port, and Options.Grants, when set, is seeded with the default
+// roles of each permission under the start timeout before the plugin is
+// published, at start and on every restart; a failure skips the plugin.
+// Plugins returns a copy of each manifest, so a caller never changes the
+// accepted one; a refused restart keeps it. A target carries the display name, the
+// routes and the permissions, with their default roles, of the process that
+// serves it.
 //
 // Each child runs with go-plugin's own variables, LogLevelEnv, GOMEMLIMIT when
 // configured, and its own variables only: SkipHostEnv keeps the database URLs
@@ -51,7 +63,8 @@
 // parent without the sticky bit, which could swap the whole directory.
 //
 // UITarget returns the UI of a plugin of the scope the caller mounts it for,
-// with the routes the serving process declares;
+// with the routes, permissions and redirect origins the serving process
+// declares;
 // another scope is ErrNotFound, checked on the live process and again on a
 // restarted one, so a request never reaches a plugin of another scope. The
 // Host service serves tenant and instance settings to a plugin of either

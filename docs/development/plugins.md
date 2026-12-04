@@ -48,7 +48,8 @@ modes, and Linux alone kills a plugin when the host dies.
 6. A dead plugin with a UI is restarted when its UI is next requested, at most
    once per `CONSOLE_PLUGINS_RESTART_COOLDOWN` counted from its previous start
    attempt, successful or not. Other requests for that plugin wait for the
-   restart, up to twice the start timeout per attempt; when the cooldown is
+   restart, up to three times the start timeout per attempt (the start, the
+   handshake and the grants); when the cooldown is
    shorter than that, a failed attempt can be followed by another one they
    also wait for. A restart completes even when the request that started it
    goes away.
@@ -77,32 +78,23 @@ of them. The SDK is tagged `pkg/pluginsdk/vX.Y.Z`.
 
 `Describe` returns the identity of the plugin and, in
 `pluginsdk.Descriptor.Manifest`, everything it declares it does. The host
-validates and records it (`Plugin.Manifest` of `pluginhost`) and serves:
-
-- the tenant and platform scopes;
-- an admin route at `/`, on the tenant host for a tenant plugin, whose console
-  is `/plugins/<name>/` behind `manage_plugins`, and on the base host for a
-  platform plugin, whose console is `/platform/plugins/<name>/` behind
-  `requirePlatform`; a plugin with a UI gets its console without declaring it;
-- anonymous routes, as [public routes](#public-routes), on the tenant host for
-  a tenant plugin and on the base host for a platform plugin.
-
-Every route sets `FullDocument` and names no permission. The host refuses any
-other declaration until it serves it: a principal or member route, an admin
-route below `/`, a tenant-host route of a platform plugin, and any permission,
-navigation entry, slot, event type, redirect origin, command, data schema
-version or extension service. No plugin runs with part of its manifest
-ignored.
+validates and records it (`Plugin.Manifest` of `pluginhost`) and serves the
+signed-in routes on the [pages](#pages) of their access level, behind their
+[permissions](#permissions), the [navigation](#navigation) entries in the
+console shells, the [redirect origins](#redirects-to-a-provider), and the
+anonymous routes as [public routes](#public-routes). It refuses any slot,
+event type, command, data schema version or extension service until it
+serves it: no plugin runs with part of its manifest ignored.
 
 | Field | Meaning and rule |
 | --- | --- |
-| `Scope` | `ScopeTenant` (what an unspecified scope, the zero value, is read as) serves the tenants that enable it; `ScopePlatform` serves the platform only and stays invisible to tenants. Any other value is refused. |
-| `Routes` | `Prefix`, `Host` (`RouteHostBase` or `RouteHostTenant`, required) and `Access` (`RouteAccessAnonymous`, `RouteAccessPrincipal`, `RouteAccessMember` or `RouteAccessAdmin`, required). A prefix is `/` or an absolute path of lower-case letters, digits and hyphens with no empty segment and no trailing slash, such as `/privacy-policy`; a prefix appears once per host. A tenant plugin declares no base-host route, and a plugin with routes must serve a UI. |
-| `Permissions` | `Key`, a dotted lower-case action unique in the plugin, such as `invoices.read`, and `DefaultRoles`, roles the host grants: `tenant:owner`, `tenant:member`, `organization:owner`, `organization:admin`, `organization:member` or `admin:platform` (the `Role*` constants). |
-| `Navigation` | `Label` by language tag, with a non-empty `en`; `Path`, a route prefix or a path below one; `Permission`, empty or a declared key. |
+| `Scope` | `ScopeTenant` (the zero value, and what a plugin that declares nothing gets) serves the tenants that enable it; `ScopePlatform` serves the platform only and stays invisible to tenants. Any other value is refused. |
+| `Routes` | `Prefix`, `Host` (`RouteHostBase` or `RouteHostTenant`, required), `Access` (`RouteAccessAnonymous`, `RouteAccessPrincipal`, `RouteAccessMember` or `RouteAccessAdmin`, required) and `Permission`. A prefix is `/` or an absolute path of lower-case letters, digits and hyphens with no empty segment and no trailing slash, such as `/privacy-policy`; a prefix appears once per host. The base host serves anonymous, principal and admin routes, a tenant host anonymous, member and admin routes. A member or admin route names a declared permission, a principal route may, an anonymous route names none. `FullDocument` marks a route whose pages are whole documents the host relays instead of framing them. A tenant plugin declares no base-host route and a platform plugin no tenant-host route, and a plugin with routes must serve a UI. |
+| `Permissions` | `Key`, the plugin name, a dot and a dotted lower-case action, unique in the plugin, such as `billing.invoices.read`, and `DefaultRoles`, among `tenant:owner`, `tenant:member`, `organization:owner`, `organization:admin`, `organization:member` and `admin:platform` (the `pluginsdk.Role*` constants). |
+| `Navigation` | `Label` by language tag, with a non-empty `en`; `Path`, a route prefix or a path below one; `Permission`, empty or a declared key. The host links an entry in the shell of the access level of its route (see [navigation](#navigation)). |
 | `Slots` | `Name`, a dotted lower-case host slot unique in the plugin, such as `tenant.home`. |
-| `EventTypes` | Change events of the console, `<resource>.<action>.v<n>` with `n` from 1, such as `member.updated.v1`. |
-| `RedirectOrigins` | Bare https origins, such as `https://pay.example.com` or `https://pay.example.com:8443`: no user, path, trailing slash, query or fragment. |
+| `EventTypes` | Application events, `<resource>.<action>.v<n>` with `n` from 1, such as `member.updated.v1`. |
+| `RedirectOrigins` | Bare https origins, such as `https://pay.example.com` or `https://pay.example.com:8443`: a lower-case host name (an IP address matches no CSP source), no wildcard, user, path, trailing slash, query or fragment. The plugin may redirect to them (see [redirects](#redirects-to-a-provider)). |
 | `Commands` | Host command names, such as `CreateTenant`. Only a platform plugin declares any. |
 | `DataSchemaVersion` | The version of the plugin's own database schema; 0 means none. |
 | `ExtensionServices` | Full names of the product gRPC services the plugin serves next to `Plugin`, such as `acme.billing.v1.Invoices`. |
@@ -114,13 +106,22 @@ warning naming the field, such as `manifest: routes[0].prefix: ...` or
 `manifest: permissions: this host does not serve this declaration yet`; on a
 restart it is `plugin not restarted`, and the manifest last accepted stays.
 The other plugins load. A plugin built against an SDK without the manifest
-declares nothing and loads as a tenant plugin; a plugin that declares a value
-the host does not define is refused, so upgrade the host before its plugins.
+declares nothing and loads as a tenant plugin that serves no page; a plugin
+that declares a value the host does not define is refused, so upgrade the
+host before its plugins.
 
 ```go
-// A tenant plugin with one page in the tenant administration space.
+// A tenant plugin with its settings in the tenant administration space and
+// pages for the members of each organization.
 pluginsdk.Manifest{
-	Routes: []pluginsdk.Route{{Prefix: "/", Host: pluginsdk.RouteHostTenant, Access: pluginsdk.RouteAccessAdmin, FullDocument: true}},
+	Routes: []pluginsdk.Route{
+		{Prefix: "/", Host: pluginsdk.RouteHostTenant, Access: pluginsdk.RouteAccessAdmin, Permission: "billing.manage"},
+		{Prefix: "/invoices", Host: pluginsdk.RouteHostTenant, Access: pluginsdk.RouteAccessMember, Permission: "billing.invoices.read"},
+	},
+	Permissions: []pluginsdk.Permission{
+		{Key: "billing.manage", DefaultRoles: []string{pluginsdk.RoleTenantOwner}},
+		{Key: "billing.invoices.read", DefaultRoles: []string{pluginsdk.RoleOrganizationAdmin, pluginsdk.RoleOrganizationOwner}},
+	},
 }
 
 // A platform plugin with a public page at the site root.
@@ -205,34 +206,48 @@ instance. The calls of `TenancyCommands`, such as `CreateTenant`, answer
 
 A plugin built with `pluginsdk.ServeWithUI(impl, handler)` serves pages. At
 `Initialize` the SDK listens on a loopback port of the plugin process and
-reports it. The host mounts the pages by scope:
+reports it. The host mounts the signed-in pages by scope and access level;
+the anonymous ones are [public routes](#public-routes):
 
-| Scope | Mount | Who | Identity headers |
-| --- | --- | --- | --- |
-| tenant | `/plugins/<name>/` on a tenant host | the tenant owner (`manage_plugins`) | `X-Plugin-Tenant-Id`, `X-Plugin-User-Id` |
-| platform | `/platform/plugins/<name>/` on the base host, standalone mode only | `admin:platform` | `X-Plugin-Principal-Id`, `X-Plugin-Platform-Role` |
+| Scope | Access | Mount | Who | Roles | Identity headers |
+| --- | --- | --- | --- | --- | --- |
+| tenant | admin | `/plugins/<name>/` | the tenant owner (`manage_plugins`) | `tenant:<role>` | `X-Plugin-Tenant-Id`, `X-Plugin-User-Id` |
+| tenant | member | `/o/<organization>/plugins/<name>/` | a member of that organization | `tenant:<role>`, `organization:<role>` | `X-Plugin-Tenant-Id`, `X-Plugin-User-Id`, `X-Plugin-Organization-Id` |
+| platform | principal | `/me/plugins/<name>/` on the base host | any signed-in principal, with or without a tenant | `admin:platform` in standalone mode | `X-Plugin-Principal-Id` |
+| platform | admin | `/platform/plugins/<name>/` on the base host, standalone mode only | `admin:platform` | `admin:platform` | `X-Plugin-Principal-Id`, `X-Plugin-Platform-Role` |
 
-A plugin of the other scope is 404 under a mount, like an unknown one, so a
-platform plugin stays invisible to every tenant role: `/admin/plugins` lists
+The tenant mounts follow the tenant of the request, on its host or on the
+base host once a tenant is selected. The organization resolves through the
+membership of the user, so anyone else, a tenant owner included, gets the
+ordinary 404. A mount serves only the routes of its access level: the most
+specific live route covering the path decides, and a path no route of that
+level covers is 404, so a member page never opens in the console nor the
+reverse. A path whose escaped slash would lead a router that splits the
+escaped path, such as `ServeMux`, to another route than the decoded one is
+404 too. A plugin of the other scope is 404 under a mount, like an unknown
+one, so a platform plugin stays invisible to every tenant role: `/admin/plugins` lists
 tenant plugins only, while `/platform/plugins` lists every plugin with its
 scope, routes, permissions and events. In managed mode the platform mount and
 list are absent, even with locally owned administration resources, and a
 platform plugin still runs. Every global protection of the host applies
 first: authentication, the access check, the security headers, the 1 MiB body
 limit and the cross-origin check. Redirects stay confined under the mount,
-whatever origins the manifest declares.
+except to the origins the manifest declares (see
+[redirects](#redirects-to-a-provider)).
 
-The previous release of the console refuses a platform plugin: upgrade the
-console before installing one. A platform page checks `Request.PlatformRole`
+A console built before the platform scope refuses a platform plugin, and one
+built before permissions refuses a plugin that declares any: upgrade the
+console before installing such a plugin. A page checks
+`Request.HasPermission`, or `Request.PlatformRole` on a platform console page,
 itself, so it refuses a request without it.
 
 The host forwards the method, the path below the base path, the query and the
 body, and these headers:
 
-- injected: the identity headers of the mount, `X-Plugin-Locale`,
-  `X-Plugin-Base-Path` (the mount), `X-Plugin-Request-Id`,
-  `X-Plugin-Source-URL`, `X-Plugin-Theme` (`light`, `dark` or `system`, the
-  viewer's choice) and `X-Plugin-Token`;
+- injected: the identity headers of the mount, `X-Plugin-Permissions` on a
+  signed-in mount, `X-Plugin-Locale`, `X-Plugin-Base-Path` (the mount),
+  `X-Plugin-Request-Id`, `X-Plugin-Source-URL`, `X-Plugin-Theme` (`light`,
+  `dark` or `system`, the viewer's choice) and `X-Plugin-Token`;
 - removed from the client request: every `X-Plugin-*` header, `Cookie`,
   `Authorization`, `Proxy-Authorization` and any trailer, so the plugin
   never sees the session;
@@ -243,8 +258,32 @@ which changes on every plugin start, removes it, and hands the handler the
 `HostClient` and the `Request` (`pluginsdk.RequestFromContext`) in the request
 context.
 
-A plugin answers like the host: a full document by default, the fragment of
-the page when the request carries `HX-Request`. Links and form actions in
+A plugin answers the content of its page, the same for a direct load and an
+`HX-Request`: no document, `<title>`, header or `main` landmark. The host
+renders that content in the console shell of the mount (the user shell for
+the tenant console, an organization and the principal pages, the platform
+shell for the platform console, a bare page for a public route), with its
+navigation and the plugin navigation, titled with the display name of the
+plugin: a full document for a direct load, the fragment of the page for an
+`HX-Request`, which still reaches the plugin unchanged. The public frame
+states no identity, even to a signed-in visitor. The host frames an HTML
+answer only (inline `text/html`, in UTF-8 when it names a charset) of a
+status that carries a whole body, keeping that status, such as 422 for a
+form error, and reads it whole, up to 4 MiB, else 502; it drops the length,
+validators, digests and `Accept-Ranges` of the plugin content, also for a
+`HEAD`. A request on such a route asks for a whole, unconditional answer
+the host can decode: `Range` and `If-Range` are removed, and so are
+`If-None-Match` and `If-Modified-Since` on a `GET` or `HEAD` (a write keeps
+its preconditions), and `Accept-Encoding` becomes `gzip` when the client
+accepts it, else `identity`. The host decodes a gzip page it frames,
+and answers 502 to a page in any other encoding or to a partial one.
+Redirects, 204 and 205 answers, attachments, HTML in another charset and
+every other type, such as the assets a plugin serves under its base path,
+stream unchanged. Serve an asset that needs ranges or revalidation, such as
+a video, under a `FullDocument` route: the host relays every request and
+answer of such a route as is. A route marked
+`FullDocument`, such as a showcase page, answers its whole document, or the
+fragment of an `HX-Request`, which the host relays as is. Links and form actions in
 its HTML are public paths, built under `Request.BasePath`; redirect and HTMX
 navigation targets are plugin paths, such as `/?saved=1`, which the host maps
 under the base path. On the way back the host drops `Set-Cookie`,
@@ -258,7 +297,7 @@ passes unchanged in the history headers) under the base path, keeping
 escaped segments. An absolute target on the plugin's own loopback origin
 counts as a plugin path, `/` when it has none. A `Location` on another
 origin, or with an escaped dot segment, is a 502; such an HTMX header is
-dropped. A plugin response cut off midway aborts the client connection, and
+dropped, except for the redirect origins declared below. A plugin response cut off midway aborts the client connection, and
 a whole exchange with a plugin, body included, lasts at most 30 seconds.
 
 A page that shows tenant settings sets `hx-history="false"` on an element of
@@ -280,11 +319,47 @@ display name, or the name, and the description of its descriptor, untranslated.
 The host Content Security Policy applies unchanged: scripts, styles, images
 and fonts from the host origin only (`/assets` or the plugin base path), no
 inline script or style, and `frame-ancestors 'none'`, so plugin pages are
-full navigations, never frames. A bundled plugin renders
+full navigations, never frames. A framed page uses the host assets and
+theme. A `FullDocument` page of a bundled plugin renders
 `@components.Scripts()` from the same shadcn-templ module as the host, so its
 document mounts the same hashed bundle the host serves from `/assets/js/` in
-the same build; a third-party plugin ships its own JS under its base path. It
-follows `Request.Theme` on the `html` element like the host layout.
+the same build; a third-party plugin ships its own JS under its base path.
+Such a page follows `Request.Theme` on the `html` element like the host
+layout. Only
+`form-action` grows, on the framed pages of a plugin with redirect origins.
+
+### Redirects to a provider
+
+A plugin leads the visitor to an external provider it declares in
+`RedirectOrigins`, such as a hosted payment page. A `Location`, or an
+`HX-Redirect`, to an https URL on one of those origins passes unchanged: the
+host compares the host name without case and the port by its number, 443
+when missing.
+`HX-Location`, which HTMX fetches, and the history headers stay on the host
+origin. Any other origin is still a 502 for `Location` and a dropped header
+for HTMX.
+
+The browser checks a redirect that follows a form submission against the
+`form-action` of the page that holds the form, so the framed pages of that
+plugin carry the host policy with its declared origins added to
+`form-action`. Its `FullDocument` pages, an answer the host relays unframed
+(such as HTML in another charset), the pages of other plugins, the host pages
+and the host error pages keep the shared policy: the host does not control
+how a full document is left. A form that leads to a provider therefore lives
+on a framed route, public ones included.
+
+A boosted navigation swaps a page into the current document, which keeps the
+policy it was loaded with, so those framed pages are full navigations both
+ways: the host answers a boosted `GET` to one of them with an `HX-Redirect`
+to the same URL, and their document turns boosting off, so leaving the page
+loads the next one with its own policy; the browser sends no fragment, so a
+link to such a page lands at its top. Content that turns boosting back on,
+with `hx-boost="true"`, would carry the extended policy into the next page:
+such a plugin keeps its content unboosted. A boosted form is a fetch, which
+follows no redirect to another origin: a page that keeps one answers an HTMX
+request with `HX-Redirect`. The host cannot replay a boosted `POST` as a
+navigation, so the plugin answers one, once its write is done, with an
+`HX-Redirect` to the `GET` page that holds the provider form.
 
 An unknown plugin, or one without pages, is a 404; a plugin that is not
 running and cannot restart yet is a 503; a plugin that fails to answer is a
@@ -296,10 +371,12 @@ such as a plugin's polling, keep htmx's handling, and a boosted form that
 fails is not swapped unless the document installs a handler like the
 console's, so a plugin that boosts its forms should handle it.
 
-A plugin page carries its own document head, without the console's scripts,
-and a plugin may load its own assets there: the Plugins list opens a plugin
-with a full navigation, and a link from a plugin page back into the console
-sets `hx-boost="false"`, so each side loads with its own head.
+A `FullDocument` page carries its own document head, without the console's
+scripts, and may load its own assets there: the console links such a page,
+and every page of a plugin with redirect origins, with `hx-boost="false"`,
+and a link from it back into the console sets `hx-boost="false"`, so each
+side loads with its own head. A framed page lives in the console document and
+keeps boosting.
 
 ## Control-plane invariant
 
@@ -308,6 +385,50 @@ data path, and so do its plugins: the host never hands a plugin application
 data, only what the console itself holds about tenants: the IDs, the locale
 and the theme of the request it serves, and its own settings. The worker
 starts no plugin.
+
+## Permissions
+
+A plugin declares its permissions and the roles each is granted to by
+default; a route names the permission a visitor needs. The core permissions
+and roles stay closed: plugin keys live apart, in `plugin_role_grants`.
+Whenever the host starts a plugin, at start or on a restart, it adds the
+default roles of its manifest there, under the start timeout, before the
+plugin serves a request; it never removes a row. A plugin whose grants
+cannot be written is not loaded.
+
+On every request to a signed-in mount the host reads the stored grants of
+the roles the visitor holds there (see the table above; a stored role the
+host does not know counts as none). A key counts when the serving process
+declares it and also grants it by default to one of those roles: the
+manifest is authoritative, so a replica revokes a dropped permission or
+default role as soon as it serves the new binary, and a row stored by a
+replica on another binary or by hand never widens it. During a rolling
+upgrade, a replica still on the older binary keeps its grants: the
+revocation holds everywhere once every replica serves the new one. The route is refused with 403
+when its permission does not count. The host sends the counted keys,
+comma-separated, in `X-Plugin-Permissions`, which the SDK reads into
+`Request.Permissions`: a plugin checks a finer action with
+`Request.HasPermission` and caches no grant. A route without a permission,
+only a principal one, opens for any signed-in principal. The consoles link a
+plugin at the shortest admin route the visitor is granted.
+
+## Navigation
+
+The host links the navigation entries of the listed plugins in its shells,
+each in the shell of the access level of the route covering its path:
+
+| Route | Shell |
+| --- | --- |
+| tenant admin | the Plugins group of the user shell on a tenant host, for `manage_plugins` |
+| tenant member | a group named after each organization of the viewer, in the user shell on a tenant host |
+| base principal | the tenant selector (`/tenants`) and the Plugins group of the user shell on the base host |
+| base admin | the Plugins group of the platform shell, standalone only |
+
+An entry shows when the visitor is granted the permission of its route and
+the entry permission, when it names one, as the proxy counts them; its label
+is the one of the page language, else of its base language, else English.
+A link is a convenience: the proxy checks every request again on the live
+process. The shell marks the entry of the current page.
 
 ## Public routes
 
@@ -333,9 +454,10 @@ base host. The plugin receives the path with its declared prefix, such as
   included. Each refusal is a `plugin route refused` warning at start; the
   plugin keeps its other routes. A plugin owning the root replaces the home
   page of the base host; when the root is refused, the home page stays.
-- Only anonymous routes are public, and the most specific declared prefix
-  decides. Principal and member routes come with role grants and are refused
-  until then.
+- Only anonymous routes are public; the most specific declared prefix
+  decides, so `/pricing/private` declared for signed-in principals stays
+  private under a public `/pricing`; it opens on its own mount, behind its
+  [permission](#permissions).
 - A public request states no user, even for a signed-in visitor, whose
   account language still sets `X-Plugin-Locale`: on a tenant host it carries
   `X-Plugin-Tenant-Id` only, on the base host no identity.

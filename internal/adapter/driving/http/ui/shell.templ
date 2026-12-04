@@ -66,6 +66,12 @@ templ UserShell(s Shell) {
 				if len(s.Orgs) > 0 {
 					@orgGroup(s)
 				}
+				if len(s.Plugins) > 0 {
+					@pluginGroup(t(ctx, "nav.plugins"), s.Plugins)
+				}
+				for _, group := range s.OrgPlugins {
+					@pluginGroup(group.Label, group.Links)
+				}
 				@sidebar.Group() {
 					@sidebar.GroupLabel() {
 						{ t(ctx, "nav.group.you") }
@@ -136,6 +142,9 @@ templ PlatformLayout(p PlatformShell) {
 							@navItem("/platform/plugins", t(ctx, "nav.plugins"), icon.Puzzle, p.Section == "plugins", 0)
 						}
 					}
+				}
+				if len(p.PluginLinks) > 0 {
+					@pluginGroup(t(ctx, "nav.plugins"), p.PluginLinks)
 				}
 			}
 			@sidebar.Footer() {
@@ -228,6 +237,25 @@ templ navItem(href, label string, glyph func(...icon.Props) templ.Component, act
 		if count > 0 {
 			@sidebar.MenuBadge() {
 				<span class="sr-only">, </span>{ count }<span class="sr-only">{ t(ctx, "nav.badge.to_handle") }</span>
+			}
+		}
+	}
+}
+
+// pluginGroup is a sidebar group of plugin entries.
+templ pluginGroup(label string, links []PluginLink) {
+	@sidebar.Group() {
+		@sidebar.GroupLabel() {
+			{ label }
+		}
+		@sidebar.Menu() {
+			for _, link := range links {
+				@sidebar.MenuItem() {
+					@sidebar.MenuButton(sidebar.MenuButtonProps{Href: link.Href, IsActive: link.Active, Tooltip: link.Label, Attributes: pluginLinkAttributes(link)}) {
+						@icon.Puzzle()
+						<span>{ link.Label }</span>
+					}
+				}
 			}
 		}
 	}
@@ -495,6 +523,20 @@ func ariaCurrent(active bool) templ.Attributes {
 func navAttributes(href string, active bool) templ.Attributes {
 	attributes := ariaCurrent(active)
 	if href != "/" {
+		return attributes
+	}
+	if attributes == nil {
+		attributes = templ.Attributes{}
+	}
+	attributes["hx-boost"] = "false"
+	return attributes
+}
+
+// pluginLinkAttributes marks the current page and loads a page that needs
+// its own document as a full page.
+func pluginLinkAttributes(link PluginLink) templ.Attributes {
+	attributes := ariaCurrent(link.Active)
+	if !link.Full {
 		return attributes
 	}
 	if attributes == nil {

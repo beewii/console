@@ -1,0 +1,51 @@
+package httpadapter
+
+import "github.com/beewii/console/internal/adapter/driving/http/ui"
+
+// pluginDocument is a plugin page in the console document, which a page that
+// extends the form-action policy leaves by a full navigation.
+templ pluginDocument(title string, fullNavigation bool, frame templ.Component) {
+	@documentLayout(title, !fullNavigation) {
+		@frame
+	}
+}
+
+// pluginFragment is what an HTMX navigation swaps into the body. A page that
+// extends the form-action policy is never boosted into: its fragment only
+// answers a request of its own content, and keeps boosting off around it.
+templ pluginFragment(title string, fullNavigation bool, frame templ.Component) {
+	<title>{ title }</title>
+	@skipLink()
+	@pluginNavigationScope(fullNavigation, frame)
+}
+
+// pluginNavigationScope turns boosting off around a page that extends the
+// form-action policy.
+templ pluginNavigationScope(fullNavigation bool, frame templ.Component) {
+	if fullNavigation {
+		<div hx-boost="false" class="contents">
+			@frame
+		</div>
+	} else {
+		@frame
+	}
+}
+
+templ pluginUserFrame(s ui.Shell, body templ.Component) {
+	@ui.UserShell(s) {
+		@body
+	}
+}
+
+templ pluginPlatformFrame(p ui.PlatformShell, body templ.Component) {
+	@ui.PlatformLayout(p) {
+		@body
+	}
+}
+
+// pluginPublicFrame holds an anonymous page, which states no identity.
+templ pluginPublicFrame(body templ.Component) {
+	<main id="main-content" class="mx-auto w-full max-w-[1200px] px-4 py-10 sm:px-8 sm:py-14">
+		@body
+	</main>
+}

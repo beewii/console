@@ -200,6 +200,7 @@ type fakeTenancy struct {
 	organizations       []tenantdomain.Organization
 	resolveOrganization tenantdomain.Organization
 	membershipRole      tenantdomain.OrganizationRole
+	organizationRoles   map[string]tenantdomain.OrganizationRole
 	accounts            []tenantdomain.Account
 	members             []tenantdomain.OrganizationMember
 	events              []tenantdomain.Event
@@ -229,8 +230,8 @@ func (f *fakeTenancy) ResolveActiveTenantByHostname(_ context.Context, hostname 
 	return tenant, nil
 }
 
-// ListAccessibleOrganizations reports membershipRole for every organization,
-// member when unset.
+// ListAccessibleOrganizations reports the role organizationRoles gives an
+// organization slug, else membershipRole, member when unset.
 func (f *fakeTenancy) ListAccessibleOrganizations(_ context.Context, tenantID, userID string) ([]tenantdomain.OrganizationAccess, error) {
 	f.gotTenant, f.gotUser = tenantID, userID
 	if f.listErr != nil {
@@ -245,7 +246,11 @@ func (f *fakeTenancy) ListAccessibleOrganizations(_ context.Context, tenantID, u
 	}
 	var result []tenantdomain.OrganizationAccess
 	for _, organization := range f.organizations {
-		result = append(result, tenantdomain.OrganizationAccess{Organization: organization, Role: role})
+		access := tenantdomain.OrganizationAccess{Organization: organization, Role: role}
+		if own, ok := f.organizationRoles[organization.Slug]; ok {
+			access.Role = own
+		}
+		result = append(result, access)
 	}
 	return result, nil
 }

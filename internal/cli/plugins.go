@@ -44,5 +44,5 @@ func (p pluginUI) UITarget(ctx context.Context, name string, scope pluginsdk.Sco
 	case err != nil:
 		return httpadapter.PluginTarget{}, err
 	}
-	return httpadapter.PluginTarget{Port: target.Port, Token: target.Token, Routes: target.Routes}, nil
+	return httpadapter.PluginTarget{Port: target.Port, Token: target.Token, DisplayName: target.DisplayName, Routes: target.Routes, Permissions: target.Permissions, RedirectOrigins: target.RedirectOrigins}, nil
 }

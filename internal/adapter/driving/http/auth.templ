@@ -101,6 +101,16 @@ templ tenantsMain(state tenantsState) {
 				}
 			</ul>
 		}
+		if len(state.Plugins) > 0 {
+			<nav aria-label={ t(ctx, "nav.plugins") } class="mt-4 grid gap-2 border-t pt-4">
+				for _, link := range state.Plugins {
+					<a href={ templ.SafeURL(link.Href) } { pluginLinkBoost(link)... } class="flex items-center gap-3 rounded-xl border bg-background p-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+						@ui.AppTile(link.Label, "")
+						<span class="flex-1 font-medium">{ link.Label }</span>
+					</a>
+				}
+			</nav>
+		}
 		if state.PlatformAdmin {
 			<div class="mt-4 border-t pt-4">
 				<a href="/platform" hx-boost="false" class="flex items-center gap-3 rounded-xl border bg-background p-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">

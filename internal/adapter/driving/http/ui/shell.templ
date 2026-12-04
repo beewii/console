@@ -66,18 +66,26 @@ templ UserShell(s Shell) {
 				if len(s.Orgs) > 0 {
 					@orgGroup(s)
 				}
+				if len(s.Plugins) > 0 {
+					@pluginGroup(t(ctx, "nav.plugins"), s.Plugins)
+				}
+				for _, group := range s.OrgPlugins {
+					@pluginGroup(group.Label, group.Links)
+				}
 				@sidebar.Group() {
 					@sidebar.GroupLabel() {
 						{ t(ctx, "nav.group.you") }
 					}
 					@sidebar.Menu() {
-						@navItem("/account/access", t(ctx, "nav.your_access"), icon.KeyRound, s.Section == "your-access", 0)
+						if !s.NoTenant {
+							@navItem("/account/access", t(ctx, "nav.your_access"), icon.KeyRound, s.Section == "your-access", 0)
+						}
 						@navItem("/account", t(ctx, "nav.profile"), icon.UserRound, s.Section == "account", 0)
 					}
 				}
 			}
 			@sidebar.Footer() {
-				@accountMenu(s.UserName, s.UserEmail, s.WorkspacesHref, s.PlatformHref, "", s.Theme, s.Path)
+				@accountMenu(s.UserName, s.UserEmail, s.WorkspacesHref, s.PlatformHref, "", s.Theme, s.Path, !s.NoTenant)
 			}
 			@sidebar.Rail()
 		}
@@ -137,9 +145,12 @@ templ PlatformLayout(p PlatformShell) {
 						}
 					}
 				}
+				if len(p.PluginLinks) > 0 {
+					@pluginGroup(t(ctx, "nav.plugins"), p.PluginLinks)
+				}
 			}
 			@sidebar.Footer() {
-				@accountMenu(p.UserName, p.UserEmail, "", "", p.WorkspaceHref, p.Theme, p.Path)
+				@accountMenu(p.UserName, p.UserEmail, "", "", p.WorkspaceHref, p.Theme, p.Path, !p.NoTenant)
 			}
 			@sidebar.Rail()
 		}
@@ -228,6 +239,25 @@ templ navItem(href, label string, glyph func(...icon.Props) templ.Component, act
 		if count > 0 {
 			@sidebar.MenuBadge() {
 				<span class="sr-only">, </span>{ count }<span class="sr-only">{ t(ctx, "nav.badge.to_handle") }</span>
+			}
+		}
+	}
+}
+
+// pluginGroup is a sidebar group of plugin entries.
+templ pluginGroup(label string, links []PluginLink) {
+	@sidebar.Group() {
+		@sidebar.GroupLabel() {
+			{ label }
+		}
+		@sidebar.Menu() {
+			for _, link := range links {
+				@sidebar.MenuItem() {
+					@sidebar.MenuButton(sidebar.MenuButtonProps{Href: link.Href, IsActive: link.Active, Tooltip: link.Label, Attributes: pluginLinkAttributes(link)}) {
+						@icon.Puzzle()
+						<span>{ link.Label }</span>
+					}
+				}
 			}
 		}
 	}
@@ -347,7 +377,7 @@ templ orgGroup(s Shell) {
 
 // accountMenu offers the context switches. Each is an explicit full-page
 // navigation because sessions are bound to one hostname.
-templ accountMenu(name, email, workspacesHref, platformHref, returnHref, theme, path string) {
+templ accountMenu(name, email, workspacesHref, platformHref, returnHref, theme, path string, access bool) {
 	@sidebar.Menu() {
 		@sidebar.MenuItem() {
 			@dropdownmenu.DropdownMenu() {
@@ -362,7 +392,7 @@ templ accountMenu(name, email, workspacesHref, platformHref, returnHref, theme, 
 					@icon.ChevronsUpDown(icon.Props{Class: "ml-auto"})
 				}
 				@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideTop, Class: "min-w-56"}) {
-					@accountMenuItems(workspacesHref, platformHref, returnHref, theme, path)
+					@accountMenuItems(workspacesHref, platformHref, returnHref, theme, path, access)
 				}
 			}
 		}
@@ -393,15 +423,19 @@ templ homeAccountMenu(s Shell) {
 					{ t(ctx, "account_menu.settings") }
 				}
 			}
-			@accountMenuItems(s.WorkspacesHref, s.PlatformHref, "", s.Theme, s.Path)
+			@accountMenuItems(s.WorkspacesHref, s.PlatformHref, "", s.Theme, s.Path, !s.NoTenant)
 		}
 	}
 }
 
-templ accountMenuItems(workspacesHref, platformHref, returnHref, theme, path string) {
-	@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/account/access"}) {
-		@icon.KeyRound()
-		{ t(ctx, "nav.your_access") }
+// accountMenuItems links the viewer's access when access is set: the page
+// needs a tenant.
+templ accountMenuItems(workspacesHref, platformHref, returnHref, theme, path string, access bool) {
+	if access {
+		@dropdownmenu.Item(dropdownmenu.ItemProps{Href: "/account/access"}) {
+			@icon.KeyRound()
+			{ t(ctx, "nav.your_access") }
+		}
 	}
 	if workspacesHref != "" {
 		@dropdownmenu.Item(dropdownmenu.ItemProps{Href: workspacesHref, Attributes: templ.Attributes{"hx-boost": "false"}}) {
@@ -495,6 +529,20 @@ func ariaCurrent(active bool) templ.Attributes {
 func navAttributes(href string, active bool) templ.Attributes {
 	attributes := ariaCurrent(active)
 	if href != "/" {
+		return attributes
+	}
+	if attributes == nil {
+		attributes = templ.Attributes{}
+	}
+	attributes["hx-boost"] = "false"
+	return attributes
+}
+
+// pluginLinkAttributes marks the current page and loads a page that needs
+// its own document as a full page.
+func pluginLinkAttributes(link PluginLink) templ.Attributes {
+	attributes := ariaCurrent(link.Active)
+	if !link.Full {
 		return attributes
 	}
 	if attributes == nil {

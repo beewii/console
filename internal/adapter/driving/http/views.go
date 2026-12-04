@@ -3,6 +3,7 @@ package httpadapter
 import (
 	"github.com/a-h/templ"
 
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 	authdomain "github.com/beewii/console/internal/core/auth/domain"
 )
@@ -10,6 +11,8 @@ import (
 type tenantsState struct {
 	Tenants       []authdomain.TenantAccess
 	PlatformAdmin bool
+	// Plugins are the principal pages of the platform plugins.
+	Plugins []ui.PluginLink
 }
 
 func forbiddenAdminPage() templ.Component {

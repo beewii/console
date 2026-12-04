@@ -16,7 +16,7 @@ import (
 var platformAdmin = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRole: "admin:platform"}
 
 func newPlatformPluginHandler(auth *fakeAuth, tenancy *fakeTenancy, plugins PluginHost, standalone, platformPlugins bool) http.Handler {
-	return NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: fakePlatform{}, Plugins: plugins, BaseURL: "http://app.localhost:8080", SourceURL: "https://git.example.test/app", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: standalone, PlatformPlugins: platformPlugins, Development: true})
+	return NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: fakePlatform{}, Plugins: plugins, PluginGrants: defaultGrants(), BaseURL: "http://app.localhost:8080", SourceURL: "https://git.example.test/app", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: standalone, PlatformPlugins: platformPlugins, Development: true})
 }
 
 func platformRequest(method, target string, body io.Reader, fragment bool) *http.Request {
@@ -32,9 +32,12 @@ func pluginsFixture(port uint32) *fakePluginHost {
 	return &fakePluginHost{target: PluginTarget{Port: port, Token: "s3cret"}, plugins: []PluginInfo{
 		{Name: "example", Version: "0.1.0", DisplayName: "Example plugin", HasUI: true, Manifest: tenantManifest},
 		{Name: "billing", Version: "3.0.0", DisplayName: "Billing", Description: "Invoices the tenants.", HasUI: true, Manifest: pluginsdk.Manifest{
-			Scope:       pluginsdk.ScopePlatform,
-			Routes:      []pluginsdk.Route{{Prefix: "/pricing", Host: pluginsdk.RouteHostBase, Access: pluginsdk.RouteAccessAnonymous}},
-			Permissions: []pluginsdk.Permission{{Key: "invoices.read", DefaultRoles: []string{"owner"}}},
+			Scope: pluginsdk.ScopePlatform,
+			Routes: []pluginsdk.Route{
+				{Prefix: "/", Host: pluginsdk.RouteHostBase, Access: pluginsdk.RouteAccessAdmin, Permission: "billing.manage"},
+				{Prefix: "/pricing", Host: pluginsdk.RouteHostBase, Access: pluginsdk.RouteAccessAnonymous},
+			},
+			Permissions: []pluginsdk.Permission{{Key: "billing.manage", DefaultRoles: []string{"admin:platform"}}, {Key: "billing.invoices.read", DefaultRoles: []string{"tenant:owner"}}},
 			EventTypes:  []string{"member.updated.v1"},
 		}},
 		{Name: "audit-export", Version: "1.0.0", HasUI: false, Manifest: platformManifest},
@@ -92,7 +95,7 @@ func TestPlatformPluginsConsole(t *testing.T) {
 		body := response.Body.String()
 		for _, want := range []string{
 			"Example plugin", "Tenant plugin", "Billing", "Invoices the tenants.", "Platform plugin", "audit-export", "No pages",
-			`href="/platform/plugins/billing/"`, "/pricing &middot; base host &middot; anyone", "invoices.read owner", "member.updated.v1",
+			`href="/platform/plugins/billing/"`, "/pricing &middot; base host &middot; anyone", "billing.invoices.read tenant:owner", "member.updated.v1",
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("fragment=%v: console lacks %q", fragment, want)

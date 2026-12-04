@@ -49,7 +49,7 @@ The user shell runs on tenant hosts and calls the tenant a workspace:
 | `/admin/applications` | tenant owner | applications and their settings links per organization |
 | `/admin/settings` | tenant owner | the tenant's record: edit its name, legal name, country and registration number; read its reference, address and domains; manage contacts |
 | `/o/{slug}/overview`, `/members`, `/members/{userID}`, `/members/new`, `/teams`, `/activity` | organization owner or admin | organization pages; add member by exact address |
-| `/account/access`, `/account` | everyone | why each organization and application is open; profile |
+| `/account/access`, `/account` | everyone; the access page with a tenant only, unlinked without one | why each organization and application is open; profile |
 | `/search?q=` | everyone | people the viewer manages, for the Ctrl K dialog |
 
 The administrator shell runs on the base host under `/platform` with the

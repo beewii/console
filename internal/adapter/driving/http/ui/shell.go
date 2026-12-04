@@ -49,6 +49,20 @@ type App struct {
 
 type Crumb struct{ Label, Href string }
 
+// PluginLink is a navigation entry a plugin declares, which the viewer is
+// granted. Full loads the page as a whole document: a plugin document, or a
+// page whose forms may lead to an origin the plugin declares.
+type PluginLink struct {
+	Label, Href  string
+	Active, Full bool
+}
+
+// PluginGroup is the plugin navigation of one organization.
+type PluginGroup struct {
+	Label string
+	Links []PluginLink
+}
+
 // Shell is the user shell chrome around a tenant page.
 type Shell struct {
 	Title     string
@@ -69,6 +83,14 @@ type Shell struct {
 	// session holds admin:platform in standalone mode.
 	PlatformHref   string
 	WorkspacesHref string
+	// NoTenant hides the entries that need a tenant: a principal with none
+	// selected reaches the user shell on the base host.
+	NoTenant bool
+	// Plugins are the plugin entries of the tenant console on a tenant host,
+	// or of the principal pages on the base host; OrgPlugins the member
+	// entries of each organization of the viewer.
+	Plugins    []PluginLink
+	OrgPlugins []PluginGroup
 	// Theme is the browser's choice (system, light, or dark) and Path the
 	// current page, where the theme switch returns.
 	Theme, Path string
@@ -91,7 +113,11 @@ type PlatformShell struct {
 	Create bool
 	// Plugins links the platform plugin console, mounted in standalone mode
 	// only.
-	Plugins     bool
+	Plugins bool
+	// PluginLinks are the plugin entries of the platform console.
+	PluginLinks []PluginLink
+	// NoTenant hides the entries that need a tenant.
+	NoTenant    bool
 	Theme, Path string
 }
 

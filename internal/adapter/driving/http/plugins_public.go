@@ -132,9 +132,10 @@ func hostName(host pluginsdk.RouteHost) string {
 func (h *handler) publicPluginHandler(route publicRoute) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Every answer, the plugin's or the host's 404 and 503, depends on
-		// HX-Request (document or fragment) and on the Service-Worker guard,
-		// so no cache may serve one for another.
-		w.Header().Add("Vary", "HX-Request, Service-Worker")
+		// HX-Request (document or fragment), HX-Boosted (a page that needs a
+		// full navigation) and the Service-Worker guard, so no cache may
+		// serve one for another.
+		w.Header().Add("Vary", "HX-Request, HX-Boosted, Service-Worker")
 		// A signed-in visitor gets the language of the account, as on every
 		// host page; the plugin still receives no identity.
 		if identity := h.signedInIdentity(r); identity != nil {
@@ -158,15 +159,21 @@ func (h *handler) publicPluginHandler(route publicRoute) http.HandlerFunc {
 }
 
 // publicAllowed reports whether the plugin process that serves the target
-// declares path, on host, as anonymous: the most specific declared prefix
-// covering it decides, so a deeper route of other access stays private. A
-// process restarted with other routes than the ones mounted at start is
-// refused. The base root of a platform plugin covers itself only, as its
-// exact pattern does, so a live root never admits a route the plugin dropped,
-// direct or under /p/.
+// declares path, on host, as anonymous, by matchRoute: a deeper route of
+// other access stays private, and a process restarted with other routes than
+// the ones mounted at start is refused. The base root of a platform plugin
+// covers itself only, as its exact pattern does, so a live root never admits
+// a route the plugin dropped, direct or under /p/.
 func publicAllowed(routes []pluginsdk.Route, host pluginsdk.RouteHost, path string, exactRoot bool) bool {
+	route, ok := matchRoute(routes, host, path, exactRoot)
+	return ok && route.Access == pluginsdk.RouteAccessAnonymous
+}
+
+// matchRoute returns the most specific route of host covering path, by
+// segment. The root prefix covers every path, or only itself when exactRoot.
+func matchRoute(routes []pluginsdk.Route, host pluginsdk.RouteHost, path string, exactRoot bool) (pluginsdk.Route, bool) {
 	best := -1
-	var access pluginsdk.RouteAccess
+	var matched pluginsdk.Route
 	for _, route := range routes {
 		if route.Host != host {
 			continue
@@ -178,13 +185,11 @@ func publicAllowed(routes []pluginsdk.Route, host pluginsdk.RouteHost, path stri
 		} else {
 			covers = covers || strings.HasPrefix(path, prefix+"/")
 		}
-		if covers {
-			if len(prefix) > best {
-				best, access = len(prefix), route.Access
-			}
+		if covers && len(prefix) > best {
+			best, matched = len(prefix), route
 		}
 	}
-	return best >= 0 && access == pluginsdk.RouteAccessAnonymous
+	return matched, best >= 0
 }
 
 // declaresAnonymous reports whether routes declare prefix on host as

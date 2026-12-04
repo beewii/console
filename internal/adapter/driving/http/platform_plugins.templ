@@ -9,7 +9,7 @@ import (
 
 // platformPluginsMain lists every plugin with what its manifest declares.
 // Only a platform plugin opens here: a tenant plugin serves tenant owners.
-templ platformPluginsMain(plugins []PluginInfo) {
+templ platformPluginsMain(plugins []PluginInfo, links map[string]ui.PluginLink) {
 	@pageHeader(t(ctx, "platform.plugins.title"), t(ctx, "platform.plugins.intro"))
 	if len(plugins) == 0 {
 		@ui.EmptyState(t(ctx, "plugins.empty.title"), t(ctx, "plugins.empty.description"))
@@ -36,8 +36,8 @@ templ platformPluginsMain(plugins []PluginInfo) {
 								</p>
 							</div>
 						</div>
-						if plugin.HasUI && plugin.Manifest.Scope == pluginsdk.ScopePlatform {
-							<a href={ templ.SafeURL("/platform/plugins/" + plugin.Name + "/") } hx-boost="false" class="text-sm font-medium underline underline-offset-4 focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{ t(ctx, "plugins.open", pluginTitle(plugin)) }</a>
+						if link := links[plugin.Name]; link.Href != "" {
+							<a href={ templ.SafeURL(link.Href) } { pluginLinkBoost(link)... } class="text-sm font-medium underline underline-offset-4 focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{ t(ctx, "plugins.open", pluginTitle(plugin)) }</a>
 						} else if !plugin.HasUI {
 							<span class="text-sm text-muted-foreground">{ t(ctx, "plugins.no_ui") }</span>
 						}

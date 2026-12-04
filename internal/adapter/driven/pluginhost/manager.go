@@ -1,6 +1,7 @@
 package pluginhost
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -29,10 +30,18 @@ var (
 	ErrUnavailable = errors.New("plugin unavailable")
 )
 
+// Grants stores the roles each plugin permission is granted to.
+type Grants interface {
+	// Seed grants each declared permission key of plugin to its roles in
+	// defaults, keeping the grants already stored.
+	Seed(ctx context.Context, plugin string, defaults map[string][]string) error
+}
+
 // Options configure a Manager. Logger is required. Settings backs the Host
-// service; SecretsEnabled reports that its secret methods have a key. Env
-// holds the own variables of each plugin by plugin name, then by variable
-// name.
+// service; SecretsEnabled reports that its secret methods have a key. Grants,
+// when set, receives the default roles of each plugin before the plugin is
+// served. Env holds the own variables of each plugin by plugin name, then by
+// variable name.
 type Options struct {
 	Dir             string
 	Env             map[string]map[string]string
@@ -43,6 +52,7 @@ type Options struct {
 	Logger          *slog.Logger
 	Settings        Settings
 	SecretsEnabled  bool
+	Grants          Grants
 }
 
 // Plugin describes a loaded plugin.
@@ -62,8 +72,16 @@ type Plugin struct {
 type Target struct {
 	Port  uint32
 	Token string
-	// Routes are those the process serving the target declares.
-	Routes []pluginsdk.Route
+	// DisplayName is the one the process serving the target describes itself
+	// with, or its name.
+	DisplayName string
+	// Routes and Permissions, with their default roles, are those of the
+	// process serving the target.
+	Routes      []pluginsdk.Route
+	Permissions []pluginsdk.Permission
+	// RedirectOrigins are the external origins the process serving the
+	// target may redirect to.
+	RedirectOrigins []string
 }
 
 // Manager runs the plugins of one directory.
@@ -223,8 +241,7 @@ func (m *Manager) UITarget(ctx context.Context, name string, scope pluginsdk.Sco
 		if plugin.Manifest.Scope != scope {
 			return Target{}, ErrNotFound
 		}
-		target.Routes = slices.Clone(plugin.Manifest.Routes)
-		return target, nil
+		return liveTarget(plugin, target), nil
 	}
 	if m.isClosed() || time.Since(loaded.launched) < m.options.RestartCooldown {
 		return Target{}, unavailable()
@@ -268,8 +285,20 @@ func (m *Manager) UITarget(ctx context.Context, name string, scope pluginsdk.Sco
 	if !restarted.plugin.HasUI || restarted.plugin.Manifest.Scope != scope {
 		return Target{}, ErrNotFound
 	}
-	restarted.target.Routes = slices.Clone(restarted.plugin.Manifest.Routes)
-	return restarted.target, nil
+	return liveTarget(restarted.plugin, restarted.target), nil
+}
+
+// liveTarget completes target with what plugin, the process serving it,
+// declares.
+func liveTarget(plugin Plugin, target Target) Target {
+	target.DisplayName = cmp.Or(plugin.DisplayName, plugin.Name)
+	target.Routes = slices.Clone(plugin.Manifest.Routes)
+	target.Permissions = slices.Clone(plugin.Manifest.Permissions)
+	target.RedirectOrigins = slices.Clone(plugin.Manifest.RedirectOrigins)
+	for index := range target.Permissions {
+		target.Permissions[index].DefaultRoles = slices.Clone(target.Permissions[index].DefaultRoles)
+	}
+	return target
 }
 
 func (m *Manager) isClosed() bool {
@@ -315,7 +344,8 @@ func (m *Manager) warnUnusedEnv(ctx context.Context, candidates []candidate) {
 }
 
 // launch starts one plugin and runs Describe and Initialize under the start
-// timeout. ctx bounds only these calls: the child outlives it.
+// timeout, then seeds its grants under that timeout too. ctx bounds only
+// these calls: the child outlives it.
 func (m *Manager) launch(ctx context.Context, found candidate) (*entry, error) {
 	cmd := exec.Command(found.path)
 	cmd.Env = pluginEnv(m.options.LogLevel, m.options.MemLimit, m.options.Env[found.name])
@@ -337,6 +367,20 @@ func (m *Manager) launch(ctx context.Context, found candidate) (*entry, error) {
 	if err != nil {
 		client.Kill()
 		return nil, err
+	}
+	// The grants hold the declaration before any request reaches it.
+	if m.options.Grants != nil {
+		defaults := map[string][]string{}
+		for _, permission := range loaded.plugin.Manifest.Permissions {
+			defaults[permission.Key] = permission.DefaultRoles
+		}
+		seedCtx, cancel := context.WithTimeout(ctx, m.options.StartTimeout)
+		err := m.options.Grants.Seed(seedCtx, found.name, defaults)
+		cancel()
+		if err != nil {
+			client.Kill()
+			return nil, fmt.Errorf("grants: %w", err)
+		}
 	}
 	return loaded, nil
 }

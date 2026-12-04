@@ -1,6 +1,7 @@
 package pluginhost
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,8 +17,26 @@ const (
 	adminAccess   = pluginv1.RouteAccess_ROUTE_ACCESS_ADMIN
 )
 
+// route gives a member or admin route the permission p.use, which named
+// declares.
 func route(prefix string, host pluginv1.RouteHost, access pluginv1.RouteAccess) *pluginv1.Route {
-	return &pluginv1.Route{Prefix: prefix, Host: host, Access: access}
+	declared := &pluginv1.Route{Prefix: prefix, Host: host, Access: access}
+	if access == pluginv1.RouteAccess_ROUTE_ACCESS_MEMBER || access == adminAccess {
+		declared.Permission = "p.use"
+	}
+	return declared
+}
+
+// named describes descriptor as plugin p, declaring p.use when a route
+// needs it.
+func named(descriptor *pluginv1.Descriptor) *pluginv1.Descriptor {
+	descriptor.Name = "p"
+	for _, declared := range descriptor.GetRoutes() {
+		if declared.GetPermission() == "p.use" && !slices.ContainsFunc(descriptor.GetPermissions(), func(permission *pluginv1.Permission) bool { return permission.GetKey() == "p.use" }) {
+			descriptor.Permissions = append(descriptor.Permissions, &pluginv1.Permission{Key: "p.use"})
+		}
+	}
+	return descriptor
 }
 
 func TestValidateManifest(t *testing.T) {
@@ -30,7 +49,9 @@ func TestValidateManifest(t *testing.T) {
 		"tenant scope":          {&pluginv1.Descriptor{Scope: tenantScope}, ""},
 		"platform scope":        {&pluginv1.Descriptor{Scope: platformScope}, ""},
 		"undefined scope":       {&pluginv1.Descriptor{Scope: 3}, "scope: undefined value 3"},
-		"every host and access": {&pluginv1.Descriptor{Scope: platformScope, Routes: []*pluginv1.Route{route("/", baseHost, 1), route("/a", baseHost, 2), route("/b", tenantHost, 3), route("/c", tenantHost, 4)}}, ""},
+		"every base access":     {&pluginv1.Descriptor{Scope: platformScope, Routes: []*pluginv1.Route{route("/", baseHost, 1), route("/a", baseHost, 2), route("/b", baseHost, 4)}}, ""},
+		"every tenant access":   {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/", tenantHost, 1), route("/b", tenantHost, 3), route("/c", tenantHost, 4)}}, ""},
+		"platform tenant route": {&pluginv1.Descriptor{Scope: platformScope, Routes: []*pluginv1.Route{route("/a", tenantHost, 1)}}, "a platform plugin serves no route on a tenant host"},
 		"unspecified host":      {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/a", 0, adminAccess)}}, "routes[0].host: undefined value 0"},
 		"undefined host":        {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/a", 3, adminAccess)}}, "routes[0].host: undefined value 3"},
 		"unspecified access":    {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/a", tenantHost, 0)}}, "routes[0].access: undefined value 0"},
@@ -40,14 +61,23 @@ func TestValidateManifest(t *testing.T) {
 		"platform command":      {&pluginv1.Descriptor{Scope: platformScope, Commands: []string{"CreateTenant", "SetTenantStatus"}}, ""},
 		"malformed command":     {&pluginv1.Descriptor{Scope: platformScope, Commands: []string{"create_tenant"}}, "commands[0]"},
 		"duplicate route":       {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/a", tenantHost, adminAccess), route("/a", tenantHost, 3)}}, "declared twice"},
-		"same prefix per host":  {&pluginv1.Descriptor{Scope: platformScope, Routes: []*pluginv1.Route{route("/a", tenantHost, adminAccess), route("/a", baseHost, 1)}}, ""},
-		"permissions":           {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "invoices.read", DefaultRoles: []string{"tenant:owner", "admin:platform"}}, {Key: "export"}}}, ""},
-		"malformed permission":  {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "Invoices.Read"}}}, "permissions[0].key"},
-		"duplicate permission":  {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "export"}, {Key: "export"}}}, "permissions[1].key"},
-		"malformed role":        {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "export", DefaultRoles: []string{"Owner"}}}}, "permissions[0].default_roles[0]"},
-		"unknown role":          {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "export", DefaultRoles: []string{"tenant:superuser"}}}}, "permissions[0].default_roles[0]: \"tenant:superuser\" is not a role the host grants"},
-		"unqualified role":      {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "export", DefaultRoles: []string{"owner"}}}}, "permissions[0].default_roles[0]"},
-		"navigation":            {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/billing", tenantHost, adminAccess)}, Permissions: []*pluginv1.Permission{{Key: "read"}}, Navigation: []*pluginv1.NavigationEntry{{Label: map[string]string{"en": "Billing", "pt-BR": "Cobrança"}, Path: "/billing/invoices", Permission: "read"}}}, ""},
+		"permissions":           {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "p.invoices.read", DefaultRoles: []string{"tenant:owner", "tenant:member", "organization:owner", "organization:admin", "organization:member", "admin:platform"}}, {Key: "p.export"}}}, ""},
+		"malformed permission":  {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "p.Invoices.Read"}}}, "permissions[0].key"},
+		"foreign permission":    {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "other.export"}}}, "permissions[0].key"},
+		"unprefixed permission": {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "export"}}}, "permissions[0].key"},
+		"bare plugin name":      {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "p."}}}, "permissions[0].key"},
+		"duplicate permission":  {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "p.export"}, {Key: "p.export"}}}, "permissions[1].key"},
+		"malformed role":        {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "p.export", DefaultRoles: []string{"Owner"}}}}, "permissions[0].default_roles[0]"},
+		"unqualified role":      {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "p.export", DefaultRoles: []string{"owner"}}}}, "permissions[0].default_roles[0]"},
+		"unknown role":          {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "p.export", DefaultRoles: []string{"organization:guest"}}}}, "permissions[0].default_roles[0]"},
+		"route permissions":     {&pluginv1.Descriptor{Scope: platformScope, Routes: []*pluginv1.Route{{Prefix: "/a", Host: baseHost, Access: pluginv1.RouteAccess_ROUTE_ACCESS_PRINCIPAL}, {Prefix: "/b", Host: baseHost, Access: pluginv1.RouteAccess_ROUTE_ACCESS_PRINCIPAL, Permission: "p.read"}}, Permissions: []*pluginv1.Permission{{Key: "p.read"}}}, ""},
+		"undeclared route key":  {&pluginv1.Descriptor{Routes: []*pluginv1.Route{{Prefix: "/a", Host: tenantHost, Access: adminAccess, Permission: "p.missing"}}}, "routes[0].permission"},
+		"admin without key":     {&pluginv1.Descriptor{Routes: []*pluginv1.Route{{Prefix: "/a", Host: tenantHost, Access: adminAccess}}}, "a member or admin route needs a permission"},
+		"member without key":    {&pluginv1.Descriptor{Routes: []*pluginv1.Route{{Prefix: "/a", Host: tenantHost, Access: pluginv1.RouteAccess_ROUTE_ACCESS_MEMBER}}}, "a member or admin route needs a permission"},
+		"anonymous with key":    {&pluginv1.Descriptor{Routes: []*pluginv1.Route{{Prefix: "/a", Host: tenantHost, Access: pluginv1.RouteAccess_ROUTE_ACCESS_ANONYMOUS, Permission: "p.read"}}, Permissions: []*pluginv1.Permission{{Key: "p.read"}}}, "an anonymous route needs no permission"},
+		"member on base host":   {&pluginv1.Descriptor{Scope: platformScope, Routes: []*pluginv1.Route{route("/a", baseHost, 3)}}, "routes[0].access"},
+		"principal on tenant":   {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/a", tenantHost, 2)}}, "routes[0].access"},
+		"navigation":            {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/billing", tenantHost, adminAccess)}, Permissions: []*pluginv1.Permission{{Key: "p.read"}}, Navigation: []*pluginv1.NavigationEntry{{Label: map[string]string{"en": "Billing", "pt-BR": "Cobrança"}, Path: "/billing/invoices", Permission: "p.read"}}}, ""},
 		"navigation at route":   {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/billing", tenantHost, adminAccess)}, Navigation: []*pluginv1.NavigationEntry{{Label: map[string]string{"en": "Billing"}, Path: "/billing"}}}, ""},
 		"navigation sibling":    {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/billing", tenantHost, adminAccess)}, Navigation: []*pluginv1.NavigationEntry{{Label: map[string]string{"en": "Billing"}, Path: "/billings"}}}, "navigation[0].path"},
 		"navigation no route":   {&pluginv1.Descriptor{Navigation: []*pluginv1.NavigationEntry{{Label: map[string]string{"en": "Billing"}, Path: "/billing"}}}, "navigation[0].path"},
@@ -58,31 +88,27 @@ func TestValidateManifest(t *testing.T) {
 		"slots":                 {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home"}, {Name: "admin.overview"}}}, ""},
 		"malformed slot":        {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "Tenant Home"}}}, "slots[0].name"},
 		"duplicate slot":        {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home"}, {Name: "tenant.home"}}}, "slots[1].name"},
-		"route permission":      {&pluginv1.Descriptor{Routes: []*pluginv1.Route{{Prefix: "/b", Host: tenantHost, Access: adminAccess, Permission: "read"}}, Permissions: []*pluginv1.Permission{{Key: "read"}}}, ""},
-		"route undeclared":      {&pluginv1.Descriptor{Routes: []*pluginv1.Route{{Prefix: "/b", Host: tenantHost, Access: adminAccess, Permission: "missing"}}}, "routes[0].permission"},
-		"slot permission":       {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home", Permission: "read"}}, Permissions: []*pluginv1.Permission{{Key: "read"}}}, ""},
-		"slot undeclared":       {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home", Permission: "missing"}}}, "slots[0].permission"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assertValidation(t, validateManifest(test.descriptor), test.want)
+			assertValidation(t, validateManifest(named(test.descriptor)), test.want)
 		})
 	}
 }
 
 func TestValidateManifestRoutePrefixes(t *testing.T) {
 	for _, prefix := range []string{"/", "/settings", "/a-1/b2", "/privacy-policy"} {
-		assertValidation(t, validateManifest(&pluginv1.Descriptor{Routes: []*pluginv1.Route{route(prefix, tenantHost, adminAccess)}}), "")
+		assertValidation(t, validateManifest(named(&pluginv1.Descriptor{Routes: []*pluginv1.Route{route(prefix, tenantHost, adminAccess)}})), "")
 	}
 	for _, prefix := range []string{"", "relative", "/a/./b", "/a/../b", "/..", "/.", "/a.b", "/%2e", "/A", "/a_b", "/a?x", "/a#x", "/a//b", "/a/", "//", "/a b", "/é"} {
-		assertValidation(t, validateManifest(&pluginv1.Descriptor{Routes: []*pluginv1.Route{route(prefix, tenantHost, adminAccess)}}), "routes[0].prefix")
+		assertValidation(t, validateManifest(named(&pluginv1.Descriptor{Routes: []*pluginv1.Route{route(prefix, tenantHost, adminAccess)}})), "routes[0].prefix")
 	}
 }
 
 func TestValidateManifestRedirectOrigins(t *testing.T) {
-	for _, origin := range []string{"https://example.com", "https://pay.example.com:8443", "https://[::1]:8443"} {
+	for _, origin := range []string{"https://example.com", "https://pay.example.com:8443", "https://x-1.example.com", "https://1password.example.com", "https://pay.example.co0", "https://0xpay.example.com"} {
 		assertValidation(t, validateManifest(&pluginv1.Descriptor{RedirectOrigins: []string{origin}}), "")
 	}
-	for _, origin := range []string{"", "http://example.com", "example.com", "https://", "https://u:p@example.com", "https://example.com:99999", "https://example.com:0", "https://example.com:", "https://example.com/", "https://example.com/path", "https://example.com?", "https://example.com?a=b", "https://example.com#", "HTTPS://example.com", "https://exa mple.com"} {
+	for _, origin := range []string{"", "http://example.com", "example.com", "https://", "https://u:p@example.com", "https://example.com:99999", "https://example.com:0", "https://example.com:", "https://example.com/", "https://example.com/path", "https://example.com?", "https://example.com?a=b", "https://example.com#", "HTTPS://example.com", "https://exa mple.com", "https://*.example.com", "https://a;b.example.com", "https://PAY.example.com", "https://'self'", "https://a,b.example.com", "https://-a.example.com", "https://a..example.com", "https://example.com.", "https://[::1]:8443", "https://192.0.2.1", "https://[2001:db8::1]", "https://127.1", "https://2130706433", "https://0x7f.1", "https://pay.123", "https://pay.0x", "https://pay.0x1f", "https://[2001:DB8::1]", "https://[2001:db8:0:0:0:0:0:1]", "https://example.com:0443", "https://example.com:+443"} {
 		assertValidation(t, validateManifest(&pluginv1.Descriptor{RedirectOrigins: []string{origin}}), "redirect_origins[0]")
 	}
 }
@@ -104,37 +130,30 @@ func TestValidateRoutesPort(t *testing.T) {
 	assertValidation(t, validateRoutesPort(routes, 0), "declares routes but serves no UI")
 }
 
+func TestValidateManifestSlotPermissions(t *testing.T) {
+	declared := []*pluginv1.Permission{{Key: "p.read"}}
+	assertValidation(t, validateManifest(&pluginv1.Descriptor{Name: "p", Permissions: declared, Slots: []*pluginv1.Slot{{Name: "tenant.home", Permission: "p.read"}}}), "")
+	assertValidation(t, validateManifest(&pluginv1.Descriptor{Name: "p", Slots: []*pluginv1.Slot{{Name: "tenant.home", Permission: "p.missing"}}}), "slots[0].permission")
+}
+
 func TestRefuseUnserved(t *testing.T) {
-	principal := pluginv1.RouteAccess_ROUTE_ACCESS_PRINCIPAL
-	member := pluginv1.RouteAccess_ROUTE_ACCESS_MEMBER
-	anonymous := pluginv1.RouteAccess_ROUTE_ACCESS_ANONYMOUS
-	page := func(prefix string, host pluginv1.RouteHost, access pluginv1.RouteAccess) *pluginv1.Route {
-		return &pluginv1.Route{Prefix: prefix, Host: host, Access: access, FullDocument: true}
-	}
 	for name, test := range map[string]struct {
 		descriptor *pluginv1.Descriptor
 		want       string
 	}{
-		"nothing declared":      {&pluginv1.Descriptor{}, ""},
-		"platform scope":        {&pluginv1.Descriptor{Scope: platformScope}, ""},
-		"tenant console":        {&pluginv1.Descriptor{Scope: tenantScope, Routes: []*pluginv1.Route{page("/", tenantHost, adminAccess)}}, ""},
-		"tenant public":         {&pluginv1.Descriptor{Routes: []*pluginv1.Route{page("/", tenantHost, adminAccess), page("/pricing", tenantHost, anonymous)}}, ""},
-		"platform console":      {&pluginv1.Descriptor{Scope: platformScope, Routes: []*pluginv1.Route{page("/", baseHost, adminAccess)}}, ""},
-		"platform public":       {&pluginv1.Descriptor{Scope: platformScope, Routes: []*pluginv1.Route{page("/", baseHost, anonymous), page("/legal/privacy", baseHost, anonymous)}}, ""},
-		"platform tenant route": {&pluginv1.Descriptor{Scope: platformScope, Routes: []*pluginv1.Route{page("/pricing", tenantHost, anonymous)}}, "routes[0].host: this host serves a platform plugin on its base host only"},
-		"admin below root":      {&pluginv1.Descriptor{Routes: []*pluginv1.Route{page("/reports", tenantHost, adminAccess)}}, "routes[0].prefix: this host serves an administration route at / only"},
-		"principal route":       {&pluginv1.Descriptor{Scope: platformScope, Routes: []*pluginv1.Route{page("/me", baseHost, principal)}}, "routes[0].access"},
-		"member route":          {&pluginv1.Descriptor{Routes: []*pluginv1.Route{page("/", tenantHost, adminAccess), page("/m", tenantHost, member)}}, "routes[1].access: this host serves administration and anonymous routes only"},
-		"route permission":      {&pluginv1.Descriptor{Routes: []*pluginv1.Route{{Prefix: "/", Host: tenantHost, Access: adminAccess, Permission: "read", FullDocument: true}}}, "routes[0].permission: this host does not serve route permissions yet"},
-		"framed route":          {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/p", tenantHost, anonymous)}}, "routes[0].full_document: this host frames no plugin page yet"},
-		"permissions":           {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "read"}}}, "permissions:"},
-		"navigation":            {&pluginv1.Descriptor{Navigation: []*pluginv1.NavigationEntry{{Path: "/"}}}, "navigation:"},
-		"slots":                 {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home"}}}, "slots:"},
-		"event types":           {&pluginv1.Descriptor{EventTypes: []string{"member.updated.v1"}}, "event_types:"},
-		"redirect origins":      {&pluginv1.Descriptor{RedirectOrigins: []string{"https://pay.example.com"}}, "redirect_origins:"},
-		"commands":              {&pluginv1.Descriptor{Scope: platformScope, Commands: []string{"CreateTenant"}}, "commands:"},
-		"data schema":           {&pluginv1.Descriptor{DataSchemaVersion: 1}, "data_schema_version:"},
-		"extension services":    {&pluginv1.Descriptor{ExtensionServices: []string{"acme.v1.Billing"}}, "extension_services:"},
+		"nothing declared": {&pluginv1.Descriptor{}, ""},
+		"served sections": {&pluginv1.Descriptor{
+			Scope:           platformScope,
+			Routes:          []*pluginv1.Route{{Prefix: "/", Host: baseHost, Access: adminAccess, Permission: "p.manage"}, route("/me", baseHost, pluginv1.RouteAccess_ROUTE_ACCESS_PRINCIPAL)},
+			Permissions:     []*pluginv1.Permission{{Key: "p.manage"}},
+			Navigation:      []*pluginv1.NavigationEntry{{Label: map[string]string{"en": "P"}, Path: "/"}},
+			RedirectOrigins: []string{"https://pay.example.com"},
+		}, ""},
+		"slots":              {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home"}}}, "slots:"},
+		"event types":        {&pluginv1.Descriptor{EventTypes: []string{"member.updated.v1"}}, "event_types:"},
+		"commands":           {&pluginv1.Descriptor{Scope: platformScope, Commands: []string{"CreateTenant"}}, "commands:"},
+		"data schema":        {&pluginv1.Descriptor{DataSchemaVersion: 1}, "data_schema_version:"},
+		"extension services": {&pluginv1.Descriptor{ExtensionServices: []string{"acme.v1.Billing"}}, "extension_services:"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assertValidation(t, refuseUnserved(test.descriptor), test.want)
@@ -156,7 +175,7 @@ func TestPluginsReturnsACopyOfTheManifest(t *testing.T) {
 	manager := New(Options{})
 	manager.entries["billing"] = &entry{plugin: Plugin{Name: "billing", Manifest: pluginsdk.ManifestFromProto(&pluginv1.Descriptor{
 		Routes:      []*pluginv1.Route{route("/billing", tenantHost, adminAccess)},
-		Permissions: []*pluginv1.Permission{{Key: "read", DefaultRoles: []string{"tenant:owner"}}},
+		Permissions: []*pluginv1.Permission{{Key: "billing.read", DefaultRoles: []string{"tenant:owner"}}},
 	})}}
 	first := manager.Plugins()[0].Manifest
 	first.Routes[0].Prefix = "/changed"

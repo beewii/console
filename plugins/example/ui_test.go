@@ -14,7 +14,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/axadrn/shadcn-templ/v2/components"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -111,29 +110,40 @@ func handle(t *testing.T, host pluginsdk.HostClient, method, target string, form
 
 var inlineStyleOrScript = regexp.MustCompile(`style=|<script(?:\s+defer)?>|<script>|<style`)
 
-func TestPageAsDocumentAndFragment(t *testing.T) {
+// TestPageIsTheContentTheHostFrames: the plugin answers the same content to
+// a direct load and an HTMX request, without the document, header or main
+// landmark the host renders around it.
+func TestPageIsTheContentTheHostFrames(t *testing.T) {
 	host := newMemoryHost()
-	document := handle(t, host, http.MethodGet, "/", nil, "en", false)
-	fragment := handle(t, host, http.MethodGet, "/", nil, "en", true)
-	if document.Code != http.StatusOK || !strings.Contains(document.Body.String(), "<!doctype html>") || !strings.Contains(document.Body.String(), `<html lang="en">`) {
-		t.Fatalf("document: %d %s", document.Code, document.Body)
+	direct := handle(t, host, http.MethodGet, "/", nil, "en", false)
+	boosted := handle(t, host, http.MethodGet, "/", nil, "en", true)
+	if direct.Code != http.StatusOK || direct.Body.String() != boosted.Body.String() {
+		t.Fatalf("direct %d and HTMX answers differ:\n%s\n%s", direct.Code, direct.Body, boosted.Body)
 	}
-	if fragment.Code != http.StatusOK || strings.Contains(fragment.Body.String(), "<!doctype html>") || !strings.Contains(fragment.Body.String(), `id="main-content"`) {
-		t.Fatalf("fragment: %d %s", fragment.Code, fragment.Body)
-	}
-	for _, response := range []*httptest.ResponseRecorder{document, fragment} {
-		body := response.Body.String()
-		for _, want := range []string{`hx-history="false"`, "No greeting is set.", "No token is stored.", `href="https://git.example.test/app"`, ">Source code</a>", `action="/plugins/example/greeting"`, `action="/plugins/example/token"`} {
-			if !strings.Contains(body, want) {
-				t.Errorf("page lacks %q", want)
-			}
-		}
-		if inlineStyleOrScript.MatchString(body) {
-			t.Fatalf("page has inline style or script: %s", body)
+	body := direct.Body.String()
+	for _, want := range []string{`hx-history="false"`, "No greeting is set.", "No token is stored.", `action="/plugins/example/greeting"`, `action="/plugins/example/token"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
 		}
 	}
-	if french := handle(t, host, http.MethodGet, "/", nil, "fr-CA", true); !strings.Contains(french.Body.String(), "Plugin d&#39;exemple") {
-		t.Fatalf("French page: %s", french.Body)
+	for _, frame := range []string{"<!doctype html>", "<title>", `id="main-content"`, "<main", "Source code"} {
+		if strings.Contains(body, frame) {
+			t.Errorf("page renders the host frame %q", frame)
+		}
+	}
+	if inlineStyleOrScript.MatchString(body) {
+		t.Fatalf("page has inline style or script: %s", body)
+	}
+	for _, test := range []struct{ locale, title string }{
+		{"en", "Example plugin"},
+		{"es", "Plugin de ejemplo"},
+		{"fr", "Plugin d&#39;exemple"},
+		{"fr-CA", "Plugin d&#39;exemple"},
+		{"de", "Example plugin"},
+	} {
+		if body := handle(t, host, http.MethodGet, "/", nil, test.locale, false).Body.String(); !strings.Contains(body, ">"+test.title+"</h1>") {
+			t.Errorf("%s: page lacks the title %s: %s", test.locale, test.title, body)
+		}
 	}
 	for _, tenant := range host.tenants {
 		if tenant != testTenant {
@@ -226,30 +236,6 @@ type unreadableSecret struct{ *memoryHost }
 
 func (unreadableSecret) GetSecret(context.Context, string, string) (string, bool, error) {
 	return "", false, status.Error(codes.Internal, "internal error")
-}
-
-// A direct load follows the theme the host states and mounts the same
-// shadcn-templ bundle as the host layout, which renders the same component.
-func TestDocumentFollowsTheHostThemeAndBundle(t *testing.T) {
-	catalogs, err := loadCatalogs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var scripts strings.Builder
-	if err := components.Scripts().Render(t.Context(), &scripts); err != nil {
-		t.Fatal(err)
-	}
-	for theme, want := range map[string]string{"dark": `<html lang="en" data-theme="dark">`, "light": `<html lang="en" data-theme="light">`, "system": `<html lang="en">`, "": `<html lang="en">`} {
-		request := httptest.NewRequest(http.MethodGet, "/", nil)
-		ctx := pluginsdk.ContextWithHostClient(request.Context(), newMemoryHost())
-		ctx = pluginsdk.ContextWithRequest(ctx, pluginsdk.Request{TenantID: testTenant, Locale: "en", BasePath: "/plugins/example/", Theme: theme})
-		recorder := httptest.NewRecorder()
-		newUI(catalogs).ServeHTTP(recorder, request.WithContext(ctx))
-		body := recorder.Body.String()
-		if !strings.Contains(body, want) || !strings.Contains(body, scripts.String()) || !strings.Contains(body, "/assets/js/shadcn-templ-") {
-			t.Fatalf("theme %q: document lacks %q or the shared bundle:\n%s", theme, want, body)
-		}
-	}
 }
 
 var (

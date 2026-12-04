@@ -24,7 +24,6 @@
 // T(ctx, key, args...) and list the selector entries with Options, so a
 // component package needs no dependency on the adapter.
 //
-// Has reports whether the source catalog defines a key, which a printer
-// cannot: it renders a missing key as itself. The console uses it for the
-// optional plugin.<name>.title and plugin.<name>.description of a plugin.
+// The catalogs hold host copy only: a plugin ships its own catalogs through
+// the plugin SDK, and no key starts with plugin.
 package i18n

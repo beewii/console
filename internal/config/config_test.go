@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"log/slog"
 	"maps"
 	"reflect"
@@ -839,5 +840,95 @@ func TestPrivacyNoticeURLIsOptional(t *testing.T) {
 	t.Setenv(Prefix+"PRIVACY_NOTICE_URL", "https://example.com/privacy")
 	if cfg, err = Load(); err != nil || cfg.PrivacyNoticeURL != "https://example.com/privacy" {
 		t.Fatalf("set=%q err=%v", cfg.PrivacyNoticeURL, err)
+	}
+}
+
+func TestPluginEnvGroupsVariablesByPlugin(t *testing.T) {
+	variables, errs := pluginEnv([]string{
+		"PATH=/bin",
+		"CONSOLE_PLUGINS_DIR=/opt/plugins",
+		"CONSOLE_PLUGIN_EXAMPLE__DATABASE_URL=postgres://u:p@db/app?a=b",
+		"CONSOLE_PLUGIN_MY_PLUGIN__API_KEY=k",
+		"CONSOLE_PLUGIN_MY_PLUGIN__EMPTY=",
+		"CONSOLE_PLUGIN_A1_B2__X__Y=z",
+	})
+	if len(errs) != 0 {
+		t.Fatalf("errors = %v", errs)
+	}
+	want := map[string]map[string]string{
+		"example":   {"DATABASE_URL": "postgres://u:p@db/app?a=b"},
+		"my-plugin": {"API_KEY": "k", "EMPTY": ""},
+		"a1-b2":     {"X__Y": "z"},
+	}
+	if len(variables) != len(want) {
+		t.Fatalf("plugins = %v, want %v", slices.Sorted(maps.Keys(variables)), slices.Sorted(maps.Keys(want)))
+	}
+	for plugin, own := range want {
+		if !maps.Equal(variables[plugin], own) {
+			t.Errorf("%s has variables %v, want %v", plugin, slices.Sorted(maps.Keys(variables[plugin])), slices.Sorted(maps.Keys(own)))
+		}
+	}
+}
+
+func TestPluginVariablesPrintTheirKeysOnly(t *testing.T) {
+	cfg := Config{PluginEnv: PluginVariables{"example": {"TOKEN": "sentinel-credential", "API_KEY": "k"}, "other": {}}}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+		if got := fmt.Sprintf(verb, cfg); strings.Contains(got, "sentinel-credential") || !strings.Contains(got, "PluginVariables[example:API_KEY,TOKEN other:]") {
+			t.Errorf("%s of Config = %s", verb, got)
+		}
+	}
+}
+
+func TestPluginVariablesAreLoaded(t *testing.T) {
+	clearAuthEnvironment(t)
+	t.Setenv("CONSOLE_PLUGIN_EXAMPLE__API_TOKEN", "t")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the fixture is checked: the environment of the test may hold
+	// other plugin variables, whose values must never be printed.
+	if cfg.PluginEnv["example"]["API_TOKEN"] != "t" {
+		t.Fatalf("example variables = %v", slices.Sorted(maps.Keys(cfg.PluginEnv["example"])))
+	}
+}
+
+func TestPluginVariablesRefuseAMalformedKeyWithoutTheValue(t *testing.T) {
+	const sentinel = "sentinel-credential"
+	long := "A" + strings.Repeat("B", maxPluginNameLength-1)
+	for _, key := range []string{
+		"CONSOLE_PLUGIN_EXAMPLE_TOKEN",
+		"CONSOLE_PLUGIN_example__TOKEN",
+		"CONSOLE_PLUGIN_EXAMPLE__",
+		"CONSOLE_PLUGIN_EXAMPLE__1X",
+		"CONSOLE_PLUGIN_EXAMPLE__TO-KEN",
+		"CONSOLE_PLUGIN_EXAMPLE___TOKEN",
+		"CONSOLE_PLUGIN___TOKEN",
+		"CONSOLE_PLUGIN_1X__TOKEN",
+		"CONSOLE_PLUGIN_" + long + "C__TOKEN",
+		"CONSOLE_PLUGIN_EXAMPLE__GOMEMLIMIT",
+		"CONSOLE_PLUGIN_EXAMPLE__PLUGIN_LOG_LEVEL",
+		"CONSOLE_PLUGIN_EXAMPLE__PLUGIN_HOST",
+	} {
+		t.Run(key, func(t *testing.T) {
+			clearAuthEnvironment(t)
+			t.Setenv(key, sentinel)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), "plugin variable") {
+				t.Fatalf("Load() error = %v, want a plugin variable refusal", err)
+			}
+			if strings.Contains(err.Error(), sentinel) {
+				t.Fatalf("the error shows the value: %v", err)
+			}
+		})
+	}
+	clearAuthEnvironment(t)
+	t.Setenv("CONSOLE_PLUGIN_"+long+"__TOKEN", "t")
+	if _, err := Load(); err != nil {
+		t.Fatalf("a %d-character name is refused: %v", maxPluginNameLength, err)
+	}
+	cfg := Config{PluginEnv: PluginVariables{"example": {"TOKEN": "a\x00" + sentinel}}}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "CONSOLE_PLUGIN_EXAMPLE__TOKEN must not contain NUL") || strings.Contains(err.Error(), sentinel) {
+		t.Fatalf("Validate() error = %v", err)
 	}
 }

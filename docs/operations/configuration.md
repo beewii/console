@@ -26,6 +26,7 @@ The process reads only `CONSOLE_*` environment variables and never reads `.env`.
 | `CONSOLE_PLUGINS_RESTART_COOLDOWN` | `30s`; one second through one hour |
 | `CONSOLE_PLUGINS_MEM_LIMIT` | empty, or a `GOMEMLIMIT` size such as `512MiB` |
 | `CONSOLE_PLUGINS_SECRET_KEY` | empty (plugin secrets refused), or standard base64 of 32 bytes |
+| `CONSOLE_PLUGIN_<NAME>__<VAR>` | none; passed to plugin `<name>` only, as `<VAR>` (see [Plugins](../development/plugins.md)) |
 | `CONSOLE_AUTH_OIDC_PLATFORM_PERMISSIONS_CLAIM` | `permissions` |
 | `CONSOLE_DEV_PLATFORM_ADMIN_EMAIL` | empty; development only |
 | `CONSOLE_AUTH_REQUEST_TTL` | `10m` |

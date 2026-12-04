@@ -110,16 +110,16 @@
 //
 // GET /admin/plugins lists the loaded plugins for manage_plugins, held by the
 // tenant owner alone, also when Options.Plugins is nil, so the Workspace link
-// never fails. Each title is the translated plugin.<name>.title when the
-// catalog has it (i18n.Bundle.Has), otherwise the descriptor's display name,
-// escaped: the one UI text not from a catalog.
+// never fails. Each title and description is the descriptor's display name
+// (or the plugin name) and description, escaped: the one UI text not from a
+// catalog, since a plugin ships its own catalogs.
 //
 // When Options.Plugins is set, /plugins/{plugin}/ forwards any method to the
 // plugin UI, after requireAuth and the tenant manage_plugins permission and
 // inside every global middleware; plugin settings are not a resource an
 // external control plane owns, so requireConsoleWrites does not apply. The
 // body is read first so the 1 MiB limit answers 413 before the plugin sees
-// anything. The proxy replaces every X-Console-* header with the host's own
+// anything. The proxy replaces every X-Plugin-* header with the host's own
 // (tenant, user, locale, base path, request ID, source URL, theme, UI token),
 // never forwards Cookie or Authorization, drops Set-Cookie, the security and
 // cache headers of the response (plugin pages are no-store), skips 1xx

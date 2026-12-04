@@ -175,10 +175,11 @@
 // The user shell lists, in its own sidebar groups, the navigation entries of
 // the listed plugins whose route, of the shell's access level, and entry
 // permission the visitor is granted: the tenant console entries for
-// manage_plugins and the member entries of each organization of the viewer on
-// a tenant host, the principal entries on the base host. The platform shell
-// lists the platform console entries. A link is a convenience: the proxy
-// checks every request again on the live process.
+// manage_plugins and the member entries of each organization of the viewer for
+// the tenant of the request, on a tenant host or on the base host once a
+// tenant is selected, and the principal entries on the base host. The
+// platform shell lists the platform console entries. A link is a
+// convenience: the proxy checks every request again on the live process.
 //
 // When Options.Standalone and Options.PlatformPlugins are both set (the
 // composition root sets PlatformPlugins in standalone mode only), the base

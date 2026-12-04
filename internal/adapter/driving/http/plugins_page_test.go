@@ -391,6 +391,20 @@ func TestPluginNavigationInTheTenantShells(t *testing.T) {
 	if body := serve(handler, request).Body.String(); !strings.Contains(sidebarGroup(body, organization), "Invoices FR") {
 		t.Fatalf("French label missing:\n%s", body)
 	}
+	// The base host serves both mounts for the selected tenant and links
+	// them; without a selected tenant it links neither.
+	for _, path := range []string{"/account", "/plugins/billing/", "/o/main/plugins/billing/invoices"} {
+		body := serve(handler, platformRequest(http.MethodGet, path, nil, false)).Body.String()
+		if !activeLink(body, path) && path != "/account" || !strings.Contains(sidebarGroup(body, "Plugins"), `href="/plugins/billing/"`) || !strings.Contains(sidebarGroup(body, organization), `href="/o/main/plugins/billing/invoices"`) {
+			t.Fatalf("base host %s: tenant links missing:\n%s", path, body)
+		}
+	}
+	selected := auth.identity.TenantID
+	auth.identity.TenantID = ""
+	if body := serve(handler, platformRequest(http.MethodGet, "/account", nil, false)).Body.String(); strings.Contains(body, "plugins/billing/") {
+		t.Fatalf("base host without a tenant links its plugins:\n%s", body)
+	}
+	auth.identity.TenantID = selected
 	auth.identity.TenantRole = string(tenantdomain.TenantRoleMember)
 	if body := serve(handler, pluginRequest(http.MethodGet, "/account", nil, false)).Body.String(); strings.Contains(body, `href="/plugins/billing/`) || !strings.Contains(sidebarGroup(body, organization), "/o/main/plugins/billing/invoices") {
 		t.Fatalf("tenant member navigation:\n%s", body)

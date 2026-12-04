@@ -268,12 +268,20 @@ func TestMemberPluginPages(t *testing.T) {
 	if response := serve(handler, pluginRequest(http.MethodGet, "/o/main/plugins/example/app", nil, false)); response.Code != http.StatusForbidden {
 		t.Fatalf("unknown roles: status %d", response.Code)
 	}
-	// A user without the membership gets the ordinary 404, a tenant owner
-	// included, and a signed-out visitor signs in.
+	// A user without the membership gets the 404 of a plugin page, never
+	// cached, a tenant owner included, and a signed-out visitor signs in.
 	auth.identity.TenantRole = "owner"
 	tenancy.resolveErr = tenantdomain.ErrNotFound
-	if response := serve(handler, pluginRequest(http.MethodGet, "/o/main/plugins/example/app", nil, false)); response.Code != http.StatusNotFound {
-		t.Fatalf("no membership: status %d", response.Code)
+	for _, fragment := range []bool{false, true} {
+		response := serve(handler, pluginRequest(http.MethodGet, "/o/main/plugins/example/app", nil, fragment))
+		if response.Code != http.StatusNotFound || response.Header().Get("Cache-Control") != "no-store" || !strings.Contains(strings.Join(response.Header().Values("Vary"), ","), "HX-Request") || response.Header().Get("HX-Redirect") != "" || strings.Contains(response.Body.String(), "<!doctype html>") == fragment {
+			t.Fatalf("fragment=%v no membership: %d %v\n%s", fragment, response.Code, response.Header(), response.Body.String())
+		}
+	}
+	boosted := pluginRequest(http.MethodGet, "/o/main/plugins/example/app", nil, true)
+	boosted.Header.Set("HX-Boosted", "true")
+	if response := serve(handler, boosted); response.Code != http.StatusNotFound || response.Header().Get("HX-Redirect") != "/o/main/plugins/example/app" {
+		t.Fatalf("boosted no membership: %d %v", response.Code, response.Header())
 	}
 	anonymous := pluginRequest(http.MethodGet, "/o/main/plugins/example/app", nil, false)
 	anonymous.Header.Del("Cookie")

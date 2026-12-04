@@ -237,7 +237,11 @@ except to the origins the manifest declares (see
 
 A console built before the platform scope refuses a platform plugin, and one
 built before permissions refuses a plugin that declares any: upgrade the
-console before installing such a plugin. A page checks
+console before installing such a plugin. No admin or member manifest loads
+on both sides of the permissions upgrade, since the older console refuses a
+route permission and the newer one requires it: upgrade the console and
+rebuild every installed plugin with admin or member pages against the new
+SDK together, or the console skips the plugin until it is replaced. A page checks
 `Request.HasPermission`, or `Request.PlatformRole` on a platform console page,
 itself, so it refuses a request without it.
 
@@ -419,8 +423,8 @@ each in the shell of the access level of the route covering its path:
 
 | Route | Shell |
 | --- | --- |
-| tenant admin | the Plugins group of the user shell on a tenant host, for `manage_plugins` |
-| tenant member | a group named after each organization of the viewer, in the user shell on a tenant host |
+| tenant admin | the Plugins group of the user shell on a tenant host, or on the base host once a tenant is selected, for `manage_plugins` |
+| tenant member | a group named after each organization of the viewer, in the user shell on a tenant host, or on the base host once a tenant is selected |
 | base principal | the tenant selector (`/tenants`) and the Plugins group of the user shell on the base host |
 | base admin | the Plugins group of the platform shell, standalone only |
 

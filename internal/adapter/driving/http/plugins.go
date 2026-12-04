@@ -209,11 +209,17 @@ func (h *handler) pluginProxy(w http.ResponseWriter, r *http.Request) {
 // memberPluginProxy forwards a request under
 // /o/{organizationSlug}/plugins/{plugin}/ to the member routes of a tenant
 // plugin, once the organization resolves through the membership of the user
-// asking: a non-member, a tenant owner included, gets the ordinary 404.
+// asking: a non-member, a tenant owner included, gets the 404 of a missing
+// plugin page.
 func (h *handler) memberPluginProxy(w http.ResponseWriter, r *http.Request) {
 	tenant, identity := tenantFromRequest(r), identityFromRequest(r)
 	access, err := h.tenancy.ResolveAccessibleOrganization(r.Context(), tenant.ID, identity.ID, r.PathValue("organizationSlug"))
+	if errors.Is(err, tenantdomain.ErrNotFound) {
+		h.pluginNotice(w, r, http.StatusNotFound, notFoundPage(), notFoundMain())
+		return
+	}
 	if err != nil {
+		w.Header().Set("Cache-Control", "no-store")
 		h.tenancyFailure(w, r, "resolve organization", err)
 		return
 	}

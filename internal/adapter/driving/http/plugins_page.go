@@ -193,20 +193,23 @@ func (h *handler) onBaseHost(r *http.Request) bool {
 }
 
 // userPluginNavigation fills the plugin entries of a user shell: on the base
-// host those of the principal pages, on a tenant host those of the tenant
-// console for a viewer who manages plugins, and the member entries of each
-// organization of accesses.
+// host those of the principal pages, and for the tenant of the request, the
+// selected one on the base host, those of the tenant console for a viewer
+// who manages plugins and the member entries of each organization of
+// accesses, both mounts being served on either host.
 func (h *handler) userPluginNavigation(r *http.Request, s *ui.Shell, accesses []tenantdomain.OrganizationAccess) {
 	if h.plugins == nil {
 		return
 	}
 	if h.onBaseHost(r) {
 		s.Plugins = h.principalPluginNavigation(r)
-		return
+		if identityFromRequest(r).TenantID == "" {
+			return
+		}
 	}
 	navigation := pluginNavigator{h: h, r: r, plugins: h.plugins.List(), grants: map[string][]string{}}
 	if s.Can.ManagePlugins {
-		s.Plugins = navigation.links(pluginsdk.ScopeTenant, pluginsdk.RouteHostTenant, pluginsdk.RouteAccessAdmin, tenantRoles(r), "/plugins/")
+		s.Plugins = append(s.Plugins, navigation.links(pluginsdk.ScopeTenant, pluginsdk.RouteHostTenant, pluginsdk.RouteAccessAdmin, tenantRoles(r), "/plugins/")...)
 	}
 	for _, access := range accesses {
 		roles := tenantRoles(r)

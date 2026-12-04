@@ -324,8 +324,38 @@ func TestPublicPluginRouteFailsClosedAfterARestart(t *testing.T) {
 			}
 		}
 	}
+	// A boosted click from an open plugin page loads the notice as a page.
+	boosted := publicRequest(http.MethodGet, "http://app.localhost:8080/pricing", nil, true)
+	boosted.Header.Set("HX-Boosted", "true")
+	if response := serve(handler, boosted); response.Code != http.StatusNotFound || response.Header().Get("HX-Redirect") != "/pricing" {
+		t.Fatalf("boosted refusal: %d, HX-Redirect %q", response.Code, response.Header().Get("HX-Redirect"))
+	}
 	if upstream.count() != 0 {
 		t.Fatal("the restarted plugin was served under a route it no longer declares")
+	}
+}
+
+// A host notice links home outside boosted navigation: a platform plugin may
+// own the root, and its document must load with its own head.
+func TestHostNoticesLinkHomeWithoutBoost(t *testing.T) {
+	base := pluginsdk.RouteHostBase
+	handler, _ := newPublicPluginHandler(t, &fakePluginHost{plugins: []PluginInfo{platformPlugin("site", anonymous("/", base))}})
+	response := serve(handler, publicRequest(http.MethodGet, "http://app.localhost:8080/admin/nothing", nil, false))
+	if response.Code != http.StatusNotFound || !strings.Contains(response.Body.String(), `href="/" hx-boost="false"`) {
+		t.Fatalf("notice: %d\n%s", response.Code, response.Body.String())
+	}
+}
+
+func TestPublicPluginRefusesAnOversizedBodyNoStore(t *testing.T) {
+	upstream := newPluginUpstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
+	base := pluginsdk.RouteHostBase
+	handler, _ := newPublicPluginHandler(t, &fakePluginHost{target: PluginTarget{Port: upstream.port(t)}, plugins: []PluginInfo{platformPlugin("site", anonymous("/pay", base))}})
+	request := publicRequest(http.MethodPost, "http://app.localhost:8080/pay", strings.NewReader(strings.Repeat("a", maxRequestBody+1)), false)
+	if response := serve(handler, request); response.Code != http.StatusRequestEntityTooLarge || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("oversized body: %d, Cache-Control %q", response.Code, response.Header().Get("Cache-Control"))
+	}
+	if upstream.count() != 0 {
+		t.Fatal("an oversized body reached the plugin")
 	}
 }
 

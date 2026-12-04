@@ -98,8 +98,17 @@ func validateManifest(descriptor *pluginv1.Descriptor) error {
 		}
 	}
 
+	for i, route := range descriptor.GetRoutes() {
+		if route.GetPermission() != "" && !permissions[route.GetPermission()] {
+			return fmt.Errorf("routes[%d].permission: %q is not declared", i, route.GetPermission())
+		}
+	}
+
 	slots := map[string]bool{}
 	for i, slot := range descriptor.GetSlots() {
+		if slot.GetPermission() != "" && !permissions[slot.GetPermission()] {
+			return fmt.Errorf("slots[%d].permission: %q is not declared", i, slot.GetPermission())
+		}
 		field := fmt.Sprintf("slots[%d].name", i)
 		if !dottedName.MatchString(slot.GetName()) {
 			return fmt.Errorf("%s: %q is not a dotted lower-case name", field, slot.GetName())
@@ -142,6 +151,9 @@ func refuseUnserved(descriptor *pluginv1.Descriptor) error {
 	for i, route := range descriptor.GetRoutes() {
 		if route.GetHost() != pluginv1.RouteHost_ROUTE_HOST_TENANT || route.GetAccess() != pluginv1.RouteAccess_ROUTE_ACCESS_ADMIN {
 			return fmt.Errorf("routes[%d]: this host serves tenant-host administration routes only", i)
+		}
+		if route.GetPermission() != "" {
+			return fmt.Errorf("routes[%d].permission: this host does not serve route permissions yet", i)
 		}
 	}
 	for _, section := range []struct {

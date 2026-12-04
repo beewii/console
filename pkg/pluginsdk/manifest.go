@@ -9,7 +9,8 @@ import (
 	"github.com/beewii/console/pkg/pluginsdk/pluginv1"
 )
 
-// Scope says who a plugin serves. The zero value is ScopeTenant.
+// Scope says who a plugin serves. An unspecified scope, the zero value, is
+// read as ScopeTenant.
 type Scope int32
 
 const (

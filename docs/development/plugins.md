@@ -80,10 +80,10 @@ of them. The SDK is tagged `pkg/pluginsdk/vX.Y.Z`.
 validates and records it (`Plugin.Manifest` of `pluginhost`). It serves a
 tenant plugin whose routes are tenant-host administration routes, mounted at
 `/plugins/<name>/` behind `manage_plugins`, and refuses any other declaration
-until it serves it: a platform scope, another route host or access, and any
-permission, navigation entry, slot, event type, redirect origin, command, data
-schema version or extension service. No plugin runs with part of its manifest
-ignored.
+until it serves it: a platform scope, another route host or access, a route
+permission, and any permission, navigation entry, slot, event type, redirect
+origin, command, data schema version or extension service. No plugin runs with
+part of its manifest ignored.
 
 | Field | Meaning and rule |
 | --- | --- |
@@ -162,6 +162,10 @@ forwards, so plugin log records reach the host log at their level.
 The Host service stores, per tenant, one configuration JSON object and named
 secrets for each plugin. The host takes the plugin name from the plugin
 connection, never from the request, so a plugin reaches its own settings only.
+
+This host serves the tenant configuration and secret calls only. The other
+calls of `HostClient` and `TenancyCommands`, such as `GetInstanceConfig` or
+`CreateTenant`, answer `Unimplemented`.
 
 - Tenant IDs are lowercase UUIDs; secret keys match `^[a-z][a-z0-9_.-]{0,62}$`.
 - Configuration JSON and secret values are limited to 64 KiB; a configuration

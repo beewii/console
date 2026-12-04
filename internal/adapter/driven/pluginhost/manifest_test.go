@@ -56,6 +56,10 @@ func TestValidateManifest(t *testing.T) {
 		"slots":                 {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home"}, {Name: "admin.overview"}}}, ""},
 		"malformed slot":        {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "Tenant Home"}}}, "slots[0].name"},
 		"duplicate slot":        {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home"}, {Name: "tenant.home"}}}, "slots[1].name"},
+		"route permission":      {&pluginv1.Descriptor{Routes: []*pluginv1.Route{{Prefix: "/b", Host: tenantHost, Access: adminAccess, Permission: "read"}}, Permissions: []*pluginv1.Permission{{Key: "read"}}}, ""},
+		"route undeclared":      {&pluginv1.Descriptor{Routes: []*pluginv1.Route{{Prefix: "/b", Host: tenantHost, Access: adminAccess, Permission: "missing"}}}, "routes[0].permission"},
+		"slot permission":       {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home", Permission: "read"}}, Permissions: []*pluginv1.Permission{{Key: "read"}}}, ""},
+		"slot undeclared":       {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home", Permission: "missing"}}}, "slots[0].permission"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assertValidation(t, validateManifest(test.descriptor), test.want)
@@ -108,6 +112,7 @@ func TestRefuseUnserved(t *testing.T) {
 		"tenant admin routes": {&pluginv1.Descriptor{Scope: tenantScope, Routes: []*pluginv1.Route{route("/", tenantHost, adminAccess), route("/reports", tenantHost, adminAccess)}}, ""},
 		"platform scope":      {&pluginv1.Descriptor{Scope: platformScope}, "scope: this host serves no platform plugin yet"},
 		"base host route":     {&pluginv1.Descriptor{Scope: platformScope, Routes: []*pluginv1.Route{route("/", baseHost, adminAccess)}}, "scope:"},
+		"route permission":    {&pluginv1.Descriptor{Routes: []*pluginv1.Route{{Prefix: "/", Host: tenantHost, Access: adminAccess, Permission: "read"}}}, "routes[0].permission: this host does not serve route permissions yet"},
 		"member route":        {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/", tenantHost, adminAccess), route("/m", tenantHost, memberAccess)}}, "routes[1]: this host serves tenant-host administration routes only"},
 		"permissions":         {&pluginv1.Descriptor{Permissions: []*pluginv1.Permission{{Key: "read"}}}, "permissions:"},
 		"navigation":          {&pluginv1.Descriptor{Navigation: []*pluginv1.NavigationEntry{{Path: "/"}}}, "navigation:"},

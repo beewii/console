@@ -16,6 +16,14 @@ worker is stopped, a member added meanwhile stays pending and arrives after the
 restart, a later member arrives through the change feed alone, the console's
 own writes are never taken for drift, and a change made in the application is
 flagged and reconciled.
+Both services run the PostgreSQL 18 image of `compose.yaml` unless
+`POSTGRES_TEST_IMAGE` names another one. PostgreSQL 17 is the oldest supported
+version, so CI runs the suite a second time on it:
+
+```sh
+POSTGRES_TEST_IMAGE=postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73 make test-integration
+```
+
 `make verify` includes this gate, so Docker is an explicit verification
 dependency. The GitHub Actions jobs call the same repository targets, except
 that the `image` job builds the same Dockerfile through Buildx to use its cache.

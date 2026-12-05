@@ -13,6 +13,11 @@ gh attestation verify oci://ghcr.io/beewii/console:1.4.2 -R beewii/console
 
 The image runs as `nonroot`, exposes `8080` (public HTTP) and `8443` (provisioning listener), and starts `serve` by default. Run `worker` as a second process from the same image, and `migrate up` with the owner URL before starting a new version. In production set `CONSOLE_DATABASE_AUTO_MIGRATE=false` and keep owner credentials out of runtime processes. Set `CONSOLE_SOURCE_URL` to the source of the deployed build, such as `https://github.com/beewii/console/tree/v1.4.2`; see [Upgrading](upgrading.md#source-url-requirement).
 
+## Database version
+
+The console supports PostgreSQL 17 and later. CI runs the integration suite on
+PostgreSQL 17 and 18, and local development uses 18.
+
 ## Database roles
 
 The database role names are fixed:

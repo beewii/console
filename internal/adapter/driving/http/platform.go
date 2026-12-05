@@ -242,13 +242,19 @@ func tenantSignals(ctx context.Context, row tenantRow, membersLocal bool, can ui
 	if !can.Contacts {
 		contacts, action = href, t(ctx, "platform.signal.open")
 	}
-	// The owner email step names resending and correcting the address, and
-	// correcting an owner's address also needs owners.add.
+	// The owner email step follows the contact forms: the control plane acts
+	// when it owns members, contacts.manage resends, and correcting an owner's
+	// address also needs owners.add.
 	step := func(key string) string {
-		if !can.ManageContacts || !can.AddOwner {
-			return ""
+		switch {
+		case !membersLocal:
+			return t(ctx, "platform.signal.owner_email.next_control_plane")
+		case can.ManageContacts && can.AddOwner:
+			return t(ctx, key)
+		case can.ManageContacts:
+			return t(ctx, "platform.signal.owner_email.next_resend")
 		}
-		return t(ctx, key)
+		return ""
 	}
 	var signals []ui.Signal
 	switch {

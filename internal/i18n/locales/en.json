@@ -762,6 +762,8 @@
   "platform.event.contact_status_changed": "Contact status changed",
   "platform.event.contact_email_resent": "Contact's access email sent again",
   "platform.signal.owner_missing.next_control_plane": "wait for the control plane to restore an owner account.",
+  "platform.signal.owner_email.next_resend": "resend it from the tenant's contacts.",
+  "platform.signal.owner_email.next_control_plane": "wait for the control plane to send it again or correct the address.",
   "platform.tenant.tab.follow_up": "Follow-up",
   "platform.follow_up.lead": "How this tenant is adopted, in counts. Nobody is named here.",
   "platform.follow_up.signed_in": "Active users who have signed in",

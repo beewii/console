@@ -291,13 +291,29 @@ func TestContactsFollowMemberOwnership(t *testing.T) {
 	if signals := tenantSignals(ctx, row, true, ui.PlatformCan{Tenants: true, Contacts: true, ManageContacts: true}); len(signals) != 1 || !strings.HasSuffix(signals[0].Href, "/contacts") || signals[0].Next != "" {
 		t.Fatalf("signals=%+v", signals)
 	}
-	// The address steps need both contacts.manage and owners.add.
-	failed := tenantRow{Tenant: platformdomain.Tenant{ID: httpTenantID, Name: "Demo", OwnerState: platformdomain.OwnerNeverSignedIn, OwnerEmailStatus: "failed"}}
-	if signals := tenantSignals(ctx, failed, true, adminCan); len(signals) != 1 || signals[0].Next == "" {
-		t.Fatalf("signals=%+v", signals)
-	}
-	if signals := tenantSignals(ctx, failed, true, ui.PlatformCan{Tenants: true, Contacts: true, ManageContacts: true}); len(signals) != 1 || signals[0].Next != "" {
-		t.Fatalf("signals=%+v", signals)
+	// The owner email step follows the contact forms.
+	contactManager := ui.PlatformCan{Tenants: true, Contacts: true, ManageContacts: true}
+	for _, owner := range []platformdomain.Tenant{
+		{ID: httpTenantID, Name: "Demo", OwnerState: platformdomain.OwnerNeverSignedIn, OwnerEmailStatus: "failed"},
+		{ID: httpTenantID, Name: "Demo", OwnerState: platformdomain.OwnerNeverSignedIn, OwnerEmailStatus: "not_queued"},
+	} {
+		row := tenantRow{Tenant: owner}
+		for _, test := range []struct {
+			name         string
+			membersLocal bool
+			can          ui.PlatformCan
+			want         string
+		}{
+			{"control plane", false, adminCan, "wait for the control plane to send it again or correct the address."},
+			{"resend and correct", true, adminCan, "resend it or correct the address in the tenant's contacts."},
+			{"resend only", true, contactManager, "resend it from the tenant's contacts."},
+			{"read only", true, ui.PlatformCan{Tenants: true, Contacts: true}, ""},
+		} {
+			signals := tenantSignals(ctx, row, test.membersLocal, test.can)
+			if len(signals) != 1 || signals[0].Next != test.want {
+				t.Errorf("email status %q, %s: signals=%+v, want next %q", owner.OwnerEmailStatus, test.name, signals, test.want)
+			}
+		}
 	}
 }
 

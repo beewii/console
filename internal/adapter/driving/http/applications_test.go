@@ -49,7 +49,7 @@ func (f fakeDirectory) Overview(ctx context.Context) []appsyncdomain.AppState {
 
 func newApplicationsTestHandler(directory applicationDirectory, platformRole string) http.Handler {
 	auth, tenancy := defaultFakes()
-	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRole: platformRole}
+	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRoles: []string{platformRole}}
 	options := Options{
 		PlatformAccess: builtinPlatformAccess{},
 		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: &recordingPlatform{},

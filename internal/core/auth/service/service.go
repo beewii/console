@@ -39,32 +39,33 @@ const (
 )
 
 type Dependencies struct {
-	Users                 driven.UserStore
-	Sessions              driven.HostSessionStore
-	AuthRequests          driven.AuthRequestStore
-	Handoffs              driven.HandoffStore
-	Providers             []driven.IdentityProvider
-	Logger                *slog.Logger
-	Standalone            bool
-	Development           bool
-	DevPlatformAdminEmail string
+	Users        driven.UserStore
+	Sessions     driven.HostSessionStore
+	AuthRequests driven.AuthRequestStore
+	Handoffs     driven.HandoffStore
+	Providers    []driven.IdentityProvider
+	Logger       *slog.Logger
+	Standalone   bool
+	// PlatformAdminEmails are the normalized addresses of
+	// CONSOLE_PLATFORM_ADMIN_EMAILS, granted admin:platform on a verified
+	// sign-in.
+	PlatformAdminEmails []string
 }
 
 type Service struct {
-	users                 driven.UserStore
-	sessions              driven.HostSessionStore
-	authRequests          driven.AuthRequestStore
-	handoffs              driven.HandoffStore
-	providers             []driven.IdentityProvider
-	providerByID          map[string]driven.IdentityProvider
-	logger                *slog.Logger
-	sessionTTL            time.Duration
-	authRequestTTL        time.Duration
-	handoffTTL            time.Duration
-	now                   func() time.Time
-	standalone            bool
-	development           bool
-	devPlatformAdminEmail string
+	users               driven.UserStore
+	sessions            driven.HostSessionStore
+	authRequests        driven.AuthRequestStore
+	handoffs            driven.HandoffStore
+	providers           []driven.IdentityProvider
+	providerByID        map[string]driven.IdentityProvider
+	logger              *slog.Logger
+	sessionTTL          time.Duration
+	authRequestTTL      time.Duration
+	handoffTTL          time.Duration
+	now                 func() time.Time
+	standalone          bool
+	platformAdminEmails map[string]bool
 }
 
 func New(deps Dependencies, sessionTTL, authRequestTTL, handoffTTL time.Duration) (*Service, error) {
@@ -85,7 +86,11 @@ func New(deps Dependencies, sessionTTL, authRequestTTL, handoffTTL time.Duration
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Service{users: deps.Users, sessions: deps.Sessions, authRequests: deps.AuthRequests, handoffs: deps.Handoffs, providers: append([]driven.IdentityProvider(nil), deps.Providers...), providerByID: providerByID, logger: logger, sessionTTL: sessionTTL, authRequestTTL: authRequestTTL, handoffTTL: handoffTTL, now: time.Now, standalone: deps.Standalone, development: deps.Development, devPlatformAdminEmail: domain.NormalizeEmail(deps.DevPlatformAdminEmail)}, nil
+	admins := make(map[string]bool, len(deps.PlatformAdminEmails))
+	for _, email := range deps.PlatformAdminEmails {
+		admins[domain.NormalizeEmail(email)] = true
+	}
+	return &Service{users: deps.Users, sessions: deps.Sessions, authRequests: deps.AuthRequests, handoffs: deps.Handoffs, providers: append([]driven.IdentityProvider(nil), deps.Providers...), providerByID: providerByID, logger: logger, sessionTTL: sessionTTL, authRequestTTL: authRequestTTL, handoffTTL: handoffTTL, now: time.Now, standalone: deps.Standalone, platformAdminEmails: admins}, nil
 }
 
 func (s *Service) Providers() []domain.Provider {
@@ -198,11 +203,11 @@ func (s *Service) CompleteProviderSignIn(ctx context.Context, callback domain.Pr
 	}
 	principalID, activeTenantID := "", ""
 	principals := s.users
-	platformRole := platformRoleForClaims(claims)
-	if s.development && s.devPlatformAdminEmail != "" && claims.EmailVerified && domain.NormalizeEmail(claims.Email) == s.devPlatformAdminEmail {
-		platformRole = "admin:platform"
+	sources := domain.PlatformSources{
+		Config: claims.EmailVerified && s.platformAdminEmails[domain.NormalizeEmail(claims.Email)],
+		IdP:    platformRoleForClaims(claims),
 	}
-	principal, accesses, resolveErr := principals.ResolvePrincipal(ctx, claims, platformRole, s.standalone && platformRole == "admin:platform", s.now())
+	principal, accesses, resolveErr := principals.ResolvePrincipal(ctx, claims, sources, s.standalone, s.now())
 	if errors.Is(resolveErr, domain.ErrNotFound) {
 		return domain.SessionHandoff{}, ErrAccountNotProvisioned
 	}
@@ -394,13 +399,20 @@ func hasControl(value string) bool {
 	return false
 }
 
+// platformRoleForClaims is the platform role the provider claim asserts:
+// admin:platform over operator:platform, whatever their order, and none for
+// any other value.
 func platformRoleForClaims(claims domain.Claims) string {
+	role := ""
 	for _, permission := range claims.PlatformPermissions {
-		if permission == "admin:platform" {
+		switch permission {
+		case domain.PlatformAdmin:
 			return permission
+		case domain.PlatformOperator:
+			role = permission
 		}
 	}
-	return ""
+	return role
 }
 
 func newToken() (string, []byte, error) {

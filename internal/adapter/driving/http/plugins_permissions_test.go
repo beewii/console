@@ -348,7 +348,7 @@ func TestPrincipalPluginPages(t *testing.T) {
 	}
 	// The platform administrator holds admin:platform there, in standalone
 	// mode only.
-	auth.identity.PlatformRole = pluginsdk.RolePlatformAdmin
+	auth.identity.PlatformRoles = []string{pluginsdk.RolePlatformAdmin}
 	if response := serve(handler, platformRequest(http.MethodGet, "/me/plugins/billing/account/operators", nil, false)); response.Code != http.StatusOK {
 		t.Fatalf("platform administrator: status %d", response.Code)
 	}

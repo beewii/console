@@ -80,7 +80,13 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 	if err != nil {
 		return err
 	}
-	auth, err := authservice.New(authservice.Dependencies{Users: persistence.NewUserStore(publicPool), Sessions: persistence.NewSessionStore(publicPool), AuthRequests: persistence.NewAuthRequestStore(publicPool), Handoffs: persistence.NewHandoffStore(publicPool), Providers: providers, Logger: logger, Standalone: cfg.LocalAdministration(), Development: cfg.Environment == config.Development, DevPlatformAdminEmail: cfg.DevPlatformAdminEmail}, cfg.SessionTTL, cfg.AuthRequestTTL, cfg.AuthHandoffTTL)
+	users := persistence.NewUserStore(publicPool)
+	// Before any listener opens, so no sign-in sees a stale list.
+	if err := users.SyncConfiguredAdmins(ctx, cfg.PlatformAdminEmails, time.Now()); err != nil {
+		return fmt.Errorf("synchronize configured platform administrators: %w", err)
+	}
+	logger.InfoContext(ctx, "configured platform administrators synchronized", "count", len(cfg.PlatformAdminEmails))
+	auth, err := authservice.New(authservice.Dependencies{Users: users, Sessions: persistence.NewSessionStore(publicPool), AuthRequests: persistence.NewAuthRequestStore(publicPool), Handoffs: persistence.NewHandoffStore(publicPool), Providers: providers, Logger: logger, Standalone: cfg.LocalAdministration(), PlatformAdminEmails: cfg.PlatformAdminEmails}, cfg.SessionTTL, cfg.AuthRequestTTL, cfg.AuthHandoffTTL)
 	if err != nil {
 		return fmt.Errorf("configure authentication service: %w", err)
 	}

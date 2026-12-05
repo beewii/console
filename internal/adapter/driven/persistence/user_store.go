@@ -23,8 +23,20 @@ func NewUserStore(pool *pgxpool.Pool) *UserStore { return &UserStore{pool: pool}
 
 var _ driven.PrincipalStore = (*UserStore)(nil)
 
-func (s *UserStore) ResolvePrincipal(ctx context.Context, claims domain.Claims, platformRole string, allowPlatformOnly bool, at time.Time) (domain.Principal, []domain.TenantAccess, error) {
+func (s *UserStore) ResolvePrincipal(ctx context.Context, claims domain.Claims, sources domain.PlatformSources, standalone bool, at time.Time) (domain.Principal, []domain.TenantAccess, error) {
+	// A fold locks the signing-in principal, then the holder; startup locks
+	// principals in list order. PostgreSQL aborts one side of such a cycle,
+	// and the provider code is already spent: try the resolution again once.
+	principal, accesses, err := s.resolvePrincipal(ctx, claims, sources, standalone, at)
+	if pgCode(err, "40P01") {
+		principal, accesses, err = s.resolvePrincipal(ctx, claims, sources, standalone, at)
+	}
+	return principal, accesses, err
+}
+
+func (s *UserStore) resolvePrincipal(ctx context.Context, claims domain.Claims, sources domain.PlatformSources, standalone bool, at time.Time) (domain.Principal, []domain.TenantAccess, error) {
 	email := domain.NormalizeEmail(claims.Email)
+	verified := claims.EmailVerified && email != ""
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return domain.Principal{}, nil, fmt.Errorf("begin principal resolution: %w", err)
@@ -32,28 +44,24 @@ func (s *UserStore) ResolvePrincipal(ctx context.Context, claims domain.Claims, 
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var principal domain.Principal
-	var storedRole *string
 	createdPrincipal := false
 	err = tx.QueryRow(ctx, `
-		SELECT p.id, COALESCE(p.email, ''), p.platform_role
+		SELECT p.id, COALESCE(p.email, '')
 		FROM principals p JOIN external_identities i ON i.principal_id = p.id
 		WHERE i.issuer = $1 AND i.subject = $2
 		FOR UPDATE OF p`, claims.Issuer, claims.Subject).
-		Scan(&principal.ID, &principal.Email, &storedRole)
+		Scan(&principal.ID, &principal.Email)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if !claims.EmailVerified || email == "" {
+		if !verified {
 			return domain.Principal{}, nil, domain.ErrNotFound
 		}
-		err = tx.QueryRow(ctx, `SELECT id, email, platform_role FROM principals WHERE email = $1 FOR UPDATE`, email).
-			Scan(&principal.ID, &principal.Email, &storedRole)
-		if errors.Is(err, pgx.ErrNoRows) {
-			err = tx.QueryRow(ctx, `INSERT INTO principals (email, platform_role, created_at, updated_at) VALUES ($1, NULLIF($2, ''), $3, $3) RETURNING id, email, platform_role`, email, platformRole, at).
-				Scan(&principal.ID, &principal.Email, &storedRole)
-			createdPrincipal = err == nil
-		}
+		// A principal found by its verified address, pending or not, gets this
+		// identity and keeps its ID.
+		principal.ID, createdPrincipal, err = lockPrincipalByEmail(ctx, tx, email, at)
 		if err != nil {
 			return domain.Principal{}, nil, fmt.Errorf("resolve principal by email: %w", err)
 		}
+		principal.Email = email
 		if _, err := tx.Exec(ctx, `INSERT INTO external_identities (principal_id, issuer, subject, created_at) VALUES ($1, $2, $3, $4)`, principal.ID, claims.Issuer, claims.Subject, at); err != nil {
 			if isUnique(err) {
 				return domain.Principal{}, nil, domain.ErrAlreadyExists
@@ -64,20 +72,43 @@ func (s *UserStore) ResolvePrincipal(ctx context.Context, claims domain.Claims, 
 		return domain.Principal{}, nil, fmt.Errorf("query global external identity: %w", err)
 	}
 
-	if claims.EmailVerified && email != "" && email != principal.Email {
-		if _, err := tx.Exec(ctx, `UPDATE principals SET email = $2, updated_at = $3 WHERE id = $1`, principal.ID, email, at); err != nil {
-			if isUnique(err) {
-				return domain.Principal{}, nil, domain.ErrAlreadyExists
-			}
-			return domain.Principal{}, nil, fmt.Errorf("update principal email: %w", err)
+	// The address is held by another principal that cannot be folded: the
+	// sign-in is refused, but its revocations still commit.
+	conflict := false
+	if verified && email != principal.Email {
+		if conflict, err = takeAddress(ctx, tx, principal.ID, email, at); err != nil {
+			return domain.Principal{}, nil, err
 		}
-		principal.Email = email
+		if !conflict {
+			principal.Email = email
+		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE principals SET platform_role = NULLIF($2, ''), updated_at = CASE WHEN platform_role IS DISTINCT FROM NULLIF($2, '') THEN $3 ELSE updated_at END WHERE id = $1`, principal.ID, platformRole, at); err != nil {
-		return domain.Principal{}, nil, fmt.Errorf("synchronize platform role: %w", err)
+	// The configured list is matched against the stored address, as startup
+	// does: only a verified address the principal now holds rewrites the
+	// config grant. An unverified claim, or one whose address another
+	// principal keeps, leaves it alone.
+	if verified && !conflict {
+		configRole := ""
+		if sources.Config {
+			configRole = domain.PlatformAdmin
+		}
+		if err := setPlatformGrant(ctx, tx, principal.ID, sourceConfig, configRole, principal.ID, at); err != nil {
+			return domain.Principal{}, nil, err
+		}
 	}
-	principal.PlatformRole = platformRole
-	if claims.EmailVerified && email != "" {
+	if err := setPlatformGrant(ctx, tx, principal.ID, sourceIdP, sources.IdP, principal.ID, at); err != nil {
+		return domain.Principal{}, nil, err
+	}
+	if principal.PlatformRoles, err = syncPlatformRoles(ctx, tx, principal.ID, at); err != nil {
+		return domain.Principal{}, nil, err
+	}
+	if conflict {
+		if err := tx.Commit(ctx); err != nil {
+			return domain.Principal{}, nil, fmt.Errorf("commit principal role synchronization: %w", err)
+		}
+		return domain.Principal{}, nil, domain.ErrAlreadyExists
+	}
+	if verified {
 		if _, err := tx.Exec(ctx, `SELECT attach_principal_accounts($1, $2)`, principal.ID, email); err != nil {
 			return domain.Principal{}, nil, fmt.Errorf("attach principal accounts: %w", err)
 		}
@@ -87,7 +118,7 @@ func (s *UserStore) ResolvePrincipal(ctx context.Context, claims domain.Claims, 
 	if err != nil {
 		return domain.Principal{}, nil, err
 	}
-	if len(accesses) == 0 && !allowPlatformOnly {
+	if len(accesses) == 0 && (!standalone || len(principal.PlatformRoles) == 0) {
 		// Revocation must survive a refused sign-in. An existing principal may
 		// have lost its last tenant account and its platform claim at the same
 		// time; rolling this transaction back would leave old sessions with the

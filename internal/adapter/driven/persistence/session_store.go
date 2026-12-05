@@ -22,20 +22,16 @@ func NewSessionStore(pool *pgxpool.Pool) *SessionStore { return &SessionStore{po
 func (s *SessionStore) IdentityByHostTokenHash(ctx context.Context, hostname, tenantID string, tokenHash []byte, now time.Time) (domain.Identity, error) {
 	var identity domain.Identity
 	var selectedTenant string
-	var platformRole *string
 	err := s.pool.QueryRow(ctx, `
-		SELECT p.id, COALESCE(p.email, ''), p.platform_role, COALESCE(s.active_tenant_id::text, '')
+		SELECT p.id, COALESCE(p.email, ''), `+platformRolesColumn+`, COALESCE(s.active_tenant_id::text, '')
 		FROM sessions s JOIN principals p ON p.id = s.principal_id
 		WHERE s.hostname = $1 AND s.token_hash = $2 AND s.expires_at > $3`, hostname, tokenHash, now).
-		Scan(&identity.PrincipalID, &identity.Email, &platformRole, &selectedTenant)
+		Scan(&identity.PrincipalID, &identity.Email, &identity.PlatformRoles, &selectedTenant)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Identity{}, domain.ErrNotFound
 	}
 	if err != nil {
 		return domain.Identity{}, fmt.Errorf("query host session: %w", err)
-	}
-	if platformRole != nil {
-		identity.PlatformRole = *platformRole
 	}
 	requestedTenant := tenantID != ""
 	if tenantID == "" {
@@ -64,7 +60,7 @@ func (s *SessionStore) SelectTenant(ctx context.Context, hostname string, tokenH
 		return domain.Identity{}, err
 	}
 	var selected domain.Identity
-	selected.PrincipalID, selected.PlatformRole = identity.PrincipalID, identity.PlatformRole
+	selected.PrincipalID, selected.PlatformRoles = identity.PrincipalID, identity.PlatformRoles
 	err = s.pool.QueryRow(ctx, `SELECT tenant_id, user_id, email, display_name, tenant_role, locale FROM resolve_active_principal_account($1, $2)`, identity.PrincipalID, tenantID).
 		Scan(&selected.TenantID, &selected.ID, &selected.Email, &selected.DisplayName, &selected.TenantRole, &selected.Locale)
 	if errors.Is(err, pgx.ErrNoRows) {

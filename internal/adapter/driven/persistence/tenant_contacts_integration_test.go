@@ -73,7 +73,7 @@ func TestSignInStampsOnlyTheTenantEntered(t *testing.T) {
 	first, _ := f.tenant(t, "stamped-a", email)
 	second, _ := f.tenant(t, "stamped-b", email)
 	third, _ := f.tenant(t, "stamped-c", email)
-	principal, accesses, err := f.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "same", Email: email, EmailVerified: true}, "", false, time.Now())
+	principal, accesses, err := f.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "same", Email: email, EmailVerified: true}, authdomain.PlatformSources{}, false, time.Now())
 	if err != nil || len(accesses) != 3 {
 		t.Fatalf("accesses=%+v %v", accesses, err)
 	}
@@ -485,12 +485,12 @@ func TestCorrectContactReplacesTheAddressAndRevokesAccess(t *testing.T) {
 	// Named with an address someone already signed in with, so the account is linked
 	// and grants access until the correction.
 	const wrong = "wrong@typo.test"
-	principal, _, err := f.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "wrong", Email: wrong, EmailVerified: true}, "admin:platform", true, time.Now())
+	principal, _, err := f.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "wrong", Email: wrong, EmailVerified: true}, authdomain.PlatformSources{IdP: "admin:platform"}, true, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	tenantID, userID := f.tenant(t, "typo", wrong)
-	if _, _, err := f.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "wrong", Email: wrong, EmailVerified: true}, "admin:platform", true, time.Now()); err != nil {
+	if _, _, err := f.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "wrong", Email: wrong, EmailVerified: true}, authdomain.PlatformSources{IdP: "admin:platform"}, true, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	accesses, err := f.userStore.ListPrincipalTenants(ctx, principal.ID)
@@ -768,7 +768,7 @@ func TestTenantOwnerManagesContactsAndIdentities(t *testing.T) {
 	}
 
 	// A new name reaches applications, and the person keeps their access.
-	principal, _, err := f.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "dpo", Email: "dpo@managed.test", EmailVerified: true}, "", false, time.Now())
+	principal, _, err := f.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "dpo", Email: "dpo@managed.test", EmailVerified: true}, authdomain.PlatformSources{}, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

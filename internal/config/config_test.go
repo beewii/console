@@ -32,6 +32,8 @@ var authEnvironmentKeys = []string{
 	"PROVISIONING_RATE_LIMIT_WINDOW",
 	"SOURCE_URL",
 	"PLUGINS_SECRET_KEY",
+	"PLATFORM_ADMIN_EMAILS",
+	"DEV_PLATFORM_ADMIN_EMAIL",
 }
 
 func TestSourceURLValidation(t *testing.T) {
@@ -589,20 +591,103 @@ func TestSMTPStartTLSRequirement(t *testing.T) {
 	}
 }
 
-func TestDevelopmentPlatformAdminEmailIsDevelopmentOnly(t *testing.T) {
-	clearAuthEnvironment(t)
-	t.Setenv(Prefix+"DEV_PLATFORM_ADMIN_EMAIL", "admin@example.com")
-	if _, err := Load(); err != nil {
-		t.Fatalf("development config error=%v", err)
+func TestPlatformAdminEmails(t *testing.T) {
+	long := strings.Repeat("a", 320-len("@example.com")) + "@example.com"
+	many := func(n int) string {
+		emails := make([]string, n)
+		for i := range emails {
+			emails[i] = fmt.Sprintf("admin%d@example.com", i)
+		}
+		return strings.Join(emails, ",")
 	}
+	tests := []struct {
+		name  string
+		value string
+		want  []string
+		err   string
+	}{
+		{name: "empty", value: "", want: nil},
+		{name: "one", value: "ada@example.com", want: []string{"ada@example.com"}},
+		{name: "several", value: "ada@example.com,grace@example.org", want: []string{"ada@example.com", "grace@example.org"}},
+		{name: "320 bytes", value: long, want: []string{long}},
+		{name: "50 entries", value: many(50)},
+		{name: "321 bytes", value: "a" + long, err: "entry 1 must be at most 320 bytes"},
+		{name: "51 entries", value: many(51), err: "must list at most 50 addresses"},
+		{name: "mixed case", value: "ada@example.com,Grace@example.org", err: "entry 2 must be lowercase"},
+		{name: "no at", value: "ada.example.com", err: "entry 1 must be a bare email address"},
+		{name: "empty local part", value: "@example.com", err: "entry 1 must be a bare email address"},
+		{name: "two at", value: "ada@x@example.com", err: "entry 1 must be a bare email address"},
+		{name: "angle brackets", value: "<ada@example.com>", err: "entry 1 must be a bare email address"},
+		{name: "display name", value: "Ada<ada@example.com>", err: "entry 1 must be a bare email address"},
+		{name: "comment", value: "ada@example.com(ops)", err: "entry 1 must be a bare email address"},
+		{name: "group", value: "staff:ada@example.org;", err: "entry 1 must be a bare email address"},
+		{name: "quoted local part", value: `"ops(west)"@example.org`, err: "entry 1 must not quote its local part"},
+		{name: "space", value: "ada@example.com, grace@example.org", err: "entry 2 must not contain spaces or control characters"},
+		{name: "comma only", value: ",", err: "entry 1 is empty"},
+		{name: "doubled comma", value: "ada@example.com,,grace@example.org", err: "entry 2 is empty"},
+		{name: "trailing comma", value: "ada@example.com,", err: "entry 2 is empty"},
+		{name: "duplicate", value: "ada@example.com,grace@example.org,ada@example.com", err: "entry 3 repeats an earlier address"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			clearAuthEnvironment(t)
+			t.Setenv(Prefix+"PLATFORM_ADMIN_EMAILS", test.value)
+			cfg, err := Load()
+			if test.err != "" {
+				if err == nil || !strings.Contains(err.Error(), "CONSOLE_PLATFORM_ADMIN_EMAILS "+test.err) {
+					t.Fatalf("error=%v, want %q", err, test.err)
+				}
+				if strings.Contains(err.Error(), "example") {
+					t.Fatalf("error names an address: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.want != nil && !slices.Equal(cfg.PlatformAdminEmails, test.want) {
+				t.Fatalf("emails=%q, want %q", cfg.PlatformAdminEmails, test.want)
+			}
+			if test.value == "" && len(cfg.PlatformAdminEmails) != 0 {
+				t.Fatalf("emails=%q", cfg.PlatformAdminEmails)
+			}
+		})
+	}
+}
+
+func TestPlatformAdminEmailsInProduction(t *testing.T) {
+	clearAuthEnvironment(t)
 	t.Setenv(Prefix+"ENVIRONMENT", "production")
 	t.Setenv(Prefix+"BASE_URL", "https://app.example.com")
 	t.Setenv(Prefix+"DATABASE_URL", "postgres://app:pass@db.example/app?sslmode=verify-full")
 	t.Setenv(Prefix+"DATABASE_MIGRATION_URL", "postgres://owner:pass@db.example/app?sslmode=verify-full")
 	t.Setenv(Prefix+"PROVISIONING_DATABASE_URL", "postgres://provisioner:pass@db.example/app?sslmode=verify-full")
 	t.Setenv(Prefix+"WEBHOOK_DATABASE_URL", "postgres://webhook:pass@db.example/app?sslmode=verify-full")
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "allowed only in development") {
-		t.Fatalf("production error=%v", err)
+	t.Setenv(Prefix+"SOURCE_URL", "https://git.example.com/console")
+	t.Setenv(Prefix+"PLATFORM_ADMIN_EMAILS", "ada@example.com")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.PlatformAdminEmails, []string{"ada@example.com"}) {
+		t.Fatalf("emails=%q", cfg.PlatformAdminEmails)
+	}
+}
+
+func TestRemovedDevelopmentPlatformAdminEmail(t *testing.T) {
+	clearAuthEnvironment(t)
+	t.Setenv(Prefix+"DEV_PLATFORM_ADMIN_EMAIL", "ada@example.com")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "list platform administrators in CONSOLE_PLATFORM_ADMIN_EMAILS") || strings.Contains(err.Error(), "ada@") {
+		t.Fatalf("error=%v", err)
+	}
+	t.Setenv(Prefix+"PLATFORM_ADMIN_EMAILS", "ada@example.com")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DEV_PLATFORM_ADMIN_EMAIL was removed") {
+		t.Fatalf("alongside the new variable error=%v", err)
+	}
+	clearAuthEnvironment(t)
+	t.Setenv(Prefix+"DEV_PLATFORM_ADMIN_EMAIL", "")
+	if _, err := Load(); err != nil {
+		t.Fatalf("an empty removed variable error=%v", err)
 	}
 }
 

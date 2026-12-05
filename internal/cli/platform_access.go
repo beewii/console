@@ -5,7 +5,7 @@ import (
 	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 )
 
-// platformAccess resolves a stored platform role through the access engine.
+// platformAccess resolves stored platform roles through the access engine.
 // The platform context keeps its own vocabulary and never imports access:
 // this adapter converts one into the other.
 type platformAccess struct{ catalog access.Catalog }
@@ -24,10 +24,10 @@ func newPlatformAccess() platformAccess {
 	return platformAccess{catalog: catalog}
 }
 
-// PlatformPermissions returns the permissions role grants, none for an
-// unknown role.
-func (a platformAccess) PlatformPermissions(role string) []platformdomain.Permission {
-	keys := access.Resolve(a.catalog, []string{role}).Keys()
+// PlatformPermissions returns the union of the permissions roles grant;
+// an unknown role grants none.
+func (a platformAccess) PlatformPermissions(roles []string) []platformdomain.Permission {
+	keys := access.Resolve(a.catalog, roles).Keys()
 	permissions := make([]platformdomain.Permission, 0, len(keys))
 	for _, key := range keys {
 		permissions = append(permissions, platformdomain.Permission(key))

@@ -41,13 +41,30 @@ type User struct {
 	Disabled            bool
 }
 
-// Principal is one provider-backed person across every tenant account. The
-// platform role is deliberately opaque to auth callers other than the single
-// admin:platform value synchronized during sign-in.
+// Principal is one provider-backed person across every tenant account.
+// PlatformRoles are the distinct platform roles of every source, sorted;
+// auth interprets none of them beyond the claim values it synchronizes.
 type Principal struct {
-	ID           string
-	Email        string
-	PlatformRole string
+	ID            string
+	Email         string
+	PlatformRoles []string
+}
+
+// The platform roles an identity provider claim may assert. The platform
+// context owns their meaning; auth only synchronizes them.
+const (
+	PlatformAdmin    = "admin:platform"
+	PlatformOperator = "operator:platform"
+)
+
+// PlatformSources are what a sign-in knows about a principal's platform
+// roles: whether its verified address is in CONSOLE_PLATFORM_ADMIN_EMAILS,
+// which grants admin:platform, and the role the provider claim asserts, or
+// none. A sign-in rewrites these two sources and never a console grant;
+// without a verified address it leaves the config grant alone.
+type PlatformSources struct {
+	Config bool
+	IdP    string
 }
 
 type TenantAccess struct {
@@ -65,9 +82,11 @@ type Identity struct {
 	Email       string
 	DisplayName string
 	// Locale is the account's interface language, a canonical tag or empty.
-	Locale       string
-	TenantRole   string
-	PlatformRole string
+	Locale     string
+	TenantRole string
+	// PlatformRoles are read from the principal's platform role assignments
+	// on every request.
+	PlatformRoles []string
 }
 
 type Provider struct {

@@ -14,8 +14,11 @@ type UserStore interface {
 }
 
 // PrincipalStore resolves global provider identities and their active accounts.
+// ResolvePrincipal rewrites the config and idp platform role sources from
+// PlatformSources and admits a principal without an account in standalone
+// mode only while it holds a platform role from any source.
 type PrincipalStore interface {
-	ResolvePrincipal(context.Context, domain.Claims, string, bool, time.Time) (domain.Principal, []domain.TenantAccess, error)
+	ResolvePrincipal(ctx context.Context, claims domain.Claims, sources domain.PlatformSources, standalone bool, at time.Time) (domain.Principal, []domain.TenantAccess, error)
 	RecordPrincipalSignIn(context.Context, string, string, string, time.Time) error
 	ListPrincipalTenants(context.Context, string) ([]domain.TenantAccess, error)
 }

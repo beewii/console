@@ -41,12 +41,12 @@ func TestProvisionedIdentityBindingAndConflicts(t *testing.T) {
 		t.Fatalf("contact email was used as identity evidence: %v", err)
 	}
 	// A different person's verified contact email must not take the explicit account.
-	if _, accesses, err := f.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "platform-admin", Email: f.actor.Email, EmailVerified: true}, "admin:platform", true, time.Now()); err != nil || len(accesses) != 0 {
+	if _, accesses, err := f.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "platform-admin", Email: f.actor.Email, EmailVerified: true}, authdomain.PlatformSources{IdP: "admin:platform"}, true, time.Now()); err != nil || len(accesses) != 0 {
 		t.Fatalf("email fallback bypassed explicit identity: %v %v", accesses, err)
 	}
 	// Known provider identity needs neither a matching nor a verified email claim.
 	claims := authdomain.Claims{Issuer: key.Issuer, Subject: key.Subject, Email: "unverified-different@example.test"}
-	principal, accesses, err := f.userStore.ResolvePrincipal(ctx, claims, "", false, time.Now())
+	principal, accesses, err := f.userStore.ResolvePrincipal(ctx, claims, authdomain.PlatformSources{}, false, time.Now())
 	if err != nil || principal.ID != principalID || principal.Email != "" || len(accesses) != 1 || accesses[0].UserID != memberID {
 		t.Fatalf("explicit identity did not grant account: %v %v", accesses, err)
 	}
@@ -132,10 +132,10 @@ func TestProvisionedIdentityBindingAndConflicts(t *testing.T) {
 	if _, err := sessions.IdentityByHostTokenHash(ctx, "app.localhost", tenantID, token, now); !errors.Is(err, authdomain.ErrNotFound) {
 		t.Fatalf("removed declaration kept session access: %v", err)
 	}
-	if _, accesses, err := f.userStore.ResolvePrincipal(ctx, claims, "", false, now); err != nil || len(accesses) != 1 || accesses[0].TenantID != otherTenantID {
+	if _, accesses, err := f.userStore.ResolvePrincipal(ctx, claims, authdomain.PlatformSources{}, false, now); err != nil || len(accesses) != 1 || accesses[0].TenantID != otherTenantID {
 		t.Fatalf("removed identity regained account: %v %v", accesses, err)
 	}
-	if _, accesses, err := f.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: key.Issuer, Subject: "email-fallback", Email: account.Email, EmailVerified: true}, "", false, now); err != nil || len(accesses) != 1 || accesses[0].UserID != memberID {
+	if _, accesses, err := f.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: key.Issuer, Subject: "email-fallback", Email: account.Email, EmailVerified: true}, authdomain.PlatformSources{}, false, now); err != nil || len(accesses) != 1 || accesses[0].UserID != memberID {
 		t.Fatalf("email fallback not restored: %v %v", accesses, err)
 	}
 	// The provisioner has no unrestricted identity writes; the public role cannot assert identities.
@@ -176,7 +176,7 @@ func TestProvisionedIdentityMigrationBoundaries(t *testing.T) {
 		t.Error("rollback silently discarded an email-less identity")
 	}
 	_ = tx.Rollback()
-	principal, _, err := f.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: key.Issuer, Subject: key.Subject, Email: "verified@example.test", EmailVerified: true}, "", false, time.Now())
+	principal, _, err := f.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: key.Issuer, Subject: key.Subject, Email: "verified@example.test", EmailVerified: true}, authdomain.PlatformSources{}, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,13 +220,13 @@ func TestVerifiedEmailChangeCannotAttachSecondAccountInTenant(t *testing.T) {
 		}
 	}
 	claims := authdomain.Claims{Issuer: "https://issuer.example", Subject: "email-change", Email: "first@example.test", EmailVerified: true}
-	first, accesses, err := f.userStore.ResolvePrincipal(ctx, claims, "", false, time.Now())
+	first, accesses, err := f.userStore.ResolvePrincipal(ctx, claims, authdomain.PlatformSources{}, false, time.Now())
 	if err != nil || len(accesses) != 1 {
 		t.Fatalf("initial binding: %v %v", accesses, err)
 	}
 	originalAccount := accesses[0].UserID
 	claims.Email = "second@example.test"
-	second, accesses, err := f.userStore.ResolvePrincipal(ctx, claims, "", false, time.Now())
+	second, accesses, err := f.userStore.ResolvePrincipal(ctx, claims, authdomain.PlatformSources{}, false, time.Now())
 	if err != nil || second.ID != first.ID || len(accesses) != 1 || accesses[0].UserID != originalAccount {
 		t.Fatalf("email change gained another account: %v %v", accesses, err)
 	}

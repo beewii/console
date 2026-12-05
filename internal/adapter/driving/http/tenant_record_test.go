@@ -39,7 +39,7 @@ func (p *recordPlatform) UpdateRecord(_ context.Context, _ platformdomain.Actor,
 
 func platformFakes() (*fakeAuth, *fakeTenancy) {
 	auth, tenancy := defaultFakes()
-	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRole: "admin:platform"}
+	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRoles: []string{"admin:platform"}}
 	return auth, tenancy
 }
 

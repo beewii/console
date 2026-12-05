@@ -235,7 +235,7 @@ func TestAccessReviewAndActivity(t *testing.T) {
 
 func TestPlatformTenantPagesAndTypedConfirmation(t *testing.T) {
 	auth, tenancy := defaultFakes()
-	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRole: "admin:platform"}
+	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRoles: []string{"admin:platform"}}
 	platform := &statusPlatform{}
 	handler := newStandaloneTestHandler(auth, tenancy, platform)
 	base := "http://app.localhost:8080/platform/tenants/" + httpTenantID

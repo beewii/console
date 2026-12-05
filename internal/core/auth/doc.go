@@ -47,6 +47,13 @@
 // Global principal and host-session stores are required; no legacy fallback
 // ships. Handoff completion consumes and creates its session atomically, and
 // creation carries the original authentication start time to fence logout.
+// Platform roles come from three sources kept apart: the configured
+// CONSOLE_PLATFORM_ADMIN_EMAILS list, the provider claim, and console grants.
+// A sign-in passes PlatformSources, the first two only: the store rewrites
+// their rows and never a console grant, links a pending principal by a
+// verified email only, and commits a revocation even when it refuses the
+// sign-in. Principal and Identity carry the union of every source; auth names
+// the two claim values it recognizes and interprets no role beyond them.
 // AccountDeleted is a read-only lifecycle state. Deletion sets disabled_at so
 // existing access resolution denies the account. Physical account removal keeps
 // principals shared by other tenants; orphan retention remains independent.

@@ -17,12 +17,17 @@ func DetachWebhooks(ctx context.Context, pool *pgxpool.Pool) error {
 		return fmt.Errorf("begin detach: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// A configured address grants admin:platform before anyone signs in with
+	// it: only an administrator who has signed in can still run the console.
 	var admin bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM principals WHERE platform_role='admin:platform')`).Scan(&admin); err != nil {
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM platform_role_assignments a JOIN external_identities i ON i.principal_id = a.principal_id
+			WHERE a.builtin_role = 'admin:platform' AND i.last_login_at IS NOT NULL)`).Scan(&admin); err != nil {
 		return err
 	}
 	if !admin {
-		return errors.New("detach requires a platform administrator; sign in with the provider's admin:platform permission first")
+		return errors.New("detach requires a platform administrator who has signed in; sign in first with an admin:platform grant")
 	}
 	if _, err := tx.Exec(ctx, `LOCK TABLE webhook_subscriptions,webhook_deliveries IN ACCESS EXCLUSIVE MODE`); err != nil {
 		return err

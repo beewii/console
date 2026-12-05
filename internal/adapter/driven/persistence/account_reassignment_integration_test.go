@@ -51,7 +51,7 @@ func TestMemberEmailChangeRevokesOnlyReassignedAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	claims := authdomain.Claims{Issuer: "https://issuer.example", Subject: "original", Email: account.Email, EmailVerified: true}
-	principal, accesses, err := f.userStore.ResolvePrincipal(ctx, claims, "", false, time.Now())
+	principal, accesses, err := f.userStore.ResolvePrincipal(ctx, claims, authdomain.PlatformSources{}, false, time.Now())
 	if err != nil || len(accesses) != 2 {
 		t.Fatalf("initial access: %v %v", accesses, err)
 	}
@@ -150,17 +150,17 @@ func TestMemberEmailChangeRevokesOnlyReassignedAccount(t *testing.T) {
 	if _, err := service.ResolveHostSession(ctx, "reassigned.localhost", tenantID, rawToken); !errors.Is(err, authservice.ErrSessionNotFound) {
 		t.Fatalf("in-flight handoff restored account access: %v", err)
 	}
-	_, accesses, err = f.userStore.ResolvePrincipal(ctx, claims, "", false, now)
+	_, accesses, err = f.userStore.ResolvePrincipal(ctx, claims, authdomain.PlatformSources{}, false, now)
 	if err != nil || len(accesses) != 1 || accesses[0].TenantID != otherTenantID {
 		t.Fatalf("old verified email recovered account: %v %v", accesses, err)
 	}
 	replacementClaims := authdomain.Claims{Issuer: claims.Issuer, Subject: "replacement", Email: account.Email}
-	if _, _, err := f.userStore.ResolvePrincipal(ctx, replacementClaims, "", false, now); !errors.Is(err, authdomain.ErrNotFound) {
+	if _, _, err := f.userStore.ResolvePrincipal(ctx, replacementClaims, authdomain.PlatformSources{}, false, now); !errors.Is(err, authdomain.ErrNotFound) {
 		t.Fatalf("unverified replacement email accepted: %v", err)
 	}
 	assertLink("")
 	replacementClaims.EmailVerified = true
-	replacement, accesses, err := f.userStore.ResolvePrincipal(ctx, replacementClaims, "", false, now)
+	replacement, accesses, err := f.userStore.ResolvePrincipal(ctx, replacementClaims, authdomain.PlatformSources{}, false, now)
 	if err != nil || replacement.ID == principal.ID || len(accesses) != 1 || accesses[0].UserID != memberID {
 		t.Fatalf("verified replacement failed: %v %v", accesses, err)
 	}

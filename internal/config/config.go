@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"os"
@@ -123,25 +124,31 @@ type Config struct {
 	// pluginEnvErrors are the malformed CONSOLE_PLUGIN_ keys Load found; the
 	// values are dropped.
 	pluginEnvErrors []error
+	// removedDevPlatformAdminEmail is set when Load finds a value in the
+	// removed CONSOLE_DEV_PLATFORM_ADMIN_EMAIL.
+	removedDevPlatformAdminEmail bool
 
-	AuthGitHubClientID               string        `env:"AUTH_GITHUB_CLIENT_ID"`
-	AuthGitHubClientSecret           string        `env:"AUTH_GITHUB_CLIENT_SECRET"`
-	AuthGoogleClientID               string        `env:"AUTH_GOOGLE_CLIENT_ID"`
-	AuthGoogleClientSecret           string        `env:"AUTH_GOOGLE_CLIENT_SECRET"`
-	AuthOIDCIssuerURL                string        `env:"AUTH_OIDC_ISSUER_URL"`
-	AuthOIDCClientID                 string        `env:"AUTH_OIDC_CLIENT_ID"`
-	AuthOIDCClientSecret             string        `env:"AUTH_OIDC_CLIENT_SECRET"`
-	AuthOIDCScopes                   []string      `env:"AUTH_OIDC_SCOPES" envDefault:"openid,profile,email"`
-	AuthOIDCProviderName             string        `env:"AUTH_OIDC_PROVIDER_NAME" envDefault:"OpenID Connect"`
-	AuthOIDCPlatformPermissionsClaim string        `env:"AUTH_OIDC_PLATFORM_PERMISSIONS_CLAIM" envDefault:"permissions"`
-	DevPlatformAdminEmail            string        `env:"DEV_PLATFORM_ADMIN_EMAIL"`
-	AuthRequestTTL                   time.Duration `env:"AUTH_REQUEST_TTL" envDefault:"10m"`
-	AuthHandoffTTL                   time.Duration `env:"AUTH_HANDOFF_TTL" envDefault:"1m"`
-	AuthDiscoveryTimeout             time.Duration `env:"AUTH_DISCOVERY_TIMEOUT" envDefault:"10s"`
-	AuthProviderTimeout              time.Duration `env:"AUTH_PROVIDER_TIMEOUT" envDefault:"15s"`
-	AuthRateLimitPerClient           int           `env:"AUTH_RATE_LIMIT_PER_CLIENT" envDefault:"30"`
-	AuthRateLimitGlobal              int           `env:"AUTH_RATE_LIMIT_GLOBAL" envDefault:"6000"`
-	TrustedProxies                   []string      `env:"TRUSTED_PROXIES" envDefault:""`
+	AuthGitHubClientID               string   `env:"AUTH_GITHUB_CLIENT_ID"`
+	AuthGitHubClientSecret           string   `env:"AUTH_GITHUB_CLIENT_SECRET"`
+	AuthGoogleClientID               string   `env:"AUTH_GOOGLE_CLIENT_ID"`
+	AuthGoogleClientSecret           string   `env:"AUTH_GOOGLE_CLIENT_SECRET"`
+	AuthOIDCIssuerURL                string   `env:"AUTH_OIDC_ISSUER_URL"`
+	AuthOIDCClientID                 string   `env:"AUTH_OIDC_CLIENT_ID"`
+	AuthOIDCClientSecret             string   `env:"AUTH_OIDC_CLIENT_SECRET"`
+	AuthOIDCScopes                   []string `env:"AUTH_OIDC_SCOPES" envDefault:"openid,profile,email"`
+	AuthOIDCProviderName             string   `env:"AUTH_OIDC_PROVIDER_NAME" envDefault:"OpenID Connect"`
+	AuthOIDCPlatformPermissionsClaim string   `env:"AUTH_OIDC_PLATFORM_PERMISSIONS_CLAIM" envDefault:"permissions"`
+	// PlatformAdminEmails are the addresses granted admin:platform on a
+	// verified sign-in and kept as platform administrators at startup.
+	// Every replica must carry the same list.
+	PlatformAdminEmails    []string      `env:"PLATFORM_ADMIN_EMAILS" envDefault:""`
+	AuthRequestTTL         time.Duration `env:"AUTH_REQUEST_TTL" envDefault:"10m"`
+	AuthHandoffTTL         time.Duration `env:"AUTH_HANDOFF_TTL" envDefault:"1m"`
+	AuthDiscoveryTimeout   time.Duration `env:"AUTH_DISCOVERY_TIMEOUT" envDefault:"10s"`
+	AuthProviderTimeout    time.Duration `env:"AUTH_PROVIDER_TIMEOUT" envDefault:"15s"`
+	AuthRateLimitPerClient int           `env:"AUTH_RATE_LIMIT_PER_CLIENT" envDefault:"30"`
+	AuthRateLimitGlobal    int           `env:"AUTH_RATE_LIMIT_GLOBAL" envDefault:"6000"`
+	TrustedProxies         []string      `env:"TRUSTED_PROXIES" envDefault:""`
 
 	ProvisioningHTTPAddress       string        `env:"PROVISIONING_HTTP_ADDRESS"`
 	ProvisioningTLSCertFile       string        `env:"PROVISIONING_TLS_CERT_FILE"`
@@ -298,6 +305,12 @@ func Load() (Config, error) {
 		cfg.Applications = append(cfg.Applications, app)
 	}
 	cfg.PluginEnv, cfg.pluginEnvErrors = pluginEnv(os.Environ())
+	// Only an empty variable is an empty list: an empty entry is an error,
+	// reported at its position.
+	if len(cfg.PlatformAdminEmails) == 1 && cfg.PlatformAdminEmails[0] == "" {
+		cfg.PlatformAdminEmails = nil
+	}
+	cfg.removedDevPlatformAdminEmail = os.Getenv(Prefix+"DEV_PLATFORM_ADMIN_EMAIL") != ""
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -454,15 +467,10 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.AuthOIDCPlatformPermissionsClaim) == "" || strings.ContainsAny(c.AuthOIDCPlatformPermissionsClaim, " \t\r\n") {
 		errs = append(errs, errors.New("OIDC platform permissions claim must be a non-empty claim name without whitespace"))
 	}
-	if c.DevPlatformAdminEmail != "" {
-		email := strings.TrimSpace(c.DevPlatformAdminEmail)
-		if c.Environment != Development {
-			errs = append(errs, errors.New("development platform admin email is allowed only in development"))
-		}
-		if email != strings.ToLower(email) || !strings.Contains(email, "@") || len(email) > 320 {
-			errs = append(errs, errors.New("development platform admin email must be a normalized email address"))
-		}
+	if c.removedDevPlatformAdminEmail {
+		errs = append(errs, errors.New(Prefix+"DEV_PLATFORM_ADMIN_EMAIL was removed: list platform administrators in "+Prefix+"PLATFORM_ADMIN_EMAILS"))
 	}
+	errs = append(errs, checkPlatformAdminEmails(c.PlatformAdminEmails)...)
 	if c.Environment == Production && (c.GitHubEnabled() || c.GoogleEnabled()) {
 		errs = append(errs, errors.New("production allows only the generic OpenID Connect provider"))
 	}
@@ -878,4 +886,39 @@ func validMemLimit(value string) bool {
 	}
 	shift := map[string]uint{"": 0, "B": 0, "KiB": 10, "MiB": 20, "GiB": 30, "TiB": 40}[match[1]]
 	return number <= math.MaxInt64>>shift
+}
+
+// checkPlatformAdminEmails reports by position, never by address: the list
+// names people.
+func checkPlatformAdminEmails(emails []string) []error {
+	const variable = Prefix + "PLATFORM_ADMIN_EMAILS"
+	var errs []error
+	if len(emails) > 50 {
+		errs = append(errs, fmt.Errorf("%s must list at most 50 addresses", variable))
+	}
+	seen := make(map[string]bool, len(emails))
+	for i, email := range emails {
+		parsed, err := mail.ParseAddress(email)
+		switch {
+		case email == "":
+			errs = append(errs, fmt.Errorf("%s entry %d is empty", variable, i+1))
+		case strings.ContainsFunc(email, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }):
+			errs = append(errs, fmt.Errorf("%s entry %d must not contain spaces or control characters", variable, i+1))
+		// ParseAddress unquotes a quoted local part, which a provider may
+		// spell otherwise: such addresses cannot be matched reliably.
+		case strings.Contains(email, `"`):
+			errs = append(errs, fmt.Errorf("%s entry %d must not quote its local part", variable, i+1))
+		// A name, brackets, a comment or a group parse to another address.
+		case err != nil || parsed.Name != "" || parsed.Address != email:
+			errs = append(errs, fmt.Errorf("%s entry %d must be a bare email address", variable, i+1))
+		case email != strings.ToLower(email):
+			errs = append(errs, fmt.Errorf("%s entry %d must be lowercase", variable, i+1))
+		case len(email) > 320:
+			errs = append(errs, fmt.Errorf("%s entry %d must be at most 320 bytes", variable, i+1))
+		case seen[email]:
+			errs = append(errs, fmt.Errorf("%s entry %d repeats an earlier address", variable, i+1))
+		}
+		seen[email] = true
+	}
+	return errs
 }

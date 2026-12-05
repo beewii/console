@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -229,17 +230,17 @@ func TestGlobalPrincipalMigrationConsolidatesIdentitiesAndInvalidatesFlows(t *te
 		t.Fatal(err)
 	}
 	defer appPool.Close()
-	principal, accesses, err := NewUserStore(appPool).ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "same-subject", Email: "same@example.com", EmailVerified: true, PlatformPermissions: []string{"admin:platform"}}, "admin:platform", true, time.Now())
+	// The stores read the current schema, such as the account locale of
+	// 000020 and the platform role assignments of 000031.
+	if err := engine.Up(); err != nil {
+		t.Fatal(err)
+	}
+	principal, accesses, err := NewUserStore(appPool).ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "same-subject", Email: "same@example.com", EmailVerified: true, PlatformPermissions: []string{"admin:platform"}}, authdomain.PlatformSources{IdP: "admin:platform"}, true, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if principal.ID != principalID || len(accesses) != 2 || principal.PlatformRole != "admin:platform" {
+	if principal.ID != principalID || len(accesses) != 2 || !slices.Equal(principal.PlatformRoles, []string{"admin:platform"}) {
 		t.Fatalf("principal=%+v accesses=%d", principal, len(accesses))
-	}
-	// The session store reads the current schema, such as the account
-	// locale of 000020.
-	if err := engine.Up(); err != nil {
-		t.Fatal(err)
 	}
 	sessionsStore := NewSessionStore(appPool)
 	tokenHash := []byte("hostname-bound-token-hash")
@@ -250,7 +251,7 @@ func TestGlobalPrincipalMigrationConsolidatesIdentitiesAndInvalidatesFlows(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if identity.TenantID != tenantA || identity.PlatformRole != "admin:platform" {
+	if identity.TenantID != tenantA || !slices.Equal(identity.PlatformRoles, []string{"admin:platform"}) {
 		t.Fatalf("identity=%+v", identity)
 	}
 	if _, err := sessionsStore.IdentityByHostTokenHash(ctx, "other.localhost", "", tokenHash, time.Now()); !errors.Is(err, authdomain.ErrNotFound) {
@@ -304,19 +305,19 @@ func TestGlobalPrincipalMigrationConsolidatesIdentitiesAndInvalidatesFlows(t *te
 	if outbox != 0 {
 		t.Fatalf("managed provisioning queued %d emails", outbox)
 	}
-	revoked, accesses, err := NewUserStore(appPool).ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "same-subject", Email: "same@example.com", EmailVerified: true}, "", false, time.Now())
+	revoked, accesses, err := NewUserStore(appPool).ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "same-subject", Email: "same@example.com", EmailVerified: true}, authdomain.PlatformSources{}, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if revoked.PlatformRole != "" || len(accesses) != 2 {
+	if len(revoked.PlatformRoles) != 0 || len(accesses) != 2 {
 		t.Fatalf("revoked principal=%+v accesses=%d", revoked, len(accesses))
 	}
 	identity, err = sessionsStore.IdentityByHostTokenHash(ctx, "app.localhost", "", tokenHash, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if identity.PlatformRole != "" {
-		t.Fatalf("existing session retained revoked platform role %q", identity.PlatformRole)
+	if len(identity.PlatformRoles) != 0 {
+		t.Fatalf("existing session retained revoked platform roles %q", identity.PlatformRoles)
 	}
 }
 
@@ -423,7 +424,7 @@ func TestIdentityAndOutboxPermissionRepairMigration(t *testing.T) {
 		Subject:       "new-subject",
 		Email:         "new@example.com",
 		EmailVerified: true,
-	}, "admin:platform", true, now)
+	}, authdomain.PlatformSources{IdP: "admin:platform"}, true, now)
 	if err != nil {
 		t.Fatalf("resolve new principal: %v", err)
 	}
@@ -650,7 +651,7 @@ func assertRolesAndAuditTrail(t *testing.T, ctx context.Context, app *sql.DB, da
 		t.Fatalf("provisioned account=%+v error=%v", provisioned, err)
 	}
 
-	principal, _, err := NewUserStore(pool).ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "same-subject", Email: "same@example.com", EmailVerified: true}, "", false, time.Now())
+	principal, _, err := NewUserStore(pool).ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "same-subject", Email: "same@example.com", EmailVerified: true}, authdomain.PlatformSources{}, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1007,7 +1008,7 @@ func countUsersForTenant(ctx context.Context, db *sql.DB, tenantID string, count
 }
 
 func cleanupTenantData(db *sql.DB) {
-	for _, statement := range []string{`DELETE FROM plugin_role_grants`, `DELETE FROM plugin_instance_secrets`, `DELETE FROM plugin_instance_configs`, `DELETE FROM plugin_secrets`, `DELETE FROM plugin_configs`, `DELETE FROM team_memberships`, `DELETE FROM teams`, `DELETE FROM resource_deletions`, `DELETE FROM resource_purge_events`, `DELETE FROM tenancy_events`, `DELETE FROM session_handoffs`, `DELETE FROM auth_requests`, `DELETE FROM sessions`, `DELETE FROM organization_memberships`, `DELETE FROM organizations`, `DELETE FROM users`, `DELETE FROM external_identities`, `DELETE FROM principals`, `DELETE FROM tenant_domains`, `DELETE FROM tenants`} {
+	for _, statement := range []string{`DELETE FROM plugin_role_grants`, `DELETE FROM platform_role_assignments`, `DELETE FROM plugin_instance_secrets`, `DELETE FROM plugin_instance_configs`, `DELETE FROM plugin_secrets`, `DELETE FROM plugin_configs`, `DELETE FROM team_memberships`, `DELETE FROM teams`, `DELETE FROM resource_deletions`, `DELETE FROM resource_purge_events`, `DELETE FROM tenancy_events`, `DELETE FROM session_handoffs`, `DELETE FROM auth_requests`, `DELETE FROM sessions`, `DELETE FROM organization_memberships`, `DELETE FROM organizations`, `DELETE FROM users`, `DELETE FROM external_identities`, `DELETE FROM principals`, `DELETE FROM tenant_domains`, `DELETE FROM tenants`} {
 		_, _ = db.Exec(statement)
 	}
 }

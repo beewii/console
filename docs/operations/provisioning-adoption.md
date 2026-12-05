@@ -116,10 +116,12 @@ an omitted identity must not be invented from a contact email.
 
 ## Managed to standalone
 
-1. Ensure a reachable identity provider still grants `admin:platform` to an
-   operator and sign in with that principal before detachment. The command
-   checks a recorded platform administrator, not current provider availability;
-   the operator must verify that provider access will survive the transition.
+1. Ensure an operator holds `admin:platform` from any source, for instance by
+   listing their address in `CONSOLE_PLATFORM_ADMIN_EMAILS` on every replica,
+   and sign in with that principal before detachment. The command checks a
+   recorded platform administrator who has signed in at least once, not
+   current provider availability; the operator must verify that provider
+   access will survive the transition.
 2. Stop every server, worker and operator writer.
    Reconcile desired state and preserve any delivery diagnostics needed for
    operations. An already transmitted webhook cannot be recalled.
@@ -132,7 +134,8 @@ an omitted identity must not be invented from a contact email.
    This explicit operation atomically deletes all subscriptions, signing secrets
    and delivery rows. It preserves resource UUIDs, principal links, sessions,
    access-email work, audit, publication, cursor key and feed source. It requires
-   owner privileges and refuses when no platform administrator is recorded.
+   owner privileges and refuses unless an `admin:platform` holder has signed in;
+   a configured address nobody has signed in with does not count.
 4. Set standalone mode, clear stale ownership overrides, and restart all
    processes. Keep the mTLS listener only if authenticated reads are wanted.
    The local worker refuses to start if subscriptions remain. Verify platform

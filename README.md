@@ -47,9 +47,9 @@ make dev
 ```
 
 `make dev` starts PostgreSQL and Mailpit, applies migrations and serves the
-console on <http://localhost:8080>, with mail on <http://localhost:8025>. Set
-`CONSOLE_DEV_PLATFORM_ADMIN_EMAIL` in `.env` to the verified email of a local
-identity provider, sign in, then create the first tenant. See
+console on <http://localhost:8080>, with mail on <http://localhost:8025>. List the
+verified email of a local identity provider in `CONSOLE_PLATFORM_ADMIN_EMAILS`
+in `.env`, sign in, then create the first tenant. See
 [Getting started](docs/development/getting-started.md).
 
 To run a release, pull the image and follow [Deployment](docs/operations/deployment.md):

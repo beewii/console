@@ -70,7 +70,7 @@ func newRestrictedFixture(t *testing.T) restrictedFixture {
 	t.Cleanup(clear)
 	app := restrictedPool(t, databaseURL, "console_app")
 	users := NewUserStore(app)
-	actor, _, err := users.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "platform-admin", Email: "platform@example.test", EmailVerified: true}, "admin:platform", true, time.Now().UTC())
+	actor, _, err := users.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "platform-admin", Email: "platform@example.test", EmailVerified: true}, authdomain.PlatformSources{IdP: "admin:platform"}, true, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("resolve platform actor: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestRestrictedOwnerSignIn(t *testing.T) {
 	ctx := t.Context()
 	const email = "person@restricted.test"
 	first, second := f.tenant(t, "restricted-a", email), f.tenant(t, "restricted-b", email)
-	principal, accesses, err := f.users.ResolvePrincipal(ctx, restrictedClaims("person", email), "", false, time.Now())
+	principal, accesses, err := f.users.ResolvePrincipal(ctx, restrictedClaims("person", email), authdomain.PlatformSources{}, false, time.Now())
 	if err != nil {
 		t.Fatalf("sign-in refused: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestRestrictedOwnerKeepsLinkedPrincipals(t *testing.T) {
 	ctx := t.Context()
 	first := f.tenant(t, "kept-a", "linked@restricted.test")
 	f.tenant(t, "kept-b", "owner@restricted.test")
-	linked, _, err := f.users.ResolvePrincipal(ctx, restrictedClaims("linked", "linked@restricted.test"), "", false, time.Now())
+	linked, _, err := f.users.ResolvePrincipal(ctx, restrictedClaims("linked", "linked@restricted.test"), authdomain.PlatformSources{}, false, time.Now())
 	if err != nil {
 		t.Fatalf("sign-in refused: %v", err)
 	}
@@ -235,6 +235,48 @@ func TestRestrictedOwnerKeepsLinkedPrincipals(t *testing.T) {
 	survivors("the webhook worker")
 }
 
+// Under forced row security the fold still sees a suspended account, and a
+// principal held by a platform role alone survives the workers' purge.
+func TestRestrictedOwnerPlatformRoleAssignments(t *testing.T) {
+	f := newRestrictedFixture(t)
+	ctx := t.Context()
+	const email = "suspended@restricted.test"
+	tenant := f.tenant(t, "suspended", "owner@restricted.test")
+	provisioner := NewUserStore(restrictedPool(t, f.databaseURL, "console_provisioner"))
+	account, err := provisioner.EnsureUser(ctx, authdomain.ProvisioningActor(journalActor), authdomain.AccountProvisioning{TenantID: tenant, UserID: "95000000-0000-4000-8000-000000000011", Email: email, TenantRole: "member", Status: authdomain.AccountSuspended}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.users.SyncConfiguredAdmins(ctx, []string{email}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE users SET principal_id = (SELECT id FROM principals WHERE email = $1) WHERE id = $2`, email, account.ID)
+	known, _, err := f.users.ResolvePrincipal(ctx, restrictedClaims("known", "known@restricted.test"), authdomain.PlatformSources{IdP: authdomain.PlatformOperator}, true, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.users.ResolvePrincipal(ctx, restrictedClaims("known", email), authdomain.PlatformSources{}, true, time.Now()); !errors.Is(err, authdomain.ErrAlreadyExists) {
+		t.Fatalf("a principal with a suspended account was folded: %v", err)
+	}
+	if got := f.count(t, `SELECT count(*) FROM users WHERE id = $1 AND principal_id IS NOT NULL`, account.ID); got != 1 {
+		t.Fatal("the refused fold detached the suspended account")
+	}
+
+	f.exec(t, `INSERT INTO principals (email) VALUES ('console-only@restricted.test'), ('orphan-c@restricted.test')`)
+	f.exec(t, `INSERT INTO platform_role_assignments (principal_id, source, builtin_role, granted_by, granted_at) SELECT id, 'console', 'operator:platform', $1::uuid, now() FROM principals WHERE email = 'console-only@restricted.test'`, known.ID)
+	f.exec(t, `UPDATE principals SET updated_at = '2020-01-01' WHERE platform_role IS NULL`)
+	now := time.Now()
+	if err := NewAccessEmailStore(f.app).Purge(ctx, now, now); err != nil {
+		t.Fatalf("access data purge: %v", err)
+	}
+	if got := f.count(t, `SELECT count(*) FROM principals WHERE email = 'orphan-c@restricted.test'`); got != 0 {
+		t.Fatal("the unassigned control survived")
+	}
+	if got := f.count(t, `SELECT count(*) FROM principals WHERE email = 'console-only@restricted.test'`); got != 1 {
+		t.Fatal("a console grant did not keep its principal")
+	}
+}
+
 // What the defect left behind repairs itself: the account keeps its address, so the
 // person's next verified sign-in finds it again.
 func TestRestrictedOwnerReattachesAnAccountTheDefectDetached(t *testing.T) {
@@ -242,7 +284,7 @@ func TestRestrictedOwnerReattachesAnAccountTheDefectDetached(t *testing.T) {
 	ctx := t.Context()
 	const email = "detached@restricted.test"
 	tenantID := f.tenant(t, "detached", email)
-	before, _, err := f.users.ResolvePrincipal(ctx, restrictedClaims("detached", email), "", false, time.Now())
+	before, _, err := f.users.ResolvePrincipal(ctx, restrictedClaims("detached", email), authdomain.PlatformSources{}, false, time.Now())
 	if err != nil {
 		t.Fatalf("sign-in refused: %v", err)
 	}
@@ -251,7 +293,7 @@ func TestRestrictedOwnerReattachesAnAccountTheDefectDetached(t *testing.T) {
 	if got := f.count(t, `SELECT count(*) FROM users WHERE tenant_id = $1 AND principal_id IS NULL`, tenantID); got != 1 {
 		t.Fatalf("detached accounts=%d", got)
 	}
-	after, accesses, err := f.users.ResolvePrincipal(ctx, restrictedClaims("detached", email), "", false, time.Now())
+	after, accesses, err := f.users.ResolvePrincipal(ctx, restrictedClaims("detached", email), authdomain.PlatformSources{}, false, time.Now())
 	if err != nil || len(accesses) != 1 || accesses[0].TenantID != tenantID {
 		t.Fatalf("accesses=%+v %v", accesses, err)
 	}
@@ -384,7 +426,7 @@ func TestRestrictedOwnerNegativeControl(t *testing.T) {
 	f := newRestrictedFixture(t)
 	const email = "control@restricted.test"
 	f.tenant(t, "control", email)
-	principal, _, err := f.users.ResolvePrincipal(t.Context(), restrictedClaims("control", email), "", false, time.Now())
+	principal, _, err := f.users.ResolvePrincipal(t.Context(), restrictedClaims("control", email), authdomain.PlatformSources{}, false, time.Now())
 	if err != nil {
 		t.Fatalf("sign-in refused: %v", err)
 	}
@@ -445,7 +487,7 @@ func TestRestrictedOwnerMigrationRollsBack(t *testing.T) {
 	if got := f.count(t, policies); got != 2 {
 		t.Fatalf("policies=%d", got)
 	}
-	if _, accesses, err := f.users.ResolvePrincipal(t.Context(), restrictedClaims("rollback", email), "", false, time.Now()); err != nil || len(accesses) != 1 {
+	if _, accesses, err := f.users.ResolvePrincipal(t.Context(), restrictedClaims("rollback", email), authdomain.PlatformSources{}, false, time.Now()); err != nil || len(accesses) != 1 {
 		t.Fatalf("accesses=%+v %v", accesses, err)
 	}
 }

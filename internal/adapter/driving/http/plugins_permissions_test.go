@@ -403,5 +403,5 @@ func TestPlatformPluginConsoleChecksTheRoutePermission(t *testing.T) {
 }
 
 func pluginHandlerOptions(auth *fakeAuth, tenancy *fakeTenancy, plugins PluginHost, grants PluginGrants, standalone bool) Options {
-	return Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: fakePlatform{}, Plugins: plugins, PluginGrants: grants, BaseURL: "http://app.localhost:8080", SourceURL: "https://git.example.test/app", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: standalone, PlatformPlugins: standalone, Development: true}
+	return Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: fakePlatform{}, Plugins: plugins, PluginGrants: grants, BaseURL: "http://app.localhost:8080", SourceURL: "https://git.example.test/app", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: standalone, PlatformPlugins: standalone, Development: true}
 }

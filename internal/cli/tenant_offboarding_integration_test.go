@@ -60,7 +60,7 @@ func TestOperatorOffboardsATenantFromTheCommandLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := platformdomain.Actor{PrincipalID: principal.ID, PlatformRole: "admin:platform", RequestID: "0123456789abcdef0123456789abcdef"}
+	admin := platformdomain.Actor{PrincipalID: principal.ID, Permissions: platformdomain.Permissions(), RequestID: "0123456789abcdef0123456789abcdef"}
 	platform := persistence.NewPlatformStore(consoleApp)
 	tenant, err := platform.CreateTenant(ctx, admin, platformdomain.CreateTenant{Slug: "leaving", Name: "Leaving", Domain: "leaving.console.test", OwnerEmail: "owner@leaving.test", Record: platformdomain.Record{LegalName: "Leaving SAS"}})
 	if err != nil {
@@ -201,7 +201,7 @@ func TestRetentionWorkerAppliesTheConfiguredRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := platformdomain.Actor{PrincipalID: principal.ID, PlatformRole: "admin:platform", RequestID: "0123456789abcdef0123456789abcdef"}
+	admin := platformdomain.Actor{PrincipalID: principal.ID, Permissions: platformdomain.Permissions(), RequestID: "0123456789abcdef0123456789abcdef"}
 	platform := persistence.NewPlatformStore(consoleApp)
 	if _, err := platform.CreateTenant(ctx, admin, platformdomain.CreateTenant{Slug: "ageing", Name: "Ageing", Domain: "ageing.console.test", OwnerEmail: "owner@ageing.test"}); err != nil {
 		t.Fatal(err)

@@ -108,7 +108,7 @@ func newPublicPluginHandler(t *testing.T, plugins PluginHost) (http.Handler, *by
 	t.Helper()
 	auth, tenancy := defaultFakes()
 	var logs bytes.Buffer
-	return NewHandler(Options{Logger: slog.New(slog.NewTextHandler(&logs, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: fakePlatform{}, Plugins: plugins, BaseURL: "http://app.localhost:8080", SourceURL: "https://git.example.test/app", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: true, PlatformPlugins: true, Development: true}), &logs
+	return NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(&logs, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: fakePlatform{}, Plugins: plugins, BaseURL: "http://app.localhost:8080", SourceURL: "https://git.example.test/app", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: true, PlatformPlugins: true, Development: true}), &logs
 }
 
 func publicRequest(method, rawURL string, body io.Reader, fragment bool) *http.Request {

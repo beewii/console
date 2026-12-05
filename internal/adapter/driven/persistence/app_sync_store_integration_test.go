@@ -27,7 +27,7 @@ func TestAppSyncStoreReadsTenantsAndRecordsOutcomes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole},
+	created, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, Permissions: platformdomain.Permissions()},
 		platformdomain.CreateTenant{Slug: "acme", Name: "Acme", Domain: "acme.console.test", OwnerEmail: "owner@acme.test"})
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +156,7 @@ func TestAppSyncStoreReadsTenantsAndRecordsOutcomes(t *testing.T) {
 		t.Fatal("invalid application ID accepted")
 	}
 
-	bare, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole},
+	bare, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, Permissions: platformdomain.Permissions()},
 		platformdomain.CreateTenant{Slug: "bare", Name: "Bare", OwnerEmail: "owner@bare.test"})
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestPurgeWaitsUntilApplicationsReceiveTheSuspension(t *testing.T) {
 	owner := journalPool(t, f, "console")
 	worker := NewLifecycleStore(journalPool(t, f, "console_webhook"))
 	store, life := NewAppSyncStore(provisioner), NewLifecycleStore(provisioner)
-	tenant, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole},
+	tenant, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, Permissions: platformdomain.Permissions()},
 		platformdomain.CreateTenant{Slug: "revoked", Name: "Revoked", Domain: "revoked.console.test", OwnerEmail: "owner@revoked.test"})
 	if err != nil {
 		t.Fatal(err)
@@ -243,7 +243,7 @@ func TestBeginTenantHoldsPurgeAndTracksHostnames(t *testing.T) {
 	owner := journalPool(t, f, "console")
 	worker := NewLifecycleStore(journalPool(t, f, "console_webhook"))
 	store, life := NewAppSyncStore(provisioner), NewLifecycleStore(provisioner)
-	tenant, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole},
+	tenant, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, Permissions: platformdomain.Permissions()},
 		platformdomain.CreateTenant{Slug: "begun", Name: "Begun", Domain: "begun.console.test", OwnerEmail: "owner@begun.test"})
 	if err != nil {
 		t.Fatal(err)
@@ -335,7 +335,7 @@ func TestPurgeGuardCoversOrganizationsAndNeverStarvesReadyPurges(t *testing.T) {
 	workerPool := journalPool(t, f, "console_webhook")
 	worker := NewLifecycleStore(workerPool)
 	store, life := NewAppSyncStore(provisioner), NewLifecycleStore(provisioner)
-	actor := platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole}
+	actor := platformdomain.Actor{PrincipalID: f.actor.ID, Permissions: platformdomain.Permissions()}
 	synced, err := f.store.CreateTenant(ctx, actor, platformdomain.CreateTenant{Slug: "synced", Name: "Synced", Domain: "synced.console.test", OwnerEmail: "owner@synced.test"})
 	if err != nil {
 		t.Fatal(err)
@@ -415,7 +415,7 @@ func TestAppSyncStoreAppliesEventPagesAtomically(t *testing.T) {
 	ctx := t.Context()
 	store := NewAppSyncStore(journalPool(t, f, "console_provisioner"))
 	appStore := NewAppSyncStore(journalPool(t, f, "console_app"))
-	tenant, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole},
+	tenant, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, Permissions: platformdomain.Permissions()},
 		platformdomain.CreateTenant{Slug: "observed", Name: "Observed", Domain: "observed.console.test", OwnerEmail: "owner@observed.test"})
 	if err != nil {
 		t.Fatal(err)

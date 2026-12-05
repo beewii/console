@@ -79,8 +79,8 @@ type Shell struct {
 	Can       Can
 	Attention int
 	Collapsed bool
-	// PlatformHref is the platform administration entry, empty unless the
-	// session holds admin:platform in standalone mode.
+	// PlatformHref is the platform administration entry: the first platform
+	// page the viewer may open, empty when there is none.
 	PlatformHref   string
 	WorkspacesHref string
 	// NoTenant hides the entries that need a tenant: a principal with none
@@ -96,6 +96,14 @@ type Shell struct {
 	Theme, Path string
 }
 
+// PlatformCan says which platform pages and acts the viewer may open, one
+// flag per platform permission, so templates never compare role names.
+type PlatformCan struct {
+	Tenants, CreateTenant, EditTenant, SuspendTenant, DeleteTenant bool
+	Domains, Contacts, ManageContacts, AddOwner                    bool
+	Applications, Plugins                                          bool
+}
+
 // PlatformShell is the administrator shell chrome on the base host.
 type PlatformShell struct {
 	Title     string
@@ -108,11 +116,12 @@ type PlatformShell struct {
 	WorkspaceHref string
 	Incidents     []Incident
 	Attention     int
-	// Create offers tenant creation, which needs every bootstrap family
-	// written locally.
+	Can           PlatformCan
+	// Create offers tenant creation, which needs the permission and every
+	// bootstrap family written locally.
 	Create bool
 	// Plugins links the platform plugin console, mounted in standalone mode
-	// only.
+	// only, for a viewer who may use plugins.
 	Plugins bool
 	// PluginLinks are the plugin entries of the platform console.
 	PluginLinks []PluginLink
@@ -122,7 +131,8 @@ type PlatformShell struct {
 }
 
 // Incident is an application that stopped answering, shown as a banner on
-// every platform page.
+// every platform page. Href is empty for a viewer who may not read
+// applications.
 type Incident struct {
 	App, Code, Href string
 }

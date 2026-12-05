@@ -26,7 +26,9 @@ http://localhost:8080/oidc/google/callback
 Generic OIDC scopes default to `openid profile email`. The claim named by
 `CONSOLE_AUTH_OIDC_PLATFORM_PERMISSIONS_CLAIM` must be an array of strings.
 Only the exact value `admin:platform` is interpreted; its absence clears the
-local platform role on the next successful login. Every session reads the
+local platform role on the next successful login. The role grants every
+platform permission; pages and acts ask for a permission, never for the role
+name (see [Console shells](../concepts/console-shells.md)). Every session reads the
 current principal row, so that revocation also affects existing sessions.
 
 In development only, a verified provider email equal to
@@ -111,7 +113,7 @@ organization data.
   ownership.
 
 `CONSOLE_RESOURCE_OWNERSHIP` overrides individual types. Local administration
-exposes `/platform` to `admin:platform` when any tenancy resource other than
+exposes `/platform`, by platform permission, when any tenancy resource other than
 teams, team memberships and webhook subscriptions is local
 (or the mode is standalone). Each mutation checks its resource ownership;
 tenant bootstrap requires all five participating resource families to be local.

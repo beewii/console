@@ -252,7 +252,7 @@ func TestCreateTenantStepsFollowLocalBootstrap(t *testing.T) {
 	auth, tenancy := platformFakes()
 	platform := &recordingPlatform{}
 	ownership := map[string]string{"tenant": "local", "tenant_domain": "local", "organization": "local", "member": "control_plane", "organization_membership": "local"}
-	managed := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, Platform: platform, Standalone: true, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour, Ownership: ownership})
+	managed := NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, Platform: platform, Standalone: true, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour, Ownership: ownership})
 	form := url.Values{"step": {"1"}, "action": {"next"}, "name": {"Blocked"}, "slug": {"blocked"}}
 	if rec := createPost(t, managed, "/platform/tenants/new", form); rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), `name="owner_email"`) {
 		t.Fatalf("managed step status=%d", rec.Code)

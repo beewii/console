@@ -398,15 +398,29 @@ func (f *fakeTenancy) SetOwnLocale(_ context.Context, actor tenantdomain.Actor, 
 	return f.localeErr
 }
 
+// builtinPlatformAccess grants the built-in platform roles their permissions,
+// as the composition root does through the access engine.
+type builtinPlatformAccess struct{}
+
+func (builtinPlatformAccess) PlatformPermissions(role string) []platformdomain.Permission {
+	for _, builtin := range platformdomain.BuiltinRoles() {
+		if builtin.Name == role {
+			return builtin.Permissions
+		}
+	}
+	return nil
+}
+
 func newTestHandler(auth *fakeAuth, tenancy *fakeTenancy, development bool) http.Handler {
 	return newTestHandlerWithConsole(auth, tenancy, development, true)
 }
 func newTestHandlerWithConsole(auth *fakeAuth, tenancy *fakeTenancy, development, consoleWrites bool) http.Handler {
-	return NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: consoleWrites, Development: development})
+	return NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: consoleWrites, Development: development})
 }
 
 func newStandaloneTestHandler(auth *fakeAuth, tenancy *fakeTenancy, platform platformManager) http.Handler {
 	return NewHandler(Options{
+		PlatformAccess:         builtinPlatformAccess{},
 		Logger:                 slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Readiness:              fakeReadiness{},
 		Auth:                   auth,
@@ -574,7 +588,7 @@ func TestPlatformFormDocumentsAndNoJavaScriptFallback(t *testing.T) {
 	}) {
 		t.Fatalf("creates=%d input=%+v", platform.creates, platform.input)
 	}
-	if platform.actor.PrincipalID != auth.identity.PrincipalID || platform.actor.PlatformRole != "admin:platform" {
+	if platform.actor.PrincipalID != auth.identity.PrincipalID || len(platform.actor.Permissions) != len(platformdomain.Permissions()) {
 		t.Fatalf("actor=%+v", platform.actor)
 	}
 }
@@ -732,6 +746,7 @@ func TestSharedOriginContinuationHandlesInternalFailureWithoutCookie(t *testing.
 func TestSharedOriginContinuationIsRateLimitedAndOldPOSTIsRejected(t *testing.T) {
 	auth, tenancy := defaultFakes()
 	handler := NewHandler(Options{
+		PlatformAccess:         builtinPlatformAccess{},
 		Logger:                 slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Readiness:              fakeReadiness{},
 		Auth:                   auth,
@@ -942,6 +957,7 @@ func TestCrossOriginPOSTIsRejected(t *testing.T) {
 func TestContentSecurityPolicyAllowsAuthenticationRedirectOrigins(t *testing.T) {
 	auth, tenancy := defaultFakes()
 	handler := NewHandler(Options{
+		PlatformAccess:         builtinPlatformAccess{},
 		Logger:                 slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Readiness:              fakeReadiness{},
 		Auth:                   auth,

@@ -1,5 +1,11 @@
 // Package platform owns standalone tenant lifecycle and its global audit trail.
-// Platform authorization never grants tenant or organization access. Creating
+// Every service method asks Authorize for one named Permission of the
+// catalog in domain: the actor carries the permissions its platform role
+// resolves to, and no method compares a role name. admin:platform holds the
+// whole catalog; operator:platform holds an explicit list without the team
+// and role permissions, so a new permission reaches the operator only when it
+// is added to that list. Platform authorization never grants tenant or
+// organization access. Creating
 // a tenant creates an owner account for the supplied email, an active Home
 // organization, and an owner membership for that account. When the supplied
 // email is the platform actor's verified email, that account is linked to the

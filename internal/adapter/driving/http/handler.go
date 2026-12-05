@@ -19,6 +19,7 @@ import (
 
 	"github.com/beewii/console/assets"
 	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 	"github.com/beewii/console/internal/i18n"
 )
@@ -35,6 +36,9 @@ type Options struct {
 	Tenancy   tenancyResolver
 	Teams     teamManager
 	Platform  platformManager
+	// PlatformAccess resolves a stored platform role into its platform
+	// permissions. Without it, nobody holds any.
+	PlatformAccess platformAccess
 	// Plugins serves the plugin pages when set; PluginGrants holds the roles
 	// their permissions are granted to, none without it.
 	Plugins      PluginHost
@@ -86,6 +90,7 @@ type handler struct {
 	tenancy                tenancyResolver
 	teamConsole            teamManager
 	platform               platformManager
+	platformAccess         platformAccess
 	plugins                PluginHost
 	pluginGrants           PluginGrants
 	pluginTransport        http.RoundTripper
@@ -149,7 +154,7 @@ func NewHandler(options Options) http.Handler {
 		tenancy = newCachedTenancyResolver(tenancy, options.TenantCacheTTL)
 	}
 	h := &handler{
-		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform, applications: options.Applications, plugins: options.Plugins, pluginGrants: options.PluginGrants, pluginTransport: newPluginTransport(),
+		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform, platformAccess: options.PlatformAccess, applications: options.Applications, plugins: options.Plugins, pluginGrants: options.PluginGrants, pluginTransport: newPluginTransport(),
 		authOrigin:       authOrigin,
 		privacyNoticeURL: options.PrivacyNoticeURL, sourceURL: options.SourceURL, deletionRetention: options.DeletionRetention, baseHostname: baseHostname,
 		sessionTTL: options.SessionTTL, authRequestTTL: options.AuthRequestTTL, authHandoffTTL: options.AuthHandoffTTL,
@@ -186,37 +191,37 @@ func NewHandler(options Options) http.Handler {
 	}
 	h.baseMux.HandleFunc("POST /tenants/{tenantID}/select", h.requireAuth(h.selectTenant))
 	if options.Standalone && options.Platform != nil {
-		h.baseMux.HandleFunc("GET /platform", h.requirePlatform(h.platformOperations))
-		h.baseMux.HandleFunc("GET /platform/search", h.requirePlatform(h.platformSearch))
-		h.baseMux.HandleFunc("GET /platform/applications", h.requirePlatform(h.platformApplications))
-		h.baseMux.HandleFunc("GET /platform/applications/{appID}", h.requirePlatform(h.platformApplication))
-		h.baseMux.HandleFunc("GET /platform/tenants", h.requirePlatform(h.platformTenants))
-		h.baseMux.HandleFunc("GET /platform/tenants/new", h.requirePlatform(h.requireLocalBootstrap(h.platformNewTenant)))
-		h.baseMux.HandleFunc("GET /platform/tenants/address", h.requirePlatform(h.platformAddress))
-		h.baseMux.HandleFunc("GET /platform/tenants/{tenantID}", h.requirePlatform(h.platformTenant))
-		h.baseMux.HandleFunc("GET /platform/tenants/{tenantID}/provisioning", h.requirePlatform(h.platformTenantProvisioning))
-		h.baseMux.HandleFunc("GET /platform/tenants/{tenantID}/edit", h.requirePlatform(h.platformEditTenant))
-		h.baseMux.HandleFunc("POST /platform/tenants", h.requirePlatform(h.requireLocalBootstrap(h.platformCreateTenant)))
-		h.baseMux.HandleFunc("POST /platform/tenants/new", h.requirePlatform(h.requireLocalBootstrap(h.platformCreateStep)))
-		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/status", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformSetTenantStatus)))
-		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/deletion", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformScheduleTenantDeletion)))
-		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/deletion/cancel", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformCancelTenantDeletion)))
-		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/record", h.requirePlatform(h.requireConsoleWrites("tenant", h.platformUpdateRecord)))
-		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/domains/{hostname}/status", h.requirePlatform(h.requireConsoleWrites("tenant_domain", h.platformSetDomainStatus)))
-		h.baseMux.HandleFunc("GET /platform/tenants/{tenantID}/contacts", h.requirePlatform(h.platformTenantContacts))
-		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts", h.requirePlatform(h.requireConsoleWrites("member", h.platformAddContact)))
-		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/owner", h.requirePlatform(h.requireConsoleWrites("member", h.platformAddOwner)))
-		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/functions", h.requirePlatform(h.requireConsoleWrites("member", h.platformSetContactFunctions)))
-		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/address", h.requirePlatform(h.requireConsoleWrites("member", h.platformCorrectContact)))
-		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/status", h.requirePlatform(h.requireConsoleWrites("member", h.platformSetContactStatus)))
-		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/access-email", h.requirePlatform(h.requireConsoleWrites("member", h.platformRequeueContactEmail)))
+		h.baseMux.HandleFunc("GET /platform", h.requireAuth(h.platformHome))
+		h.baseMux.HandleFunc("GET /platform/search", h.requirePlatformPermission(platformdomain.PermissionTenantsRead, h.platformSearch))
+		h.baseMux.HandleFunc("GET /platform/applications", h.requirePlatformPermission(platformdomain.PermissionApplicationsRead, h.platformApplications))
+		h.baseMux.HandleFunc("GET /platform/applications/{appID}", h.requirePlatformPermission(platformdomain.PermissionApplicationsRead, h.platformApplication))
+		h.baseMux.HandleFunc("GET /platform/tenants", h.requirePlatformPermission(platformdomain.PermissionTenantsRead, h.platformTenants))
+		h.baseMux.HandleFunc("GET /platform/tenants/new", h.requirePlatformPermission(platformdomain.PermissionTenantsCreate, h.requireLocalBootstrap(h.platformNewTenant)))
+		h.baseMux.HandleFunc("GET /platform/tenants/address", h.requirePlatformPermission(platformdomain.PermissionTenantsCreate, h.platformAddress))
+		h.baseMux.HandleFunc("GET /platform/tenants/{tenantID}", h.requirePlatformPermission(platformdomain.PermissionTenantsRead, h.platformTenant))
+		h.baseMux.HandleFunc("GET /platform/tenants/{tenantID}/provisioning", h.requirePlatformPermission(platformdomain.PermissionTenantsRead, h.platformTenantProvisioning))
+		h.baseMux.HandleFunc("GET /platform/tenants/{tenantID}/edit", h.requirePlatformPermission(platformdomain.PermissionTenantsEdit, h.platformEditTenant))
+		h.baseMux.HandleFunc("POST /platform/tenants", h.requirePlatformPermission(platformdomain.PermissionTenantsCreate, h.requireLocalBootstrap(h.platformCreateTenant)))
+		h.baseMux.HandleFunc("POST /platform/tenants/new", h.requirePlatformPermission(platformdomain.PermissionTenantsCreate, h.requireLocalBootstrap(h.platformCreateStep)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/status", h.requirePlatformPermission(platformdomain.PermissionTenantsSuspend, h.requireConsoleWrites("tenant", h.platformSetTenantStatus)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/deletion", h.requirePlatformPermission(platformdomain.PermissionTenantsDelete, h.requireConsoleWrites("tenant", h.platformScheduleTenantDeletion)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/deletion/cancel", h.requirePlatformPermission(platformdomain.PermissionTenantsDelete, h.requireConsoleWrites("tenant", h.platformCancelTenantDeletion)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/record", h.requirePlatformPermission(platformdomain.PermissionTenantsEdit, h.requireConsoleWrites("tenant", h.platformUpdateRecord)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/domains/{hostname}/status", h.requirePlatformPermission(platformdomain.PermissionDomainsManage, h.requireConsoleWrites("tenant_domain", h.platformSetDomainStatus)))
+		h.baseMux.HandleFunc("GET /platform/tenants/{tenantID}/contacts", h.requirePlatformPermission(platformdomain.PermissionContactsRead, h.platformTenantContacts))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts", h.requirePlatformPermission(platformdomain.PermissionContactsManage, h.requireConsoleWrites("member", h.platformAddContact)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/owner", h.requirePlatformPermission(platformdomain.PermissionOwnersAdd, h.requireConsoleWrites("member", h.platformAddOwner)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/functions", h.requirePlatformPermission(platformdomain.PermissionContactsManage, h.requireConsoleWrites("member", h.platformSetContactFunctions)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/address", h.requirePlatformPermission(platformdomain.PermissionContactsManage, h.requireConsoleWrites("member", h.platformCorrectContact)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/status", h.requirePlatformPermission(platformdomain.PermissionContactsManage, h.requireConsoleWrites("member", h.platformSetContactStatus)))
+		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/access-email", h.requirePlatformPermission(platformdomain.PermissionContactsManage, h.requireConsoleWrites("member", h.platformRequeueContactEmail)))
 	}
 	if h.platformPluginsConsole {
 		// Registered without plugins too, so the console link never leads to a
 		// 404; only a platform plugin opens under it.
-		h.baseMux.HandleFunc("GET /platform/plugins", h.requirePlatform(h.platformPlugins))
+		h.baseMux.HandleFunc("GET /platform/plugins", h.requirePlatformPermission(platformdomain.PermissionPluginsUse, h.platformPlugins))
 		if h.plugins != nil {
-			h.baseMux.HandleFunc("/platform/plugins/{plugin}/{path...}", h.requirePlatform(h.platformPluginProxy))
+			h.baseMux.HandleFunc("/platform/plugins/{plugin}/{path...}", h.requirePlatformPermission(platformdomain.PermissionPluginsUse, h.platformPluginProxy))
 		}
 	}
 	continueSignIn := authLimiter.middleware(h.continueSignIn)

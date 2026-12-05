@@ -17,7 +17,7 @@ import (
 func TestDirectoryReadsAndAccessEmailRequeue(t *testing.T) {
 	fixture := newPlatformStoreFixture(t)
 	ctx := t.Context()
-	platformActor := platformdomain.Actor{PrincipalID: fixture.actor.ID, PlatformRole: fixture.actor.PlatformRole}
+	platformActor := platformdomain.Actor{PrincipalID: fixture.actor.ID, Permissions: platformdomain.Permissions()}
 	created, err := fixture.store.CreateTenant(ctx, platformActor, platformdomain.CreateTenant{Slug: "directory", Name: "Directory", Domain: "directory.localhost", OwnerEmail: "owner@directory.test"})
 	if err != nil {
 		t.Fatalf("create tenant: %v", err)

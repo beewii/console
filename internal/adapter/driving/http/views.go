@@ -9,8 +9,10 @@ import (
 )
 
 type tenantsState struct {
-	Tenants       []authdomain.TenantAccess
-	PlatformAdmin bool
+	Tenants []authdomain.TenantAccess
+	// PlatformHref is the first platform page the viewer may open, empty when
+	// there is none.
+	PlatformHref string
 	// Plugins are the principal pages of the platform plugins.
 	Plugins []ui.PluginLink
 }

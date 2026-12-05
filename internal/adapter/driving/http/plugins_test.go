@@ -163,7 +163,7 @@ func newPluginTestHandler(auth *fakeAuth, tenancy *fakeTenancy, plugins PluginHo
 }
 
 func newPluginGrantsHandler(auth *fakeAuth, tenancy *fakeTenancy, plugins PluginHost, grants PluginGrants) http.Handler {
-	return NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Plugins: plugins, PluginGrants: grants, BaseURL: "http://app.localhost:8080", SourceURL: "https://git.example.test/app", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Development: true})
+	return NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Plugins: plugins, PluginGrants: grants, BaseURL: "http://app.localhost:8080", SourceURL: "https://git.example.test/app", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Development: true})
 }
 
 func pluginRequest(method, target string, body io.Reader, fragment bool) *http.Request {

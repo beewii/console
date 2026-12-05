@@ -10,10 +10,9 @@ import (
 
 	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
-
-const platformAdminRole = "admin:platform"
 
 // sidebarCookieName is the cookie the shadcn-templ sidebar script writes when
 // the sidebar is toggled: "false" means collapsed to icons.
@@ -42,8 +41,8 @@ func (h *handler) userShell(r *http.Request, section, title string, crumbs ...ui
 	if s.Workspace == "" {
 		s.Workspace = "Console"
 	}
-	if h.standalone && identity.PlatformRole == platformAdminRole {
-		s.PlatformHref = h.sharedURL("/platform", nil)
+	if landing := h.platformLanding(r); landing != "" {
+		s.PlatformHref = h.sharedURL(landing, nil)
 	}
 	var accesses []tenantdomain.OrganizationAccess
 	if !s.NoTenant {
@@ -94,7 +93,7 @@ func (h *handler) launches(r *http.Request, organizationSlug string) []appsyncdo
 // cached application overview so a page load does not read every
 // application again.
 func (h *handler) platformShell(r *http.Request, section, title string, crumbs ...ui.Crumb) ui.PlatformShell {
-	identity := identityFromRequest(r)
+	identity, can := identityFromRequest(r), h.platformCanFor(r)
 	p := ui.PlatformShell{
 		Title:         title,
 		Section:       section,
@@ -103,8 +102,9 @@ func (h *handler) platformShell(r *http.Request, section, title string, crumbs .
 		UserEmail:     identity.Email,
 		Collapsed:     sidebarCollapsed(r),
 		WorkspaceHref: "/tenants",
-		Create:        h.localBootstrap(),
-		Plugins:       h.platformPluginsConsole,
+		Can:           can,
+		Create:        can.CreateTenant && h.localBootstrap(),
+		Plugins:       can.Plugins && h.platformPluginsConsole,
 		PluginLinks:   h.platformPluginNavigation(r),
 		NoTenant:      identity.TenantID == "",
 		Theme:         themeFromRequest(r),
@@ -112,10 +112,36 @@ func (h *handler) platformShell(r *http.Request, section, title string, crumbs .
 	}
 	for _, state := range h.applicationOverview(r.Context()) {
 		if state.Status == appsyncdomain.StatusUnreachable {
-			p.Incidents = append(p.Incidents, ui.Incident{App: state.App.Name, Code: state.Code, Href: "/platform/applications/" + state.App.ID})
+			incident := ui.Incident{App: state.App.Name, Code: state.Code}
+			if can.Applications {
+				incident.Href = "/platform/applications/" + state.App.ID
+			}
+			p.Incidents = append(p.Incidents, incident)
 		}
 	}
 	return p
+}
+
+// platformCanFor gathers the platform permissions of the viewer as the flags
+// the templates read.
+func (h *handler) platformCanFor(r *http.Request) ui.PlatformCan {
+	held := map[platformdomain.Permission]bool{}
+	for _, permission := range h.platformPermissions(r) {
+		held[permission] = true
+	}
+	return ui.PlatformCan{
+		Tenants:        held[platformdomain.PermissionTenantsRead],
+		CreateTenant:   held[platformdomain.PermissionTenantsCreate],
+		EditTenant:     held[platformdomain.PermissionTenantsEdit],
+		SuspendTenant:  held[platformdomain.PermissionTenantsSuspend],
+		DeleteTenant:   held[platformdomain.PermissionTenantsDelete],
+		Domains:        held[platformdomain.PermissionDomainsManage],
+		Contacts:       held[platformdomain.PermissionContactsRead],
+		ManageContacts: held[platformdomain.PermissionContactsManage],
+		AddOwner:       held[platformdomain.PermissionOwnersAdd],
+		Applications:   held[platformdomain.PermissionApplicationsRead],
+		Plugins:        held[platformdomain.PermissionPluginsUse],
+	}
 }
 
 func canFor(role tenantdomain.TenantRole) ui.Can {

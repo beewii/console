@@ -17,6 +17,7 @@ import (
 	"github.com/a-h/templ"
 
 	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 	"github.com/beewii/console/pkg/pluginsdk"
 )
@@ -222,25 +223,32 @@ func (h *handler) userPluginNavigation(r *http.Request, s *ui.Shell, accesses []
 	}
 }
 
+// platformPluginRoles are the plugin roles of the principal asking on the
+// base host: the platform administrator role for staff who may use plugins,
+// where the platform plugin console is mounted, none otherwise.
+func (h *handler) platformPluginRoles(r *http.Request) []string {
+	if h.platformPluginsConsole && h.platformCan(r, platformdomain.PermissionPluginsUse) {
+		return []string{pluginsdk.RolePlatformAdmin}
+	}
+	return nil
+}
+
 // principalPluginNavigation is the plugin navigation of the principal pages
-// on the base host, where only the platform administrator holds a role, in
-// standalone mode.
+// on the base host, where only platform staff who may use plugins hold a
+// role, in standalone mode.
 func (h *handler) principalPluginNavigation(r *http.Request) []ui.PluginLink {
 	if h.plugins == nil {
 		return nil
 	}
-	var roles []string
-	if h.platformPluginsConsole && identityFromRequest(r).PlatformRole == pluginsdk.RolePlatformAdmin {
-		roles = []string{pluginsdk.RolePlatformAdmin}
-	}
+	roles := h.platformPluginRoles(r)
 	navigation := pluginNavigator{h: h, r: r, plugins: h.plugins.List(), grants: map[string][]string{}}
 	return navigation.links(pluginsdk.ScopePlatform, pluginsdk.RouteHostBase, pluginsdk.RouteAccessPrincipal, roles, "/me/plugins/")
 }
 
 // platformPluginNavigation is the plugin navigation of the platform console,
-// mounted in standalone mode only.
+// mounted in standalone mode only, for staff who may use plugins.
 func (h *handler) platformPluginNavigation(r *http.Request) []ui.PluginLink {
-	if h.plugins == nil || !h.platformPluginsConsole {
+	if h.plugins == nil || len(h.platformPluginRoles(r)) == 0 {
 		return nil
 	}
 	navigation := pluginNavigator{h: h, r: r, plugins: h.plugins.List(), grants: map[string][]string{}}

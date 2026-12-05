@@ -19,11 +19,14 @@ in [Authentication](../reference/authentication.md). What is left open:
 3. Configure only providers the product needs. `external_identities` allows
    several verified links per global principal. Production permits generic
    OIDC only; direct GitHub and Google adapters are development conveniences.
-4. Extend roles the way the two existing axes were added: a closed enum plus
-   the enumerable role catalogue in `internal/core/tenancy/domain`, used by both `Permits` and
-   provisioning discovery, and callers that ask for a permission rather than
-   a role name. An explicit check is clearer than a
-   speculative RBAC engine.
+4. Extend roles by permission, never by role name. Tenant and organization
+   roles are a closed enum plus the enumerable role catalogue in
+   `internal/core/tenancy/domain`, used by both `Permits` and provisioning
+   discovery. Platform roles resolve through the `access` context: add a
+   platform permission to `internal/core/platform/domain`, give it a label in
+   every catalog, classify it for `operator:platform` (a test fails until you
+   do), and gate its route with `requirePlatformPermission` and its service
+   method with `Authorize`.
 5. Keep `http.CrossOriginProtection`; authentication does not replace protection
    for state-changing requests.
 6. Add tests for session fixation, sign-out, expiration, and access control.

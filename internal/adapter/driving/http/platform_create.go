@@ -163,7 +163,7 @@ func (h *handler) validateCreateStep(r *http.Request, state *createTenantState) 
 		if err != nil {
 			return refuse(err)
 		}
-		available, err := h.platform.AddressAvailable(ctx, platformActor(r), input.Slug)
+		available, err := h.platform.AddressAvailable(ctx, h.platformActor(r), input.Slug)
 		if err != nil {
 			return refuse(err)
 		}
@@ -192,7 +192,7 @@ func (h *handler) platformCreateTenant(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	form := createFormFromRequest(r)
-	tenant, err := h.platform.CreateTenant(ctx, platformActor(r), withoutBlankContacts(form))
+	tenant, err := h.platform.CreateTenant(ctx, h.platformActor(r), withoutBlankContacts(form))
 	state := createTenantState{Input: form}
 	var validation *platformdomain.ValidationError
 	status := http.StatusConflict

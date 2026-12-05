@@ -26,7 +26,7 @@ func New(store driven.Store, reservedHostname ...string) *Service {
 }
 
 func (s *Service) ListTenants(ctx context.Context, actor domain.Actor) ([]domain.Tenant, error) {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionTenantsRead); err != nil {
 		return nil, err
 	}
 	items, err := s.store.ListTenants(ctx)
@@ -38,7 +38,7 @@ func (s *Service) ListTenants(ctx context.Context, actor domain.Actor) ([]domain
 
 // Tenant reads one tenant's identity for the administrator shell.
 func (s *Service) Tenant(ctx context.Context, actor domain.Actor, tenantID string) (domain.Tenant, error) {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionTenantsRead); err != nil {
 		return domain.Tenant{}, err
 	}
 	tenantID, err := domain.NormalizeID(tenantID)
@@ -53,7 +53,7 @@ func (s *Service) Tenant(ctx context.Context, actor domain.Actor, tenantID strin
 }
 
 func (s *Service) CreateTenant(ctx context.Context, actor domain.Actor, input domain.CreateTenant) (domain.Tenant, error) {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionTenantsCreate); err != nil {
 		return domain.Tenant{}, err
 	}
 	input, err := domain.NormalizeCreate(input)
@@ -84,7 +84,7 @@ func (s *Service) CreateTenant(ctx context.Context, actor domain.Actor, input do
 	return item, nil
 }
 func (s *Service) SetTenantStatus(ctx context.Context, actor domain.Actor, tenantID string, status domain.Status) error {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionTenantsSuspend); err != nil {
 		return err
 	}
 	var err error
@@ -107,7 +107,7 @@ const maxDeletionRetention = 3650 * 24 * time.Hour
 // application receives the suspension. Nothing is purged before the operator confirms an
 // export, which no platform actor can do.
 func (s *Service) ScheduleTenantDeletion(ctx context.Context, actor domain.Actor, tenantID string, retention time.Duration) error {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionTenantsDelete); err != nil {
 		return err
 	}
 	tenantID, err := domain.NormalizeID(tenantID)
@@ -126,7 +126,7 @@ func (s *Service) ScheduleTenantDeletion(ctx context.Context, actor domain.Actor
 // CancelTenantDeletion stops an offboarding before the purge. The tenant stays
 // suspended, and reactivating it is a separate act.
 func (s *Service) CancelTenantDeletion(ctx context.Context, actor domain.Actor, tenantID string) error {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionTenantsDelete); err != nil {
 		return err
 	}
 	tenantID, err := domain.NormalizeID(tenantID)
@@ -141,7 +141,7 @@ func (s *Service) CancelTenantDeletion(ctx context.Context, actor domain.Actor, 
 
 // TenantDeletion reads a tenant's scheduled deletion.
 func (s *Service) TenantDeletion(ctx context.Context, actor domain.Actor, tenantID string) (domain.Deletion, error) {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionTenantsRead); err != nil {
 		return domain.Deletion{}, err
 	}
 	tenantID, err := domain.NormalizeID(tenantID)
@@ -157,7 +157,7 @@ func (s *Service) TenantDeletion(ctx context.Context, actor domain.Actor, tenant
 
 // TenantRecord reads what the console keeps about one tenant as a customer.
 func (s *Service) TenantRecord(ctx context.Context, actor domain.Actor, tenantID string) (domain.Record, error) {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionTenantsRead); err != nil {
 		return domain.Record{}, err
 	}
 	tenantID, err := domain.NormalizeID(tenantID)
@@ -174,7 +174,7 @@ func (s *Service) TenantRecord(ctx context.Context, actor domain.Actor, tenantID
 // UpdateRecord changes a tenant's record. The change feed carries a new name to
 // every application; the other fields stay in the console.
 func (s *Service) UpdateRecord(ctx context.Context, actor domain.Actor, tenantID string, record domain.Record) error {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionTenantsEdit); err != nil {
 		return err
 	}
 	var err error
@@ -191,7 +191,7 @@ func (s *Service) UpdateRecord(ctx context.Context, actor domain.Actor, tenantID
 }
 
 func (s *Service) SetDomainStatus(ctx context.Context, actor domain.Actor, tenantID, hostname string, status domain.Status) error {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionDomainsManage); err != nil {
 		return err
 	}
 	var err error
@@ -211,7 +211,7 @@ func (s *Service) SetDomainStatus(ctx context.Context, actor domain.Actor, tenan
 }
 
 func (s *Service) TenantDomains(ctx context.Context, actor domain.Actor, tenantID string) ([]domain.Domain, error) {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionTenantsRead); err != nil {
 		return nil, err
 	}
 	tenantID, err := domain.NormalizeID(tenantID)
@@ -229,7 +229,7 @@ func (s *Service) TenantDomains(ctx context.Context, actor domain.Actor, tenantI
 const maxTenantEvents = 100
 
 func (s *Service) TenantEvents(ctx context.Context, actor domain.Actor, tenantID string) ([]domain.Event, error) {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionTenantsRead); err != nil {
 		return nil, err
 	}
 	tenantID, err := domain.NormalizeID(tenantID)
@@ -247,7 +247,7 @@ func (s *Service) TenantEvents(ctx context.Context, actor domain.Actor, tenantID
 // the default console hostname CreateTenant would give it, before the form is
 // submitted. CreateTenant still enforces uniqueness on its own.
 func (s *Service) AddressAvailable(ctx context.Context, actor domain.Actor, slug string) (bool, error) {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionTenantsCreate); err != nil {
 		return false, err
 	}
 	slug, err := domain.NormalizeSlug(slug)

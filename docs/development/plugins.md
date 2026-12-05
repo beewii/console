@@ -213,8 +213,8 @@ the anonymous ones are [public routes](#public-routes):
 | --- | --- | --- | --- | --- | --- |
 | tenant | admin | `/plugins/<name>/` | the tenant owner (`manage_plugins`) | `tenant:<role>` | `X-Plugin-Tenant-Id`, `X-Plugin-User-Id` |
 | tenant | member | `/o/<organization>/plugins/<name>/` | a member of that organization | `tenant:<role>`, `organization:<role>` | `X-Plugin-Tenant-Id`, `X-Plugin-User-Id`, `X-Plugin-Organization-Id` |
-| platform | principal | `/me/plugins/<name>/` on the base host | any signed-in principal, with or without a tenant | `admin:platform` in standalone mode | `X-Plugin-Principal-Id` |
-| platform | admin | `/platform/plugins/<name>/` on the base host, standalone mode only | `admin:platform` | `admin:platform` | `X-Plugin-Principal-Id`, `X-Plugin-Platform-Role` |
+| platform | principal | `/me/plugins/<name>/` on the base host | any signed-in principal, with or without a tenant | `admin:platform` for platform staff holding `plugins.use`, in standalone mode | `X-Plugin-Principal-Id` |
+| platform | admin | `/platform/plugins/<name>/` on the base host, standalone mode only | platform staff holding `plugins.use` | `admin:platform` | `X-Plugin-Principal-Id`, `X-Plugin-Platform-Role` |
 
 The tenant mounts follow the tenant of the request, on its host or on the
 base host once a tenant is selected. The organization resolves through the

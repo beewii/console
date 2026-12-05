@@ -43,8 +43,9 @@ func TestAdminCreateAccountWithAndWithoutCache(t *testing.T) {
 						},
 					}
 					handler := NewHandler(Options{
-						Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-						Auth:   auth, Tenancy: creator, BaseURL: "http://app.localhost:8080",
+						PlatformAccess: builtinPlatformAccess{},
+						Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+						Auth:           auth, Tenancy: creator, BaseURL: "http://app.localhost:8080",
 						TenantCacheTTL: ttl, TenantConsoleWrites: true, Development: true,
 						Ownership: map[string]string{"member": tt.ownership},
 					})

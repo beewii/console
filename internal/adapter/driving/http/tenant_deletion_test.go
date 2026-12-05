@@ -45,7 +45,7 @@ func (p *deletionPlatform) TenantDeletion(context.Context, platformdomain.Actor,
 }
 
 func newManagedTenantHandler(auth *fakeAuth, tenancy *fakeTenancy, platform platformManager) http.Handler {
-	return NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, Platform: platform, Standalone: true, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour, DeletionRetention: time.Hour,
+	return NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, Platform: platform, Standalone: true, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour, DeletionRetention: time.Hour,
 		Ownership: map[string]string{"tenant": "control_plane", "tenant_domain": "local", "organization": "local", "member": "local", "organization_membership": "local"}})
 }
 

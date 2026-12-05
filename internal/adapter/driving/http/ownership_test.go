@@ -15,7 +15,7 @@ import (
 func TestMixedOwnershipControlsRoutesAndBothViewShapes(t *testing.T) {
 	auth, tenancy := ownerFakes()
 	ownership := map[string]string{"tenant": "control_plane", "tenant_domain": "control_plane", "member": "local", "organization": "control_plane", "organization_membership": "local"}
-	h := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour, Ownership: ownership})
+	h := NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour, Ownership: ownership})
 	for _, fragment := range []bool{false, true} {
 		for _, tc := range []struct {
 			path string
@@ -49,7 +49,7 @@ func TestMixedPlatformOwnershipHidesAndRejectsBootstrap(t *testing.T) {
 	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRole: "admin:platform"}
 	platform := &recordingPlatform{}
 	ownership := map[string]string{"tenant": "local", "tenant_domain": "local", "organization": "local", "member": "control_plane", "organization_membership": "local"}
-	h := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, Platform: platform, Standalone: true, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour, Ownership: ownership})
+	h := NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, Platform: platform, Standalone: true, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour, Ownership: ownership})
 	for _, fragment := range []bool{false, true} {
 		for path, want := range map[string]string{"/platform": "", "/platform/tenants": "", "/platform/tenants/" + httpTenantID: `action="/platform/tenants/` + httpTenantID + `/status"`} {
 			r := httptest.NewRequest("GET", "http://app.localhost:8080"+path, nil)

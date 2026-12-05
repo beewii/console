@@ -111,9 +111,9 @@ templ tenantsMain(state tenantsState) {
 				}
 			</nav>
 		}
-		if state.PlatformAdmin {
+		if state.PlatformHref != "" {
 			<div class="mt-4 border-t pt-4">
-				<a href="/platform" hx-boost="false" class="flex items-center gap-3 rounded-xl border bg-background p-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+				<a href={ templ.SafeURL(state.PlatformHref) } hx-boost="false" class="flex items-center gap-3 rounded-xl border bg-background p-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
 					<span aria-hidden="true" class="bw-tile bg-primary text-primary-foreground">P</span>
 					<span class="flex-1 font-medium">{ t(ctx, "account_menu.platform") }</span>
 				</a>

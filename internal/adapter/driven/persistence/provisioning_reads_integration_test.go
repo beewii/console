@@ -93,7 +93,7 @@ func TestProvisioningReadTimestampsAndCursorKey(t *testing.T) {
 	if err := fixture.owner.QueryRow(`SELECT (SELECT count(*) FROM platform_events)+(SELECT count(*) FROM tenancy_events)`).Scan(&eventsBefore); err != nil {
 		t.Fatal(err)
 	}
-	actor := platformdomain.Actor{PrincipalID: fixture.actor.ID, PlatformRole: fixture.actor.PlatformRole}
+	actor := platformdomain.Actor{PrincipalID: fixture.actor.ID, Permissions: platformdomain.Permissions()}
 	if err := fixture.store.SetTenantStatus(ctx, actor, tenantID, platformdomain.StatusActive); err != nil {
 		t.Fatal(err)
 	}

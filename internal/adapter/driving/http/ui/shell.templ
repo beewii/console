@@ -137,9 +137,13 @@ templ PlatformLayout(p PlatformShell) {
 						{ t(ctx, "nav.group.operate") }
 					}
 					@sidebar.Menu() {
-						@navItem("/platform", t(ctx, "nav.operations"), icon.Inbox, p.Section == "operations", p.Attention)
-						@navItem("/platform/tenants", t(ctx, "nav.tenants"), icon.Boxes, p.Section == "tenants", 0)
-						@navItem("/platform/applications", t(ctx, "nav.applications"), icon.Server, p.Section == "applications", 0)
+						if p.Can.Tenants {
+							@navItem("/platform", t(ctx, "nav.operations"), icon.Inbox, p.Section == "operations", p.Attention)
+							@navItem("/platform/tenants", t(ctx, "nav.tenants"), icon.Boxes, p.Section == "tenants", 0)
+						}
+						if p.Can.Applications {
+							@navItem("/platform/applications", t(ctx, "nav.applications"), icon.Server, p.Section == "applications", 0)
+						}
 						if p.Plugins {
 							@navItem("/platform/plugins", t(ctx, "nav.plugins"), icon.Puzzle, p.Section == "plugins", 0)
 						}
@@ -159,7 +163,9 @@ templ PlatformLayout(p PlatformShell) {
 				<div role="alert" class="bw-veil-danger flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2.5 text-sm sm:px-8">
 					@icon.TriangleAlert(icon.Props{Size: 16})
 					<p><span class="font-semibold">{ t(ctx, "platform.incident.title", incident.App) }</span> { t(ctx, "platform.incident.detail") } <code class="font-mono text-xs">{ incident.Code }</code></p>
-					<a href={ templ.SafeURL(incident.Href) } class="ml-auto font-medium underline underline-offset-4">{ t(ctx, "platform.incident.view") }</a>
+					if incident.Href != "" {
+						<a href={ templ.SafeURL(incident.Href) } class="ml-auto font-medium underline underline-offset-4">{ t(ctx, "platform.incident.view") }</a>
+					}
 				</div>
 			}
 			@shellHeader(p.Crumbs)
@@ -168,7 +174,7 @@ templ PlatformLayout(p PlatformShell) {
 			</div>
 		}
 	}
-	@searchDialog(platformCommands(ctx, p.Create), "/platform/search")
+	@searchDialog(platformCommands(ctx, p), platformSearchPath(p.Can))
 	@toast.Toaster()
 }
 
@@ -476,7 +482,7 @@ type Command struct {
 templ searchDialog(commands []Command, searchURL string) {
 	@command.Dialog(command.DialogProps{ID: searchDialogID, Title: t(ctx, "search.label"), Description: t(ctx, "search.description")}) {
 		@command.Command(command.Props{Label: t(ctx, "search.label")}) {
-			@command.Input(command.InputProps{Placeholder: t(ctx, "search.placeholder"), Attributes: templ.Attributes{"name": "q", "hx-get": searchURL, "hx-trigger": "input changed delay:250ms", "hx-target": "#console-search-results", "hx-swap": "innerHTML"}})
+			@command.Input(command.InputProps{Placeholder: t(ctx, "search.placeholder"), Attributes: searchAttributes(searchURL)})
 			@command.List() {
 				@command.Empty() {
 					{ t(ctx, "search.empty") }

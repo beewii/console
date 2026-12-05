@@ -220,7 +220,7 @@ func TestPlatformContactActsLogNoAddress(t *testing.T) {
 	var logs bytes.Buffer
 	auth, tenancy := platformFakes()
 	platform := &contactPlatform{}
-	handler := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(&logs, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: platform, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: true, Development: true})
+	handler := NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(&logs, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: platform, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: true, Development: true})
 	base := "http://app.localhost:8080/platform/tenants/" + httpTenantID + "/contacts"
 	for _, test := range []struct {
 		err  error
@@ -263,7 +263,7 @@ func TestContactActsRequireThePlatformRole(t *testing.T) {
 func TestContactsFollowMemberOwnership(t *testing.T) {
 	auth, tenancy := platformFakes()
 	platform := &contactPlatform{}
-	handler := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, Platform: platform, Standalone: true, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour,
+	handler := NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, Platform: platform, Standalone: true, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour,
 		Ownership: map[string]string{"tenant": "local", "tenant_domain": "local", "organization": "local", "member": "control_plane", "organization_membership": "local"}})
 	base := "http://app.localhost:8080/platform/tenants/" + httpTenantID + "/contacts"
 	body := get(t, handler, base, false).Body.String()
@@ -343,7 +343,7 @@ func TestTenantContactsRefuseAMemberAndFollowOwnership(t *testing.T) {
 		t.Fatalf("member status=%d contact=%+v", rec.Code, tenancy.contact)
 	}
 	auth.identity.TenantRole = "owner"
-	handler = NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, Development: true,
+	handler = NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, Development: true,
 		Ownership: map[string]string{"tenant": "local", "tenant_domain": "local", "organization": "local", "member": "control_plane", "organization_membership": "local"}})
 	if rec := request(t, handler, http.MethodPost, url, strings.NewReader("email=a%40example.test&function=privacy"), session()); rec.Code != http.StatusForbidden || tenancy.contact.Email != "" {
 		t.Fatalf("control plane status=%d contact=%+v", rec.Code, tenancy.contact)
@@ -418,7 +418,7 @@ func TestSignInLinksThePrivacyNoticeWhenSet(t *testing.T) {
 	auth, tenancy := defaultFakes()
 	auth.identity = authdomain.Identity{}
 	auth.resolveErr = authdomain.ErrNotFound
-	options := Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, Development: true}
+	options := Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, Development: true}
 	if body := get(t, NewHandler(options), "http://app.localhost:8080/sign-in", false).Body.String(); strings.Contains(body, "Privacy notice") {
 		t.Fatal("privacy notice shown without a URL")
 	}

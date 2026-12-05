@@ -103,20 +103,22 @@ templ applicationMain(state applicationPageState) {
 				</ul>
 			}
 		}
-		@ui.Section("app-tenants-title", t(ctx, "applications.tenants.heading")) {
-			if state.Unread {
-				<p class="text-sm text-muted-foreground">{ t(ctx, "applications.tenants.unavailable") }</p>
-			} else if len(state.Tenants) == 0 {
-				<p class="text-sm text-muted-foreground">{ t(ctx, "applications.tenants.none") }</p>
-			} else {
-				<ul class="divide-y text-sm">
-					for _, entry := range state.Tenants {
-						<li class="flex items-center gap-2 py-2 first:pt-0 last:pb-0">
-							<a href={ templ.SafeURL("/platform/tenants/" + entry.Tenant.ID + "?tab=provisioning") } class="flex-1 truncate hover:underline">{ entry.Tenant.Name }</a>
-							@ui.StatusBadge(appState(entry.Status))
-						</li>
-					}
-				</ul>
+		if state.ShowTenants {
+			@ui.Section("app-tenants-title", t(ctx, "applications.tenants.heading")) {
+				if state.Unread {
+					<p class="text-sm text-muted-foreground">{ t(ctx, "applications.tenants.unavailable") }</p>
+				} else if len(state.Tenants) == 0 {
+					<p class="text-sm text-muted-foreground">{ t(ctx, "applications.tenants.none") }</p>
+				} else {
+					<ul class="divide-y text-sm">
+						for _, entry := range state.Tenants {
+							<li class="flex items-center gap-2 py-2 first:pt-0 last:pb-0">
+								<a href={ templ.SafeURL("/platform/tenants/" + entry.Tenant.ID + "?tab=provisioning") } class="flex-1 truncate hover:underline">{ entry.Tenant.Name }</a>
+								@ui.StatusBadge(appState(entry.Status))
+							</li>
+						}
+					</ul>
+				}
 			}
 		}
 	</div>

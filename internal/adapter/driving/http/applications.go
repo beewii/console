@@ -77,6 +77,9 @@ type applicationPageState struct {
 	State   appsyncdomain.AppState
 	Tenants []applicationTenant
 	Unread  bool
+	// ShowTenants is false for a viewer who may not read tenants: the page
+	// then reads none and leaves their section out.
+	ShowTenants bool
 }
 
 type applicationTenant struct {
@@ -99,16 +102,18 @@ func (h *handler) platformApplication(w http.ResponseWriter, r *http.Request) {
 		h.notFound(w, r)
 		return
 	}
-	rows, unread, err := h.tenantRows(r)
-	if err != nil {
-		h.platformFailure(w, r, "list platform tenants", err)
-		return
-	}
-	state.Unread = unread
-	for _, row := range rows {
-		for _, status := range row.Apps {
-			if status.AppID == state.State.App.ID {
-				state.Tenants = append(state.Tenants, applicationTenant{Tenant: row.Tenant, Status: status})
+	if state.ShowTenants = h.platformCan(r, platformdomain.PermissionTenantsRead); state.ShowTenants {
+		rows, unread, err := h.tenantRows(r)
+		if err != nil {
+			h.platformFailure(w, r, "list platform tenants", err)
+			return
+		}
+		state.Unread = unread
+		for _, row := range rows {
+			for _, status := range row.Apps {
+				if status.AppID == state.State.App.ID {
+					state.Tenants = append(state.Tenants, applicationTenant{Tenant: row.Tenant, Status: status})
+				}
 			}
 		}
 	}

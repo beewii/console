@@ -253,7 +253,7 @@ func TestJournalLocalFactsPermissionsRetentionAndRollback(t *testing.T) {
 	provision := journalPool(t, f, "console_provisioner")
 	app := journalPool(t, f, "console_app")
 	ctx := t.Context()
-	created, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: "admin:platform", RequestID: journalActor.RequestID}, platformdomain.CreateTenant{Slug: "local", Name: "Local", Domain: "local.example.test", OwnerEmail: "local@example.test"})
+	created, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, Permissions: platformdomain.Permissions(), RequestID: journalActor.RequestID}, platformdomain.CreateTenant{Slug: "local", Name: "Local", Domain: "local.example.test", OwnerEmail: "local@example.test"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -364,7 +364,7 @@ func (h *handler) tenants(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
-	state := tenantsState{Tenants: accesses, PlatformAdmin: identity.PlatformRole == "admin:platform" && h.standalone, Plugins: h.principalPluginNavigation(r)}
+	state := tenantsState{Tenants: accesses, PlatformHref: h.platformLanding(r), Plugins: h.principalPluginNavigation(r)}
 	h.renderPageOrFragment(w, r, http.StatusOK, tenantsPage(state), tenantsMain(state))
 }
 

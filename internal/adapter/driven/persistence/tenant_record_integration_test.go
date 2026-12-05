@@ -24,7 +24,7 @@ type recordFixture struct {
 func newRecordFixture(t *testing.T) recordFixture {
 	t.Helper()
 	f := newPlatformStoreFixture(t)
-	return recordFixture{f, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole}}
+	return recordFixture{f, platformdomain.Actor{PrincipalID: f.actor.ID, Permissions: platformdomain.Permissions()}}
 }
 
 func (f recordFixture) tenant(t *testing.T, slug, ownerEmail string) (tenantID, userID string) {

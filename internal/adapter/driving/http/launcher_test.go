@@ -21,7 +21,7 @@ func launcherHandler(t *testing.T, tenantRole string, directory applicationDirec
 	auth, tenancy := defaultFakes()
 	auth.identity.TenantRole = tenantRole
 	tenancy.organizations = []tenantdomain.Organization{tenancy.resolveOrganization}
-	options := Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Development: true}
+	options := Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Development: true}
 	if directory != nil {
 		options.Applications = directory
 	}
@@ -82,7 +82,7 @@ func TestHomeIsTheLauncherOnTheBaseHost(t *testing.T) {
 		{TenantID: httpTenantID, TenantSlug: "demo", TenantName: "Demo"},
 	}
 	tenancy.organizations = []tenantdomain.Organization{tenancy.resolveOrganization}
-	options := Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Development: true, Applications: fakeDirectory{launches: sampleLaunches, launchArgs: &args}}
+	options := Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Development: true, Applications: fakeDirectory{launches: sampleLaunches, launchArgs: &args}}
 	handler := NewHandler(options)
 
 	rec := request(t, handler, http.MethodGet, "http://app.localhost:8080/", nil, session())

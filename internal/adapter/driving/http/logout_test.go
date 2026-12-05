@@ -50,7 +50,7 @@ func TestBackChannelLogoutHTTP(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			auth := &logoutAuth{err: tt.err}
-			handler := NewHandler(Options{BaseURL: "https://app.example", Auth: auth})
+			handler := NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, BaseURL: "https://app.example", Auth: auth})
 			host := tt.host
 			if host == "" {
 				host = "app.example"
@@ -81,7 +81,7 @@ func TestBackChannelLogoutHTTP(t *testing.T) {
 
 func TestBackChannelLogoutRateLimit(t *testing.T) {
 	auth := &logoutAuth{}
-	handler := NewHandler(Options{BaseURL: "https://app.example", Auth: auth, AuthRateLimitPerClient: 1, AuthRateLimitGlobal: 2})
+	handler := NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, BaseURL: "https://app.example", Auth: auth, AuthRateLimitPerClient: 1, AuthRateLimitGlobal: 2})
 	for i, want := range []int{200, 429} {
 		req := httptest.NewRequest("POST", "https://app.example/oidc/backchannel-logout", strings.NewReader(url.Values{"logout_token": {"signed"}}.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

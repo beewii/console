@@ -29,7 +29,22 @@ type ValidationError struct{ Field, Message string }
 
 func (e *ValidationError) Error() string { return fmt.Sprintf("%s: %s", e.Field, e.Message) }
 
-type Actor struct{ PrincipalID, PlatformRole, RequestID string }
+// Actor is the platform administrator asking, with the platform permissions
+// their roles grant, already closed over the catalog's implications.
+type Actor struct {
+	PrincipalID, RequestID string
+	Permissions            []Permission
+}
+
+// Can reports whether the actor holds permission.
+func (a Actor) Can(permission Permission) bool {
+	for _, held := range a.Permissions {
+		if held == permission {
+			return true
+		}
+	}
+	return false
+}
 
 type Status string
 
@@ -153,8 +168,10 @@ type CreateTenant struct {
 	Contacts                                  []NewContact
 }
 
-func Authorize(actor Actor) error {
-	if actor.PlatformRole != "admin:platform" || !canonicalUUID(actor.PrincipalID) {
+// Authorize refuses an actor without a canonical principal or without
+// permission.
+func Authorize(actor Actor, permission Permission) error {
+	if !canonicalUUID(actor.PrincipalID) || !actor.Can(permission) {
 		return ErrForbidden
 	}
 	return nil

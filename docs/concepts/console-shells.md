@@ -52,8 +52,9 @@ The user shell runs on tenant hosts and calls the tenant a workspace:
 | `/account/access`, `/account` | everyone; the access page with a tenant only, unlinked without one | why each organization and application is open; profile |
 | `/search?q=` | everyone | people the viewer manages, for the Ctrl K dialog |
 
-The administrator shell runs on the base host under `/platform` with the
-`admin:platform` permission in standalone mode: Operations (`/platform`),
+The administrator shell runs on the base host under `/platform` in standalone
+mode. Every page and act asks for one platform permission, resolved from the
+viewer's platform role (see below): Operations (`/platform`),
 Tenants (`/platform/tenants`, with views and search), a tenant page with tabs,
 the record form (`/platform/tenants/{id}/edit`), Create tenant
 (`/platform/tenants/new`), and Applications. Creation goes through server-rendered
@@ -62,6 +63,30 @@ owner and up to three contacts; address; review. Values travel between steps in 
 bodies and nothing is stored before the last one, which writes everything in one
 transaction. Suspending a tenant requires typing its slug, and suspending a domain its
 hostname. Both shells are sidebar layouts collapsible with Ctrl B; Ctrl K opens search.
+
+| Permission | Opens |
+| --- | --- |
+| `tenants.read` | Operations, Tenants, a tenant page with its follow-up, provisioning, domains and activity tabs, tenant search, and the tenants of an application |
+| `tenants.create` | Create tenant and its address check |
+| `tenants.edit` | the record form |
+| `tenants.suspend` | suspend and reactivate a tenant |
+| `tenants.delete` | schedule and cancel a tenant deletion |
+| `domains.manage` | suspend and reactivate a domain |
+| `contacts.read` | the Contacts tab, each read recorded |
+| `contacts.manage` | designate, correct, suspend contacts and resend their access email |
+| `owners.add` | add an owner to a tenant |
+| `applications.read` | Applications and an application page |
+| `plugins.use` | the platform plugin console, platform plugin pages, and the principal pages of platform plugins as `admin:platform` |
+| `team.read`, `team.manage`, `roles.manage` | reserved for the platform team and roles pages |
+
+`admin:platform` holds every permission. `operator:platform` holds all of them
+except `team.read`, `team.manage` and `roles.manage`. Acting implies reading:
+each tenant act implies `tenants.read`, and the contact acts imply
+`contacts.read`. `/platform` lands on the first page the viewer may open:
+Operations, then Applications, then the plugin console; a viewer with none is
+refused. The sidebar, Ctrl K and the tenant
+page hide what the viewer may not open, and a refusal names the permission the
+page needs.
 
 An owner hands a tenant over in two steps. They appoint another owner from that person's
 page, then remove their own role from their own page, which offers this only while

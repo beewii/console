@@ -74,7 +74,7 @@ func takeAddress(ctx context.Context, tx pgx.Tx, survivor, email string, at time
 			return false, err
 		}
 	}
-	// A fold hands survivor assignments: stamp it like any assignment writer.
+	// A fold hands survivor assignments: stamp it like any grant.
 	if _, err := step.Exec(ctx, `UPDATE principals SET email = $2, updated_at = GREATEST($3, statement_timestamp()) WHERE id = $1`, survivor, email, at); err != nil {
 		if isUnique(err) {
 			return true, nil
@@ -111,10 +111,9 @@ func setPlatformGrant(ctx context.Context, tx pgx.Tx, principalID, source, role,
 	if err != nil {
 		return fmt.Errorf("write %s platform grant: %w", source, err)
 	}
-	// A purge already waiting on this principal rechecks its new row version
-	// against an older snapshot that misses the grant: only a fresh updated_at
-	// keeps it from deleting the principal. The database clock, read now,
-	// stays fresh however long the sign-in took.
+	// A grant is activity for the orphan retention, stamped with the
+	// database clock however long the sign-in took. The principal is already
+	// locked, which is what keeps a concurrent purge away from it.
 	if _, err := tx.Exec(ctx, `UPDATE principals SET updated_at = GREATEST($2, statement_timestamp()) WHERE id = $1`, principalID, at); err != nil {
 		return fmt.Errorf("stamp %s platform grant: %w", source, err)
 	}

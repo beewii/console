@@ -217,9 +217,12 @@ An unknown identity creates a principal with no verified email. The member's
 contact email never becomes proof of identity and never merges existing
 principals. A known identity reuses its principal across tenants. First sign-in
 works with an absent, unverified or different email claim. A verified email
-claim may then populate the principal's email; if another principal already
-owns that email, sign-in fails without merging people. Resolve such conflicts
-operationally; provisioning does not rewrite global verified emails.
+claim may then populate the principal's email. If a pending principal (an
+address from `CONSOLE_PLATFORM_ADMIN_EMAILS`, no identity, no account) holds
+that email, it is folded into the signing-in principal (see
+[Platform roles](#platform-roles)). If any other principal owns it, sign-in
+fails without merging people. Resolve such conflicts operationally;
+provisioning does not rewrite global verified emails.
 
 Each principal has at most one account per tenant, including suspended accounts.
 An existing link to another principal returns `409 identity_conflict`, even if

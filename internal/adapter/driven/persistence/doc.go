@@ -17,11 +17,11 @@
 // as an admin:platform copy for older replicas. fold_pending_principal, owned
 // by the owner and reading accounts past forced row security, merges a
 // pending principal into the identity that now carries its verified address,
-// audited as platform_member.folded. Every writer of an assignment also
-// stamps principals.updated_at with the database clock:
-// delete_orphan_principals rechecks a row it waited for against a snapshot
-// that misses the new assignment, and only a fresh updated_at keeps the
-// principal. A sign-in refused because another principal keeps the address
+// audited as platform_member.folded. Every writer of an assignment locks the
+// principal first and stamps principals.updated_at with the database clock;
+// delete_orphan_principals locks its candidates with SKIP LOCKED and checks
+// them again in a second statement, so a principal granted while the purge
+// runs is never deleted on a stale snapshot. A sign-in refused because another principal keeps the address
 // still commits its idp grant, and a deadlock victim, at sign-in or at
 // startup, is tried again once.
 // Owner-changing mutations first take a transaction-scoped advisory lock keyed

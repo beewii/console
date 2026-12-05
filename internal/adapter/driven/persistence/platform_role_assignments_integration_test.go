@@ -88,6 +88,17 @@ func TestPlatformRoleAssignmentsMigration(t *testing.T) {
 	if _, err := f.owner.Exec(`INSERT INTO platform_role_assignments (principal_id, source, builtin_role, granted_at) VALUES ($1, 'console', 'operator:platform', now())`, memberID); err != nil {
 		t.Fatal(err)
 	}
+	// An administrator by a console grant alone has no legacy role yet.
+	var consoleAdminID string
+	if err := f.owner.QueryRow(`INSERT INTO principals (email) VALUES ('console-admin@example.com') RETURNING id`).Scan(&consoleAdminID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(`INSERT INTO platform_role_assignments (principal_id, source, builtin_role, granted_at) VALUES ($1, 'console', 'admin:platform', now())`, consoleAdminID); err != nil {
+		t.Fatal(err)
+	}
+	if got := legacyRole(t, f, consoleAdminID); got != "" {
+		t.Fatalf("fixture legacy role=%q", got)
+	}
 	if err := migrateTestTo(engine, 30); err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +107,9 @@ func TestPlatformRoleAssignmentsMigration(t *testing.T) {
 	}
 	if got := legacyRole(t, f, memberID); got != "" {
 		t.Fatalf("down: an operator became %q", got)
+	}
+	if got := legacyRole(t, f, consoleAdminID); got != "admin:platform" {
+		t.Fatalf("down: a console administrator became %q", got)
 	}
 	var table *string
 	if err := f.owner.QueryRow(`SELECT to_regclass('public.platform_role_assignments')::text`).Scan(&table); err != nil || table != nil {
@@ -613,15 +627,24 @@ func TestRefusedSignInKeepsTheConfigGrantOfTheStoredAddress(t *testing.T) {
 	}
 }
 
-// A purge that waits on a principal while a sign-in gives it its first
-// operator grant keeps the principal once that sign-in commits.
-func TestOrphanPurgeWaitingOnAFirstGrantKeepsThePrincipal(t *testing.T) {
+// A purge running while a sign-in gives an aged principal its first
+// operator grant skips that principal, whatever its stamp and the cutoff, and
+// still deletes it once nothing holds it.
+func TestOrphanPurgeSkipsAPrincipalBeingGranted(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
 	app := journalPool(t, f, "console_app")
 	var principalID string
 	if err := f.owner.QueryRow(`INSERT INTO principals (email, updated_at) VALUES ('first-grant@example.com', '2020-01-01') RETURNING id`).Scan(&principalID); err != nil {
 		t.Fatal(err)
+	}
+	// A cutoff later than any stamp: only the lock protects the principal.
+	cutoff := time.Now().Add(time.Hour)
+	purge := func() {
+		t.Helper()
+		if _, err := app.Exec(ctx, `SELECT delete_orphan_principals($1)`, cutoff); err != nil {
+			t.Fatal(err)
+		}
 	}
 	tx, err := app.Begin(ctx)
 	if err != nil {
@@ -631,23 +654,7 @@ func TestOrphanPurgeWaitingOnAFirstGrantKeepsThePrincipal(t *testing.T) {
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM principals WHERE id = $1 FOR UPDATE`, principalID); err != nil {
 		t.Fatal(err)
 	}
-	purged := make(chan error, 1)
-	go func() {
-		_, err := app.Exec(ctx, `SELECT delete_orphan_principals($1)`, time.Now().Add(-time.Hour))
-		purged <- err
-	}()
-	for waiting := 0; waiting == 0; {
-		if err := f.owner.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%delete_orphan_principals%'`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case err := <-purged:
-			t.Fatalf("purge did not wait for the sign-in: %v", err)
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-	// The sign-in clock was read before a long transaction: earlier than the
-	// purge cutoff.
+	purge()
 	now := time.Now().Add(-2 * time.Hour)
 	if err := setPlatformGrant(ctx, tx, principalID, sourceIdP, authdomain.PlatformOperator, principalID, now); err != nil {
 		t.Fatal(err)
@@ -655,13 +662,24 @@ func TestOrphanPurgeWaitingOnAFirstGrantKeepsThePrincipal(t *testing.T) {
 	if _, err := syncPlatformRoles(ctx, tx, principalID, now); err != nil {
 		t.Fatal(err)
 	}
+	// Started after the stamp, before the commit.
+	purge()
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-purged; err != nil {
+	if got := grantsOf(t, f, principalID); got["idp"] != authdomain.PlatformOperator {
+		t.Fatalf("the purge deleted a principal being granted: grants=%v", got)
+	}
+	purge()
+	if got := grantsOf(t, f, principalID); got["idp"] != authdomain.PlatformOperator {
+		t.Fatalf("the purge deleted an assigned principal: grants=%v", got)
+	}
+	if _, err := f.owner.Exec(`DELETE FROM platform_role_assignments WHERE principal_id = $1`, principalID); err != nil {
 		t.Fatal(err)
 	}
-	if got := grantsOf(t, f, principalID); got["idp"] != authdomain.PlatformOperator {
-		t.Fatalf("the purge deleted a principal granted while it waited: grants=%v", got)
+	purge()
+	var left int
+	if err := f.owner.QueryRow(`SELECT count(*) FROM principals WHERE id = $1`, principalID).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("an unassigned aged principal survived: %d %v", left, err)
 	}
 }

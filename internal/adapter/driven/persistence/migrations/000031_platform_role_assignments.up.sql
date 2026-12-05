@@ -25,9 +25,11 @@ GRANT SELECT ON platform_role_assignments TO console_provisioner;
 
 -- A principal holding a platform role is not an orphan, even without an
 -- account. The platform_role guard stays for replicas that still write it.
--- A DELETE waiting on a principal rechecks its new row version with its
--- original snapshot, which misses an assignment committed meanwhile: every
--- assignment writer stamps principals.updated_at so that recheck fails.
+-- Every assignment writer locks the principal first. A single DELETE that
+-- waited on that lock would recheck the new row version against its old
+-- snapshot, which misses the assignment committed meanwhile. So the purge
+-- locks its candidates, skipping any principal a writer holds, and checks
+-- them again in a second statement, whose snapshot is fresh.
 CREATE OR REPLACE FUNCTION delete_orphan_principals(older_than timestamptz)
 RETURNS bigint
 LANGUAGE plpgsql
@@ -35,10 +37,20 @@ SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
 DECLARE
+    candidates uuid[];
     removed bigint;
 BEGIN
+    SELECT coalesce(array_agg(c.id), '{}') INTO candidates FROM (
+        SELECT p.id FROM public.principals p
+        WHERE p.platform_role IS NULL
+          AND p.updated_at < older_than
+          AND NOT EXISTS (SELECT 1 FROM public.users u WHERE u.principal_id = p.id)
+          AND NOT EXISTS (SELECT 1 FROM public.platform_role_assignments a WHERE a.principal_id = p.id)
+        FOR UPDATE OF p SKIP LOCKED
+    ) c;
     DELETE FROM public.principals p
-    WHERE p.platform_role IS NULL
+    WHERE p.id = ANY (candidates)
+      AND p.platform_role IS NULL
       AND p.updated_at < older_than
       AND NOT EXISTS (SELECT 1 FROM public.users u WHERE u.principal_id = p.id)
       AND NOT EXISTS (SELECT 1 FROM public.platform_role_assignments a WHERE a.principal_id = p.id);

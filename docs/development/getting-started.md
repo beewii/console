@@ -16,9 +16,10 @@ the four development database roles, applies migrations, and starts the HTTP
 server, Tailwind watcher, and access-email worker. It deliberately provisions
 no tenant: the first standalone journey uses the platform console. List the
 verified email returned by a local provider in
-`CONSOLE_PLATFORM_ADMIN_EMAILS`, sign in at the base URL, then create the first tenant and owner. Each
-new standalone tenant starts with one active `home` organization named `Home`;
-the first owner receives `tenant:owner` and an active `org:owner` membership.
+`CONSOLE_PLATFORM_ADMIN_EMAILS`, sign in at the base URL, then create the
+first tenant and owner. Each new standalone tenant starts with one active
+`home` organization named `Home`; the first owner receives `tenant:owner`
+and an active `org:owner` membership.
 When the platform administrator uses their own verified email as that owner,
 the account is linked to the current principal immediately and the tenant is
 available from the existing selector without another authentication. This

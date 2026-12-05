@@ -47,9 +47,9 @@ never for a role name (see [Console shells](../concepts/console-shells.md)).
   row, and one that is not listed loses it. A sign-in without a verified
   email, or with one another principal keeps, leaves the row alone, so
   sign-in and startup match the same stored address. At startup, under an
-  advisory lock, `serve` gives every listed address its row, creating a pending principal (an
-  email, no identity, no account) when none exists, and removes the row of
-  every address no longer listed. Every replica must carry the same list:
+  advisory lock, `serve` gives every listed address its row, creating a
+  pending principal (an email, no identity, no account) when none exists, and
+  removes the row of every address no longer listed. Every replica must carry the same list:
   replicas with different lists undo each other at startup.
 - **Console grants** are never written or removed by a sign-in or a startup.
 

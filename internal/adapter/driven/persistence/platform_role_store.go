@@ -110,6 +110,12 @@ func setPlatformGrant(ctx context.Context, tx pgx.Tx, principalID, source, role,
 	if err != nil {
 		return fmt.Errorf("write %s platform grant: %w", source, err)
 	}
+	// A purge already waiting on this principal rechecks its new row version
+	// against an older snapshot that misses the grant: only a fresh updated_at
+	// keeps it from deleting the principal.
+	if _, err := tx.Exec(ctx, `UPDATE principals SET updated_at = $2 WHERE id = $1`, principalID, at); err != nil {
+		return fmt.Errorf("stamp %s platform grant: %w", source, err)
+	}
 	granted, revoked := platformGrantEvents[source][0], platformGrantEvents[source][1]
 	if previous != "" {
 		if err := recordPlatformMemberEvent(ctx, tx, actor, revoked, principalID, at); err != nil {

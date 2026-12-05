@@ -612,3 +612,54 @@ func TestRefusedSignInKeepsTheConfigGrantOfTheStoredAddress(t *testing.T) {
 		t.Fatalf("session roles=%v err=%v", identity.PlatformRoles, err)
 	}
 }
+
+// A purge that waits on a principal while a sign-in gives it its first
+// operator grant keeps the principal once that sign-in commits.
+func TestOrphanPurgeWaitingOnAFirstGrantKeepsThePrincipal(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	app := journalPool(t, f, "console_app")
+	var principalID string
+	if err := f.owner.QueryRow(`INSERT INTO principals (email, updated_at) VALUES ('first-grant@example.com', '2020-01-01') RETURNING id`).Scan(&principalID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := app.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM principals WHERE id = $1 FOR UPDATE`, principalID); err != nil {
+		t.Fatal(err)
+	}
+	purged := make(chan error, 1)
+	go func() {
+		_, err := app.Exec(ctx, `SELECT delete_orphan_principals($1)`, time.Now().Add(-time.Hour))
+		purged <- err
+	}()
+	for waiting := 0; waiting == 0; {
+		if err := f.owner.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%delete_orphan_principals%'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-purged:
+			t.Fatalf("purge did not wait for the sign-in: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	now := time.Now()
+	if err := setPlatformGrant(ctx, tx, principalID, sourceIdP, authdomain.PlatformOperator, principalID, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := syncPlatformRoles(ctx, tx, principalID, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-purged; err != nil {
+		t.Fatal(err)
+	}
+	if got := grantsOf(t, f, principalID); got["idp"] != authdomain.PlatformOperator {
+		t.Fatalf("the purge deleted a principal granted while it waited: grants=%v", got)
+	}
+}

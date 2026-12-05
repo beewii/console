@@ -904,9 +904,12 @@ func checkPlatformAdminEmails(emails []string) []error {
 			errs = append(errs, fmt.Errorf("%s entry %d is empty", variable, i+1))
 		case strings.ContainsFunc(email, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }):
 			errs = append(errs, fmt.Errorf("%s entry %d must not contain spaces or control characters", variable, i+1))
-		// ParseAddress unquotes a quoted local part, so a bare address is one
-		// without a name, brackets or comment rather than one equal to it.
-		case err != nil || parsed.Name != "" || strings.ContainsAny(email, "<>()"):
+		// ParseAddress unquotes a quoted local part, which a provider may
+		// spell otherwise: such addresses cannot be matched reliably.
+		case strings.Contains(email, `"`):
+			errs = append(errs, fmt.Errorf("%s entry %d must not quote its local part", variable, i+1))
+		// A name, brackets, a comment or a group parse to another address.
+		case err != nil || parsed.Name != "" || parsed.Address != email:
 			errs = append(errs, fmt.Errorf("%s entry %d must be a bare email address", variable, i+1))
 		case email != strings.ToLower(email):
 			errs = append(errs, fmt.Errorf("%s entry %d must be lowercase", variable, i+1))

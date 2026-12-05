@@ -17,9 +17,13 @@
 // as an admin:platform copy for older replicas. fold_pending_principal, owned
 // by the owner and reading accounts past forced row security, merges a
 // pending principal into the identity that now carries its verified address,
-// audited as platform_member.folded. A sign-in refused because another
-// principal keeps the address still commits its idp grant, and a deadlock
-// victim, at sign-in or at startup, is tried again once.
+// audited as platform_member.folded. Every writer of an assignment also
+// stamps principals.updated_at with the database clock:
+// delete_orphan_principals rechecks a row it waited for against a snapshot
+// that misses the new assignment, and only a fresh updated_at keeps the
+// principal. A sign-in refused because another principal keeps the address
+// still commits its idp grant, and a deadlock victim, at sign-in or at
+// startup, is tried again once.
 // Owner-changing mutations first take a transaction-scoped advisory lock keyed
 // by tenant or organization, before reading or locking individual owners.
 // Provisioning and console writes share these locks across connections and

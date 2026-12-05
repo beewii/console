@@ -646,7 +646,9 @@ func TestOrphanPurgeWaitingOnAFirstGrantKeepsThePrincipal(t *testing.T) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	now := time.Now()
+	// The sign-in clock was read before a long transaction: earlier than the
+	// purge cutoff.
+	now := time.Now().Add(-2 * time.Hour)
 	if err := setPlatformGrant(ctx, tx, principalID, sourceIdP, authdomain.PlatformOperator, principalID, now); err != nil {
 		t.Fatal(err)
 	}

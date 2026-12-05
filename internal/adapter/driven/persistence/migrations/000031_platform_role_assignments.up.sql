@@ -25,6 +25,9 @@ GRANT SELECT ON platform_role_assignments TO console_provisioner;
 
 -- A principal holding a platform role is not an orphan, even without an
 -- account. The platform_role guard stays for replicas that still write it.
+-- A DELETE waiting on a principal rechecks its new row version with its
+-- original snapshot, which misses an assignment committed meanwhile: every
+-- assignment writer stamps principals.updated_at so that recheck fails.
 CREATE OR REPLACE FUNCTION delete_orphan_principals(older_than timestamptz)
 RETURNS bigint
 LANGUAGE plpgsql

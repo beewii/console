@@ -28,7 +28,7 @@ The process reads only `CONSOLE_*` environment variables and never reads `.env`.
 | `CONSOLE_PLUGINS_SECRET_KEY` | empty (plugin secrets refused), or standard base64 of 32 bytes |
 | `CONSOLE_PLUGIN_<NAME>__<VAR>` | none; passed to plugin `<name>` only, as `<VAR>` (see [Plugins](../development/plugins.md)) |
 | `CONSOLE_AUTH_OIDC_PLATFORM_PERMISSIONS_CLAIM` | `permissions` |
-| `CONSOLE_PLATFORM_ADMIN_EMAILS` | empty; comma-separated lowercase addresses without spaces, at most 320 bytes each, no duplicates, at most 50; the same list on every replica (see [Authentication](../reference/authentication.md#platform-roles)). The removed `CONSOLE_DEV_PLATFORM_ADMIN_EMAIL` fails validation when it carries a value |
+| `CONSOLE_PLATFORM_ADMIN_EMAILS` | empty; comma-separated lowercase bare addresses without spaces or quotes, at most 320 bytes each, no duplicates, at most 50; the same list on every replica (see [Authentication](../reference/authentication.md#platform-roles)). The removed `CONSOLE_DEV_PLATFORM_ADMIN_EMAIL` fails validation when it carries a value |
 | `CONSOLE_AUTH_REQUEST_TTL` | `10m` |
 | `CONSOLE_AUTH_HANDOFF_TTL` | `1m` (maximum one minute) |
 | `CONSOLE_AUTH_DISCOVERY_TIMEOUT` | `10s` |

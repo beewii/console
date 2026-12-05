@@ -241,6 +241,15 @@ func TestConfiguredAdminsAtSignInAndStartup(t *testing.T) {
 	if !again.Equal(granted) || memberEvents(t, f, principal.ID, "platform_member.configured") != 1 {
 		t.Fatalf("an unchanged grant was rewritten: %v then %v", granted, again)
 	}
+	// An unverified address is no information about the list.
+	unverified := claims
+	unverified.EmailVerified = false
+	if _, _, err := f.userStore.ResolvePrincipal(ctx, unverified, authdomain.PlatformSources{IdP: authdomain.PlatformOperator}, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := grantsOf(t, f, principal.ID); got["config"] != authdomain.PlatformAdmin || memberEvents(t, f, principal.ID, "platform_member.unconfigured") != 0 {
+		t.Fatalf("an unverified sign-in changed the config grant: %v", got)
+	}
 	// The address leaves the list: startup drops the grant, the claim stays.
 	if err := f.userStore.SyncConfiguredAdmins(ctx, []string{"other@example.com"}, time.Now()); err != nil {
 		t.Fatal(err)
@@ -383,13 +392,36 @@ func TestFoldPendingPrincipal(t *testing.T) {
 	if err := f.owner.QueryRow(`SELECT granted_by FROM platform_role_assignments WHERE principal_id = $1 AND source = 'console'`, known.ID).Scan(&grantedBy); err != nil || grantedBy != f.actor.ID {
 		t.Fatalf("console grant lost its grantor: %q %v", grantedBy, err)
 	}
+	var foldedBy string
+	if err := f.owner.QueryRow(`SELECT actor_principal_id FROM platform_events WHERE action = 'platform_member.folded' AND subject_id = $1`, pendingID).Scan(&foldedBy); err != nil || foldedBy != known.ID {
+		t.Fatalf("fold audit actor=%q err=%v", foldedBy, err)
+	}
 
-	// An established principal keeps its address.
-	if _, _, err := f.userStore.ResolvePrincipal(ctx, memberClaims("intruder", "intruder@example.com"), authdomain.PlatformSources{IdP: authdomain.PlatformOperator}, true, time.Now()); err != nil {
+	// An established principal keeps its address. The refused sign-in still
+	// commits its provider revocation, which an open session sees, and grants
+	// nothing from the address it could not take.
+	intruder, _, err := f.userStore.ResolvePrincipal(ctx, memberClaims("intruder", "intruder@example.com"), authdomain.PlatformSources{IdP: authdomain.PlatformOperator}, true, time.Now())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.userStore.ResolvePrincipal(ctx, memberClaims("intruder", "new@example.com"), authdomain.PlatformSources{}, true, time.Now()); !errors.Is(err, authdomain.ErrAlreadyExists) {
+	sessions := NewSessionStore(f.store.pool)
+	token := []byte("intruder-session-token-for-fold")
+	now := time.Now()
+	if err := sessions.RotateForHost(ctx, intruder.ID, "app.localhost", "", "oidc", token, nil, now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.userStore.ResolvePrincipal(ctx, memberClaims("intruder", "new@example.com"), authdomain.PlatformSources{Config: true}, true, now); !errors.Is(err, authdomain.ErrAlreadyExists) {
 		t.Fatalf("an established principal was folded: %v", err)
+	}
+	if got := grantsOf(t, f, intruder.ID); len(got) != 0 {
+		t.Fatalf("refused sign-in left grants=%v", got)
+	}
+	if identity, err := sessions.IdentityByHostTokenHash(ctx, "app.localhost", "", token, now); err != nil || len(identity.PlatformRoles) != 0 {
+		t.Fatalf("session kept %v after a refused sign-in (err=%v)", identity.PlatformRoles, err)
+	}
+	var intruderEmail string
+	if err := f.owner.QueryRow(`SELECT email FROM principals WHERE id = $1`, intruder.ID).Scan(&intruderEmail); err != nil || intruderEmail != "intruder@example.com" {
+		t.Fatalf("refused sign-in changed the address to %q (err=%v)", intruderEmail, err)
 	}
 	// Two console grants are a conflict.
 	if err := f.userStore.SyncConfiguredAdmins(ctx, []string{"second@example.com"}, time.Now()); err != nil {

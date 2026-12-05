@@ -617,7 +617,10 @@ func TestPlatformAdminEmails(t *testing.T) {
 		{name: "no at", value: "ada.example.com", err: "entry 1 must be a bare email address"},
 		{name: "empty local part", value: "@example.com", err: "entry 1 must be a bare email address"},
 		{name: "two at", value: "ada@x@example.com", err: "entry 1 must be a bare email address"},
-		{name: "space", value: "ada@example.com, grace@example.org", err: "entry 2 must be a bare email address"},
+		{name: "space", value: "ada@example.com, grace@example.org", err: "entry 2 must not contain spaces or control characters"},
+		{name: "comma only", value: ",", err: "entry 1 is empty"},
+		{name: "doubled comma", value: "ada@example.com,,grace@example.org", err: "entry 2 is empty"},
+		{name: "trailing comma", value: "ada@example.com,", err: "entry 2 is empty"},
 		{name: "duplicate", value: "ada@example.com,grace@example.org,ada@example.com", err: "entry 3 repeats an earlier address"},
 	}
 	for _, test := range tests {

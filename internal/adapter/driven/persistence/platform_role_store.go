@@ -29,43 +29,67 @@ var platformGrantEvents = map[string][2]string{
 
 // lockPrincipalByEmail locks the principal holding a normalized address, or
 // creates it. A concurrent creation of the same address is waited for and
-// reused.
+// reused; a holder that moves away between the two statements is retried.
 func lockPrincipalByEmail(ctx context.Context, tx pgx.Tx, email string, at time.Time) (id string, created bool, err error) {
-	err = tx.QueryRow(ctx, `INSERT INTO principals (email, created_at, updated_at) VALUES ($1, $2, $2) ON CONFLICT (email) DO NOTHING RETURNING id`, email, at).Scan(&id)
-	if err == nil {
-		return id, true, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return "", false, err
-	}
-	err = tx.QueryRow(ctx, `SELECT id FROM principals WHERE email = $1 FOR UPDATE`, email).Scan(&id)
-	return id, false, err
-}
-
-// foldPendingHolder makes way for survivor to take a verified address: a
-// pending principal holding it, with no identity and no account, is folded
-// into survivor. Any other holder keeps it and the sign-in is refused.
-func foldPendingHolder(ctx context.Context, tx pgx.Tx, email, survivor string) error {
-	var holder string
-	err := tx.QueryRow(ctx, `SELECT id FROM principals WHERE email = $1 AND id <> $2 FOR UPDATE`, email, survivor).Scan(&holder)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("query principal holding the address: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `SELECT fold_pending_principal($1, $2)`, holder, survivor); err != nil {
-		if pgCode(err, "P0002") {
-			return domain.ErrAlreadyExists
+	for range 3 {
+		err = tx.QueryRow(ctx, `INSERT INTO principals (email, created_at, updated_at) VALUES ($1, $2, $2) ON CONFLICT (email) DO NOTHING RETURNING id`, email, at).Scan(&id)
+		if err == nil {
+			return id, true, nil
 		}
-		return fmt.Errorf("fold pending principal: %w", err)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return "", false, err
+		}
+		err = tx.QueryRow(ctx, `SELECT id FROM principals WHERE email = $1 FOR UPDATE`, email).Scan(&id)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return id, false, err
+		}
 	}
-	return nil
+	return "", false, fmt.Errorf("principal address keeps moving: %w", err)
 }
 
-// setPlatformGrant makes the row of one source carry role, or removes it when
+// takeAddress gives survivor a verified address. A pending principal holding
+// it, with no identity and no account, is folded into survivor first, and
+// the fold is audited as platform_member.folded, subject the pending
+// principal and actor the survivor. Any other holder keeps the address and
+// takeAddress reports a conflict, leaving the transaction usable.
+func takeAddress(ctx context.Context, tx pgx.Tx, survivor, email string, at time.Time) (conflict bool, err error) {
+	step, err := tx.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("begin address change: %w", err)
+	}
+	defer func() { _ = step.Rollback(ctx) }()
+	var holder string
+	err = step.QueryRow(ctx, `SELECT id FROM principals WHERE email = $1 AND id <> $2 FOR UPDATE`, email, survivor).Scan(&holder)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("query principal holding the address: %w", err)
+	}
+	if holder != "" {
+		if _, err := step.Exec(ctx, `SELECT fold_pending_principal($1, $2)`, holder, survivor); err != nil {
+			if pgCode(err, "P0002") {
+				return true, nil
+			}
+			return false, fmt.Errorf("fold pending principal: %w", err)
+		}
+		if err := recordPlatformMemberEvent(ctx, step, survivor, "platform_member.folded", holder, at); err != nil {
+			return false, err
+		}
+	}
+	if _, err := step.Exec(ctx, `UPDATE principals SET email = $2, updated_at = $3 WHERE id = $1`, survivor, email, at); err != nil {
+		if isUnique(err) {
+			return true, nil
+		}
+		return false, fmt.Errorf("update principal email: %w", err)
+	}
+	if err := step.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit address change: %w", err)
+	}
+	return false, nil
+}
+
+// setPlatformGrant makes the config or idp row carry role, or removes it when
 // role is empty, and audits a real change only, so granted_at stays the time
-// of the grant. actor is empty when nobody signed in.
+// of the grant. It never writes a grantor: console grants have their own
+// writer. actor is empty when nobody signed in.
 func setPlatformGrant(ctx context.Context, tx pgx.Tx, principalID, source, role, actor string, at time.Time) error {
 	var previous string
 	err := tx.QueryRow(ctx, `SELECT builtin_role FROM platform_role_assignments WHERE principal_id = $1 AND source = $2 FOR UPDATE`, principalID, source).Scan(&previous)
@@ -132,6 +156,16 @@ const platformRolesColumn = `ARRAY(SELECT DISTINCT a.builtin_role FROM platform_
 // grant. The server runs it at startup; an advisory lock serializes replicas,
 // which must carry the same list.
 func (s *UserStore) SyncConfiguredAdmins(ctx context.Context, emails []string, at time.Time) error {
+	// A sign-in folding a pending principal locks rows in another order;
+	// PostgreSQL aborts one side of such a cycle, and startup tries again.
+	err := s.syncConfiguredAdmins(ctx, emails, at)
+	if pgCode(err, "40P01") {
+		err = s.syncConfiguredAdmins(ctx, emails, at)
+	}
+	return err
+}
+
+func (s *UserStore) syncConfiguredAdmins(ctx context.Context, emails []string, at time.Time) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin configured admins synchronization: %w", err)

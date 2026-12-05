@@ -61,30 +61,40 @@ func (s *UserStore) ResolvePrincipal(ctx context.Context, claims domain.Claims, 
 		return domain.Principal{}, nil, fmt.Errorf("query global external identity: %w", err)
 	}
 
+	// The address is held by another principal that cannot be folded: the
+	// sign-in is refused, but its revocations still commit.
+	conflict := false
 	if verified && email != principal.Email {
-		if err := foldPendingHolder(ctx, tx, email, principal.ID); err != nil {
+		if conflict, err = takeAddress(ctx, tx, principal.ID, email, at); err != nil {
 			return domain.Principal{}, nil, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE principals SET email = $2, updated_at = $3 WHERE id = $1`, principal.ID, email, at); err != nil {
-			if isUnique(err) {
-				return domain.Principal{}, nil, domain.ErrAlreadyExists
-			}
-			return domain.Principal{}, nil, fmt.Errorf("update principal email: %w", err)
+		if !conflict {
+			principal.Email = email
 		}
-		principal.Email = email
 	}
-	configRole := ""
-	if sources.Config {
-		configRole = domain.PlatformAdmin
-	}
-	if err := setPlatformGrant(ctx, tx, principal.ID, sourceConfig, configRole, principal.ID, at); err != nil {
-		return domain.Principal{}, nil, err
+	// The configured list is matched against a verified address only, the one
+	// the principal now holds: an unverified claim, or one whose address
+	// another principal keeps, leaves a config grant alone and only removes it.
+	if verified && (!conflict || !sources.Config) {
+		configRole := ""
+		if sources.Config {
+			configRole = domain.PlatformAdmin
+		}
+		if err := setPlatformGrant(ctx, tx, principal.ID, sourceConfig, configRole, principal.ID, at); err != nil {
+			return domain.Principal{}, nil, err
+		}
 	}
 	if err := setPlatformGrant(ctx, tx, principal.ID, sourceIdP, sources.IdP, principal.ID, at); err != nil {
 		return domain.Principal{}, nil, err
 	}
 	if principal.PlatformRoles, err = syncPlatformRoles(ctx, tx, principal.ID, at); err != nil {
 		return domain.Principal{}, nil, err
+	}
+	if conflict {
+		if err := tx.Commit(ctx); err != nil {
+			return domain.Principal{}, nil, fmt.Errorf("commit principal role synchronization: %w", err)
+		}
+		return domain.Principal{}, nil, domain.ErrAlreadyExists
 	}
 	if verified {
 		if _, err := tx.Exec(ctx, `SELECT attach_principal_accounts($1, $2)`, principal.ID, email); err != nil {

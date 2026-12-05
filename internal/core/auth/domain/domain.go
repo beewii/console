@@ -60,7 +60,8 @@ const (
 // PlatformSources are what a sign-in knows about a principal's platform
 // roles: whether its verified address is in CONSOLE_PLATFORM_ADMIN_EMAILS,
 // which grants admin:platform, and the role the provider claim asserts, or
-// none. A sign-in rewrites these two sources and never a console grant.
+// none. A sign-in rewrites these two sources and never a console grant;
+// without a verified address it leaves the config grant alone.
 type PlatformSources struct {
 	Config bool
 	IdP    string

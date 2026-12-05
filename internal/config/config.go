@@ -304,7 +304,11 @@ func Load() (Config, error) {
 		cfg.Applications = append(cfg.Applications, app)
 	}
 	cfg.PluginEnv, cfg.pluginEnvErrors = pluginEnv(os.Environ())
-	cfg.PlatformAdminEmails = slices.DeleteFunc(cfg.PlatformAdminEmails, func(email string) bool { return email == "" })
+	// Only an empty variable is an empty list: an empty entry is an error,
+	// reported at its position.
+	if len(cfg.PlatformAdminEmails) == 1 && cfg.PlatformAdminEmails[0] == "" {
+		cfg.PlatformAdminEmails = nil
+	}
 	cfg.removedDevPlatformAdminEmail = os.Getenv(Prefix+"DEV_PLATFORM_ADMIN_EMAIL") != ""
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -894,9 +898,12 @@ func checkPlatformAdminEmails(emails []string) []error {
 	seen := make(map[string]bool, len(emails))
 	for i, email := range emails {
 		local, domain, found := strings.Cut(email, "@")
-		malformed := !found || local == "" || domain == "" || strings.Contains(domain, "@") || strings.ContainsFunc(email, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
 		switch {
-		case malformed:
+		case email == "":
+			errs = append(errs, fmt.Errorf("%s entry %d is empty", variable, i+1))
+		case strings.ContainsFunc(email, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }):
+			errs = append(errs, fmt.Errorf("%s entry %d must not contain spaces or control characters", variable, i+1))
+		case !found || local == "" || domain == "" || strings.Contains(domain, "@"):
 			errs = append(errs, fmt.Errorf("%s entry %d must be a bare email address", variable, i+1))
 		case email != strings.ToLower(email):
 			errs = append(errs, fmt.Errorf("%s entry %d must be lowercase", variable, i+1))

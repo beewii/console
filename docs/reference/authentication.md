@@ -44,7 +44,8 @@ never for a role name (see [Console shells](../concepts/console-shells.md)).
   `operator:platform` are interpreted; with both, `admin:platform` wins. Each
   sign-in rewrites the `idp` row, and an absent claim removes it.
 - **Configuration.** A sign-in whose verified email is listed gets the `config`
-  row, and one that is not listed loses it. At startup, under an advisory lock,
+  row, and one that is not listed loses it. A sign-in without a verified email
+  leaves the row alone, so sign-in and startup match the same stored address. At startup, under an advisory lock,
   `serve` gives every listed address its row, creating a pending principal (an
   email, no identity, no account) when none exists, and removes the row of
   every address no longer listed. Every replica must carry the same list:
@@ -55,8 +56,12 @@ A pending principal is linked by the first sign-in that returns its address
 verified, and keeps its ID; an unverified address links nothing. When a known
 identity returns, verified, an address held by a pending principal, the
 pending principal is folded into it: its grants move over and it is deleted.
-The fold refuses, and the sign-in fails, when the holder has an identity or an
-account in any status, or when both hold a console grant.
+The fold is audited as `platform_member.folded`, with the pending principal as
+subject and the surviving one as actor. It refuses, and the sign-in fails,
+when the holder has an identity or an account in any status, or when both hold
+a console grant; that refused sign-in still commits the identity provider
+grant and the removal of a `config` grant, but grants none from an address it
+could not take.
 
 A sign-in refused for want of an account still commits the synchronization,
 so a revocation is never undone by the refusal. Every session reads the
@@ -64,6 +69,8 @@ current assignments on each request, so a revocation also affects existing
 sessions. Each change of a `config` or `idp` row is audited in
 `platform_events` as `platform_member.configured`, `.unconfigured`,
 `.idp_granted` or `.idp_revoked`, with the principal ID and no email.
+An empty entry in `CONSOLE_PLATFORM_ADMIN_EMAILS`, such as a lone comma, fails
+validation instead of emptying the list.
 
 `principals.platform_role` remains, until it is dropped, as a copy for
 replicas that predate the assignments: `admin:platform` when any source grants

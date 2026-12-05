@@ -71,7 +71,7 @@ The [documentation index](docs/README.md) lists every page.
 
 ## Built with
 
-Go, PostgreSQL 18, Cobra, templ, HTMX, Tailwind CSS and
+Go, PostgreSQL 17 or later, Cobra, templ, HTMX, Tailwind CSS and
 [shadcn-templ](https://github.com/axadrn/shadcn-templ).
 
 ## Contributing

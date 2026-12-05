@@ -20,8 +20,10 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  # POSTGRES_TEST_IMAGE runs the integration suite on another server version; CI also
+  # runs it on PostgreSQL 17, the oldest supported version.
   postgres-test:
-    image: postgres:18.4-alpine3.24@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+    image: ${POSTGRES_TEST_IMAGE:-postgres:18.4-alpine3.24@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15}
     profiles: ["test"]
     environment:
       POSTGRES_DB: console
@@ -43,7 +45,7 @@ services:
   # stand in for: row security never applies to one. Readiness asks over TCP, which
   # only the final server answers, once the init scripts have run.
   postgres-test-restricted:
-    image: postgres:18.4-alpine3.24@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+    image: ${POSTGRES_TEST_IMAGE:-postgres:18.4-alpine3.24@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15}
     profiles: ["test"]
     environment:
       POSTGRES_DB: console

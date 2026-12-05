@@ -17,6 +17,17 @@ Prefer a forward fix to a rollback once production writes happened.
 `console migrate down` reverts one migration at a time, and some down
 migrations discard data: the pages that describe a feature say which.
 
+## Platform roles by source
+
+Migration 000031 copies every `admin:platform` principal as an identity
+provider grant and replaces `CONSOLE_DEV_PLATFORM_ADMIN_EMAIL`, which now fails
+validation when it carries a value, with `CONSOLE_PLATFORM_ADMIN_EMAILS`. Set
+the same list on every replica. Replicas of the previous release still write
+`principals.platform_role` and ignore the assignments: migrate, route sign-in
+callbacks to upgraded replicas only, and grant `operator:platform` only once
+every replica is upgraded. The down migration keeps every administrator as
+`principals.platform_role` and loses the sources and every operator role.
+
 ## Source URL requirement
 
 `CONSOLE_SOURCE_URL` is required outside development. Every command that loads

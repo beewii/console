@@ -59,7 +59,7 @@ func expectOneSourceLink(t *testing.T, body, label string) {
 // Every shell and entry page carries the link in its document and in the
 // fragment a boosted navigation swaps in, since the fragment has no layout.
 func TestSourceLinkInEveryShellAndEntryPage(t *testing.T) {
-	platformAdmin := authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRole: "admin:platform"}
+	platformAdmin := authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRoles: []string{"admin:platform"}}
 	for _, tt := range []struct {
 		name     string
 		url      string

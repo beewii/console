@@ -46,21 +46,21 @@ type platformManager interface {
 	RequeueContactEmail(context.Context, platformdomain.Actor, string, string) error
 }
 
-// platformAccess resolves a stored platform role into the platform
-// permissions it grants, closed over the catalog's implications. An unknown
-// role grants none.
+// platformAccess resolves the platform roles a principal holds into the
+// union of the permissions they grant, closed over the catalog's
+// implications. An unknown role grants none.
 type platformAccess interface {
-	PlatformPermissions(role string) []platformdomain.Permission
+	PlatformPermissions(roles []string) []platformdomain.Permission
 }
 
 // platformPermissions are the platform permissions of the principal asking.
 // Outside local administration, or without a resolver, nobody holds any.
 func (h *handler) platformPermissions(r *http.Request) []platformdomain.Permission {
-	role := identityFromRequest(r).PlatformRole
-	if !h.standalone || h.platformAccess == nil || role == "" {
+	roles := identityFromRequest(r).PlatformRoles
+	if !h.standalone || h.platformAccess == nil || len(roles) == 0 {
 		return nil
 	}
-	return h.platformAccess.PlatformPermissions(role)
+	return h.platformAccess.PlatformPermissions(roles)
 }
 
 // platformCan reports whether the principal asking holds permission.

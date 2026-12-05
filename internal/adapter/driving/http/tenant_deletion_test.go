@@ -234,7 +234,7 @@ func TestTenantDeletionFollowsTenantOwnership(t *testing.T) {
 
 func TestTenantDeletionNeedsThePlatformRole(t *testing.T) {
 	auth, tenancy := platformFakes()
-	auth.identity.PlatformRole = ""
+	auth.identity.PlatformRoles = nil
 	platform := &deletionPlatform{}
 	handler := newStandaloneTestHandler(auth, tenancy, platform)
 	base := "http://app.localhost:8080/platform/tenants/" + httpTenantID

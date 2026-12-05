@@ -17,7 +17,7 @@ func TestPrincipalLogoutRevocationAndReplay(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
 	sessions, handoffs := NewSessionStore(f.store.pool), NewHandoffStore(f.store.pool)
-	other, _, err := f.userStore.ResolvePrincipal(ctx, domain.Claims{Issuer: "https://issuer.example", Subject: "other", Email: "other@example.test", EmailVerified: true}, "admin:platform", true, time.Now())
+	other, _, err := f.userStore.ResolvePrincipal(ctx, domain.Claims{Issuer: "https://issuer.example", Subject: "other", Email: "other@example.test", EmailVerified: true}, domain.PlatformSources{IdP: "admin:platform"}, true, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

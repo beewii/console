@@ -56,7 +56,7 @@ func TestOperatorOffboardsATenantFromTheCommandLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(webhook.Close)
-	principal, _, err := persistence.NewUserStore(consoleApp).ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "platform-admin", Email: "platform@example.test", EmailVerified: true}, "admin:platform", true, time.Now().UTC())
+	principal, _, err := persistence.NewUserStore(consoleApp).ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "platform-admin", Email: "platform@example.test", EmailVerified: true}, authdomain.PlatformSources{IdP: "admin:platform"}, true, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestRetentionWorkerAppliesTheConfiguredRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(consoleApp.Close)
-	principal, _, err := persistence.NewUserStore(consoleApp).ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "platform-admin", Email: "platform@example.test", EmailVerified: true}, "admin:platform", true, time.Now().UTC())
+	principal, _, err := persistence.NewUserStore(consoleApp).ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "platform-admin", Email: "platform@example.test", EmailVerified: true}, authdomain.PlatformSources{IdP: "admin:platform"}, true, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}

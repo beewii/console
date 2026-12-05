@@ -14,9 +14,9 @@ make dev
 `make dev` recreates generated assets, starts PostgreSQL and Mailpit, ensures
 the four development database roles, applies migrations, and starts the HTTP
 server, Tailwind watcher, and access-email worker. It deliberately provisions
-no tenant: the first standalone journey uses the platform console. Set
-`CONSOLE_DEV_PLATFORM_ADMIN_EMAIL` to the verified email returned by a local
-provider, sign in at the base URL, then create the first tenant and owner. Each
+no tenant: the first standalone journey uses the platform console. List the
+verified email returned by a local provider in
+`CONSOLE_PLATFORM_ADMIN_EMAILS`, sign in at the base URL, then create the first tenant and owner. Each
 new standalone tenant starts with one active `home` organization named `Home`;
 the first owner receives `tenant:owner` and an active `org:owner` membership.
 When the platform administrator uses their own verified email as that owner,

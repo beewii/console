@@ -49,7 +49,7 @@ type fakeUsers struct {
 	ensured     domain.User
 }
 
-func (f *fakeUsers) ResolvePrincipal(_ context.Context, claims domain.Claims, _ string, _ bool, _ time.Time) (domain.Principal, []domain.TenantAccess, error) {
+func (f *fakeUsers) ResolvePrincipal(_ context.Context, claims domain.Claims, _ domain.PlatformSources, _ bool, _ time.Time) (domain.Principal, []domain.TenantAccess, error) {
 	user := f.byIdentity
 	if f.identityErr != nil {
 		if !claims.EmailVerified || f.emailErr != nil {
@@ -193,18 +193,18 @@ func validClaims() domain.Claims {
 
 type fakeGlobalUsers struct {
 	*fakeUsers
-	principal         domain.Principal
-	accesses          []domain.TenantAccess
-	role              string
-	allowPlatformOnly bool
+	principal  domain.Principal
+	accesses   []domain.TenantAccess
+	sources    domain.PlatformSources
+	standalone bool
 }
 
-func (f *fakeGlobalUsers) ResolvePrincipal(_ context.Context, _ domain.Claims, role string, allow bool, _ time.Time) (domain.Principal, []domain.TenantAccess, error) {
-	f.role, f.allowPlatformOnly = role, allow
-	if len(f.accesses) == 0 && !allow {
+func (f *fakeGlobalUsers) ResolvePrincipal(_ context.Context, _ domain.Claims, sources domain.PlatformSources, standalone bool, _ time.Time) (domain.Principal, []domain.TenantAccess, error) {
+	f.sources, f.standalone = sources, standalone
+	held := sources.Config || sources.IdP != ""
+	if len(f.accesses) == 0 && (!standalone || !held) {
 		return domain.Principal{}, nil, domain.ErrNotFound
 	}
-	f.principal.PlatformRole = role
 	return f.principal, append([]domain.TenantAccess(nil), f.accesses...), nil
 }
 func (f *fakeGlobalUsers) RecordPrincipalSignIn(context.Context, string, string, string, time.Time) error {
@@ -240,17 +240,72 @@ func TestGlobalCallbackAutoSelectsOneTenantAndSynchronizesPlatformRole(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if handoff.TenantID != testTenant || users.role != "admin:platform" || !users.allowPlatformOnly {
-		t.Fatalf("handoff=%+v role=%q allow=%v", handoff, users.role, users.allowPlatformOnly)
+	if handoff.TenantID != testTenant || users.sources != (domain.PlatformSources{IdP: "admin:platform"}) || !users.standalone {
+		t.Fatalf("handoff=%+v sources=%+v standalone=%v", handoff, users.sources, users.standalone)
 	}
 }
 
-func TestPlatformRoleClaimRevokesWhenAbsent(t *testing.T) {
-	if got := platformRoleForClaims(domain.Claims{PlatformPermissions: []string{"admin:platform"}}); got != "admin:platform" {
-		t.Fatalf("role=%q", got)
+func TestPlatformRoleForClaims(t *testing.T) {
+	tests := []struct {
+		claim []string
+		want  string
+	}{
+		{nil, ""},
+		{[]string{"member", "admin"}, ""},
+		{[]string{"admin:platform"}, "admin:platform"},
+		{[]string{"operator:platform"}, "operator:platform"},
+		{[]string{"operator:platform", "operator:platform"}, "operator:platform"},
+		{[]string{"operator:platform", "admin:platform"}, "admin:platform"},
+		{[]string{"admin:platform", "operator:platform"}, "admin:platform"},
+		{[]string{"Admin:Platform", "owner:platform"}, ""},
 	}
-	if got := platformRoleForClaims(domain.Claims{}); got != "" {
-		t.Fatalf("revoked role=%q", got)
+	for _, test := range tests {
+		if got := platformRoleForClaims(domain.Claims{PlatformPermissions: test.claim}); got != test.want {
+			t.Errorf("claim %q: role=%q, want %q", test.claim, got, test.want)
+		}
+	}
+}
+
+func TestConfiguredAdminSourceNeedsVerifiedListedEmail(t *testing.T) {
+	tests := []struct {
+		name     string
+		email    string
+		verified bool
+		want     bool
+	}{
+		{"listed and verified", "ada@example.com", true, true},
+		{"listed with other case", "Ada@Example.com", true, true},
+		{"listed but unverified", "ada@example.com", false, false},
+		{"not listed", "grace@example.com", true, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			users := &fakeGlobalUsers{fakeUsers: &fakeUsers{}, principal: domain.Principal{ID: "00000000-0000-0000-0000-000000000301"}, accesses: []domain.TenantAccess{{TenantID: testTenant, UserID: testUser}}}
+			sessions := &fakeSessions{}
+			handoffs := &fakeHandoffs{sessions: sessions}
+			claims := validClaims()
+			claims.Email, claims.EmailVerified = test.email, test.verified
+			service, err := New(Dependencies{Users: users, Sessions: sessions, AuthRequests: &fakeRequestStore{}, Handoffs: handoffs, Providers: []driven.IdentityProvider{fakeProvider{claims: claims}}, PlatformAdminEmails: []string{"ada@example.com"}}, time.Hour, 10*time.Minute, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			service.now = func() time.Time { return testNow }
+			start, _, err := service.StartTenantSignIn(context.Background(), "", "app.example.com", "oidc")
+			if err != nil {
+				t.Fatal(err)
+			}
+			redirect, err := service.ContinueSignIn(context.Background(), start)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, _ := url.Parse(redirect.URL)
+			if _, err := service.CompleteProviderSignIn(context.Background(), domain.ProviderCallback{ProviderID: "oidc", State: state.Query().Get("state"), BrowserBinding: redirect.BrowserBinding, Code: "code"}); err != nil {
+				t.Fatal(err)
+			}
+			if users.sources.Config != test.want || users.standalone {
+				t.Fatalf("sources=%+v standalone=%v", users.sources, users.standalone)
+			}
+		})
 	}
 }
 

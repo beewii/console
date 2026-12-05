@@ -9,6 +9,14 @@
 // lifecycle, including retention deletion. Narrow SECURITY DEFINER functions
 // resolve only the active tenant accounts of one principal and never
 // organization data.
+// platform_role_assignments keeps one platform role per principal and source.
+// ResolvePrincipal rewrites the config and idp rows of the signing-in
+// principal; SyncConfiguredAdmins, run by serve before it listens under an
+// advisory lock, the config rows of the configured list. Both audit real
+// changes only as platform_member.* events and keep principals.platform_role
+// as an admin:platform copy for older replicas. fold_pending_principal, owned
+// by the owner and reading accounts past forced row security, merges a
+// pending principal into the identity that now carries its verified address.
 // Owner-changing mutations first take a transaction-scoped advisory lock keyed
 // by tenant or organization, before reading or locking individual owners.
 // Provisioning and console writes share these locks across connections and

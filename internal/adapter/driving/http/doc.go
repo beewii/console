@@ -69,7 +69,7 @@
 //
 // Local administration additionally mounts /platform. Each route is behind
 // requirePlatformPermission with one platform permission, which the
-// Options.PlatformAccess resolver derives from the session's platform role;
+// Options.PlatformAccess resolver derives from the session's platform roles;
 // without a resolver nobody holds any. GET /platform renders Operations to a
 // viewer who may read tenants and redirects anyone else to the first platform
 // page they may open, or refuses. The sidebar, the Ctrl K commands and the

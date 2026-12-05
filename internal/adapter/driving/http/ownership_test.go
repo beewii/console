@@ -46,7 +46,7 @@ func TestMixedOwnershipControlsRoutesAndBothViewShapes(t *testing.T) {
 
 func TestMixedPlatformOwnershipHidesAndRejectsBootstrap(t *testing.T) {
 	auth, tenancy := defaultFakes()
-	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRole: "admin:platform"}
+	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRoles: []string{"admin:platform"}}
 	platform := &recordingPlatform{}
 	ownership := map[string]string{"tenant": "local", "tenant_domain": "local", "organization": "local", "member": "control_plane", "organization_membership": "local"}
 	h := NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, Platform: platform, Standalone: true, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour, Ownership: ownership})

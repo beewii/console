@@ -25,15 +25,49 @@ http://localhost:8080/oidc/google/callback
 
 Generic OIDC scopes default to `openid profile email`. The claim named by
 `CONSOLE_AUTH_OIDC_PLATFORM_PERMISSIONS_CLAIM` must be an array of strings.
-Only the exact value `admin:platform` is interpreted; its absence clears the
-local platform role on the next successful login. The role grants every
-platform permission; pages and acts ask for a permission, never for the role
-name (see [Console shells](../concepts/console-shells.md)). Every session reads the
-current principal row, so that revocation also affects existing sessions.
 
-In development only, a verified provider email equal to
-`CONSOLE_DEV_PLATFORM_ADMIN_EMAIL` receives `admin:platform`. This bridge does
-not create or join a tenant account.
+## Platform roles
+
+A principal holds the platform roles of three sources, kept apart in
+`platform_role_assignments`, at most one row per source:
+
+| Source | Role | Written by |
+|---|---|---|
+| `config` | `admin:platform` | a verified sign-in, and `serve` at startup, from `CONSOLE_PLATFORM_ADMIN_EMAILS` |
+| `idp` | `admin:platform` or `operator:platform` | a sign-in, from the provider claim |
+| `console` | `admin:platform` or `operator:platform` | the platform console only |
+
+The roles are the union of every source. Pages and acts ask for a permission,
+never for a role name (see [Console shells](../concepts/console-shells.md)).
+
+- **Provider claim.** Only the exact values `admin:platform` and
+  `operator:platform` are interpreted; with both, `admin:platform` wins. Each
+  sign-in rewrites the `idp` row, and an absent claim removes it.
+- **Configuration.** A sign-in whose verified email is listed gets the `config`
+  row, and one that is not listed loses it. At startup, under an advisory lock,
+  `serve` gives every listed address its row, creating a pending principal (an
+  email, no identity, no account) when none exists, and removes the row of
+  every address no longer listed. Every replica must carry the same list:
+  replicas with different lists undo each other at startup.
+- **Console grants** are never written or removed by a sign-in or a startup.
+
+A pending principal is linked by the first sign-in that returns its address
+verified, and keeps its ID; an unverified address links nothing. When a known
+identity returns, verified, an address held by a pending principal, the
+pending principal is folded into it: its grants move over and it is deleted.
+The fold refuses, and the sign-in fails, when the holder has an identity or an
+account in any status, or when both hold a console grant.
+
+A sign-in refused for want of an account still commits the synchronization,
+so a revocation is never undone by the refusal. Every session reads the
+current assignments on each request, so a revocation also affects existing
+sessions. Each change of a `config` or `idp` row is audited in
+`platform_events` as `platform_member.configured`, `.unconfigured`,
+`.idp_granted` or `.idp_revoked`, with the principal ID and no email.
+
+`principals.platform_role` remains, until it is dropped, as a copy for
+replicas that predate the assignments: `admin:platform` when any source grants
+it, empty otherwise. An operator reads there as no role.
 
 ## Browser flow
 
@@ -62,8 +96,9 @@ intermediate page.
 
 ## Principals, accounts, and tenant selection
 
-`principals` contains only an ID, optional normalized verified email, optional opaque platform
-role, and timestamps. `external_identities` is unique by `(issuer, subject)`.
+`principals` contains only an ID, optional normalized verified email, the legacy
+platform role copy, and timestamps; its platform roles live in
+`platform_role_assignments`. `external_identities` is unique by `(issuer, subject)`.
 `users` remains the tenant-scoped account. It normally links to a principal
 after a provider returns a verified matching email. During standalone tenant
 creation, a first-owner email matching the authenticated platform principal's
@@ -71,8 +106,8 @@ already verified email is linked immediately in the creation transaction. A
 different invited-owner email remains unlinked until that person authenticates
 with a verified match.
 
-An unknown identity is accepted without a tenant account only when it has
-`admin:platform` in standalone mode. A tenant target from a tenant domain must
+An identity is accepted without a tenant account only in standalone mode,
+while it holds a platform role from any source. A tenant target from a tenant domain must
 match an active linked account. On the base origin, the callback selects an
 active tenant automatically only when there is exactly one. Otherwise the user
 chooses through:

@@ -54,7 +54,7 @@ The user shell runs on tenant hosts and calls the tenant a workspace:
 
 The administrator shell runs on the base host under `/platform` in standalone
 mode. Every page and act asks for one platform permission, resolved from the
-viewer's platform role (see below): Operations (`/platform`),
+viewer's platform roles (see below): Operations (`/platform`),
 Tenants (`/platform/tenants`, with views and search), a tenant page with tabs,
 the record form (`/platform/tenants/{id}/edit`), Create tenant
 (`/platform/tenants/new`), and Applications. Creation goes through server-rendered

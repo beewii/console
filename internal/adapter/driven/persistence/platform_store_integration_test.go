@@ -70,9 +70,14 @@ func newPlatformStoreFixture(t *testing.T) platformStoreFixture {
 		Subject:       "platform-admin",
 		Email:         "platform@example.com",
 		EmailVerified: true,
-	}, "admin:platform", true, time.Now().UTC())
+	}, authdomain.PlatformSources{IdP: "admin:platform"}, true, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("resolve platform actor: %v", err)
+	}
+	// The actor's grant is audited and takes a change sequence number: drop
+	// both so every test starts from an empty journal.
+	if _, err := owner.Exec(`DELETE FROM platform_events; ALTER SEQUENCE change_event_sequence RESTART`); err != nil {
+		t.Fatalf("reset journal: %v", err)
 	}
 	return platformStoreFixture{
 		databaseURL: databaseURL,
@@ -294,7 +299,7 @@ func TestPlatformStoreCreateTenantBootstrapsHomeOrganization(t *testing.T) {
 		Subject:       "initial-owner",
 		Email:         "owner@example.com",
 		EmailVerified: true,
-	}, "", false, time.Now().UTC())
+	}, authdomain.PlatformSources{}, false, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("link initial owner principal: %v", err)
 	}

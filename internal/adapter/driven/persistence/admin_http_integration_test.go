@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ func TestAdminHTTPCreatesTenantAndAccountWithCache(t *testing.T) {
 	auth, err := authservice.New(authservice.Dependencies{
 		Users: fixture.userStore, Sessions: sessions,
 		AuthRequests: NewAuthRequestStore(pool), Handoffs: NewHandoffStore(pool),
-		Standalone: true, Development: true,
+		Standalone: true,
 	}, time.Hour, 10*time.Minute, time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -165,8 +166,8 @@ func TestAdminHTTPCreatesTenantAndAccountWithCache(t *testing.T) {
 // adminPlatformAccess grants admin:platform the whole platform catalog.
 type adminPlatformAccess struct{}
 
-func (adminPlatformAccess) PlatformPermissions(role string) []platformdomain.Permission {
-	if role == platformdomain.RoleAdmin {
+func (adminPlatformAccess) PlatformPermissions(roles []string) []platformdomain.Permission {
+	if slices.Contains(roles, platformdomain.RoleAdmin) {
 		return platformdomain.Permissions()
 	}
 	return nil

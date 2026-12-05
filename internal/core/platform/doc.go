@@ -1,7 +1,7 @@
 // Package platform owns standalone tenant lifecycle and its global audit trail.
 // Every service method asks Authorize for one named Permission of the
-// catalog in domain: the actor carries the permissions its platform role
-// resolves to, and no method compares a role name. admin:platform holds the
+// catalog in domain: the actor carries the permissions its platform roles
+// resolve to, and no method compares a role name. admin:platform holds the
 // whole catalog; operator:platform holds an explicit list without the team
 // and role permissions, so a new permission reaches the operator only when it
 // is added to that list. Platform authorization never grants tenant or

@@ -49,8 +49,14 @@ outbox or logs, and the email carries no token. Delivery is retried at most
 `CONSOLE_WORKER_MAX_ATTEMPTS` times. Sent and permanently failed rows are
 deleted after `CONSOLE_ACCESS_EMAIL_RETENTION` (30 days by default).
 
-Principals are retained while they are linked to a tenant account or hold the
-platform role. Once neither condition remains, the worker deletes them after
+Principals are retained while they are linked to a tenant account or hold a
+platform role from any source. A pending principal, created at startup for an
+address of `CONSOLE_PLATFORM_ADMIN_EMAILS` nobody has signed in with yet, stores
+that address only; once the address leaves the list, nothing else keeps it.
+`platform_role_assignments` stores the principal, the source, the role, the
+granting principal and the grant time, never an email, and the
+`platform_member.*` audit rows carry the principal ID only. Once no condition
+remains, the worker deletes them after
 `CONSOLE_ORPHAN_PRINCIPAL_RETENTION` (30 days by default), cascading identity,
 session, and handoff data. Platform audit rows keep no email and make their
 actor nullable when that deletion occurs. The worker's history maintenance runs the

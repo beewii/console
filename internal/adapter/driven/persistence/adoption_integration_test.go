@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/beewii/console/internal/adapter/driven/persistence/migrations"
 	auth "github.com/beewii/console/internal/core/auth/domain"
@@ -121,6 +122,9 @@ func TestAdoptionExportAndLeafDeletion(t *testing.T) {
 	}
 	if err := DetachWebhooks(ctx, pool); err == nil {
 		t.Fatal("provisioner performed owner-only cleanup")
+	}
+	if err := f.userStore.RecordPrincipalSignIn(ctx, f.actor.ID, "https://issuer.example", "platform-admin", time.Now()); err != nil {
+		t.Fatal(err)
 	}
 	if err := DetachWebhooks(ctx, owner); err != nil {
 		t.Fatal(err)

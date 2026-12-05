@@ -28,7 +28,13 @@ const staffPrincipal = "00000000-0000-0000-0000-000000000305"
 // catalog's implications, so a test opens one permission at a time.
 type roleAccess map[string][]platformdomain.Permission
 
-func (a roleAccess) PlatformPermissions(role string) []platformdomain.Permission { return a[role] }
+func (a roleAccess) PlatformPermissions(roles []string) []platformdomain.Permission {
+	var permissions []platformdomain.Permission
+	for _, role := range roles {
+		permissions = append(permissions, a[role]...)
+	}
+	return permissions
+}
 
 func newStaffHandler(auth *fakeAuth, tenancy *fakeTenancy, access platformAccess, plugins PluginHost) http.Handler {
 	return NewHandler(Options{PlatformAccess: access, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: fakePlatform{}, Plugins: plugins, PluginGrants: defaultGrants(), BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: true, PlatformPlugins: true, Development: true, DeletionRetention: 720 * time.Hour})
@@ -36,7 +42,7 @@ func newStaffHandler(auth *fakeAuth, tenancy *fakeTenancy, access platformAccess
 
 func staffFakes(role string) (*fakeAuth, *fakeTenancy) {
 	auth, tenancy := defaultFakes()
-	auth.identity = authdomain.Identity{PrincipalID: staffPrincipal, Email: "staff@example.com", PlatformRole: role}
+	auth.identity = authdomain.Identity{PrincipalID: staffPrincipal, Email: "staff@example.com", PlatformRoles: []string{role}}
 	return auth, tenancy
 }
 
@@ -151,7 +157,7 @@ func TestEveryPlatformRouteAsksForItsPermission(t *testing.T) {
 			if upstream.count() != before {
 				t.Errorf("%s: a refused request reached the plugin", pattern)
 			}
-			auth.identity.PlatformRole = "with"
+			auth.identity.PlatformRoles = []string{"with"}
 			response = request()
 			if response.Code != route.status || !strings.HasPrefix(response.Header().Get("Location"), route.location) {
 				t.Errorf("%s fragment=%v with %s: status %d location %q, want %d %q", pattern, fragment, route.permission, response.Code, response.Header().Get("Location"), route.status, route.location)
@@ -214,7 +220,7 @@ func TestPlatformHomeLandsOnTheFirstOpenPage(t *testing.T) {
 	if body := serve(handler, platformRequest(http.MethodGet, "/tenants", nil, false)).Body.String(); !strings.Contains(body, `href="/platform/applications"`) {
 		t.Fatalf("tenant choice does not link the applications page:\n%s", body)
 	}
-	auth.identity.PlatformRole = "none"
+	auth.identity.PlatformRoles = []string{"none"}
 	if body := serve(handler, platformRequest(http.MethodGet, "/tenants", nil, false)).Body.String(); strings.Contains(body, `href="/platform`) {
 		t.Fatal("tenant choice links the platform to a principal without a platform page")
 	}
@@ -241,7 +247,7 @@ func TestPlatformChromeFollowsPermissions(t *testing.T) {
 				t.Errorf("admin fragment=%v: no %s", fragment, act)
 			}
 		}
-		auth.identity.PlatformRole = "reader"
+		auth.identity.PlatformRoles = []string{"reader"}
 		response := serve(handler, platformRequest(http.MethodGet, tenantPage, nil, fragment))
 		if response.Code != http.StatusOK {
 			t.Fatalf("reader fragment=%v: status %d", fragment, response.Code)
@@ -287,7 +293,7 @@ func TestPlatformPluginsFollowPluginsUse(t *testing.T) {
 			withoutPlugins = append(withoutPlugins, permission)
 		}
 	}
-	options.PlatformAccess = roleAccess{platformdomain.RoleOperator: builtinPlatformAccess{}.PlatformPermissions(platformdomain.RoleOperator), "no-plugins": withoutPlugins}
+	options.PlatformAccess = roleAccess{platformdomain.RoleOperator: builtinPlatformAccess{}.PlatformPermissions([]string{platformdomain.RoleOperator}), "no-plugins": withoutPlugins}
 	handler := NewHandler(options)
 	// An operator holds plugins.use: plugins see the platform administrator,
 	// their only platform role.
@@ -299,7 +305,7 @@ func TestPlatformPluginsFollowPluginsUse(t *testing.T) {
 			t.Fatalf("operator %s: platform role %q", path, got)
 		}
 	}
-	auth.identity.PlatformRole = "no-plugins"
+	auth.identity.PlatformRoles = []string{"no-plugins"}
 	before := upstream.count()
 	for _, fragment := range []bool{false, true} {
 		for _, path := range []string{"/platform/plugins", "/platform/plugins/billing/", "/me/plugins/billing/account/operators"} {
@@ -320,10 +326,10 @@ func TestPlatformPluginNavigationFollowsPluginsUse(t *testing.T) {
 	auth, tenancy := staffFakes(platformdomain.RoleOperator)
 	grants := &fakePluginGrants{grants: map[string][]string{"admin:platform": {"site.manage"}}}
 	options := pluginHandlerOptions(auth, tenancy, navigationPlugins(upstream.port(t)), grants, true)
-	options.PlatformAccess = roleAccess{platformdomain.RoleOperator: builtinPlatformAccess{}.PlatformPermissions(platformdomain.RoleOperator), "no-plugins": {platformdomain.PermissionTenantsRead}}
+	options.PlatformAccess = roleAccess{platformdomain.RoleOperator: builtinPlatformAccess{}.PlatformPermissions([]string{platformdomain.RoleOperator}), "no-plugins": {platformdomain.PermissionTenantsRead}}
 	handler := NewHandler(options)
 	for role, want := range map[string]bool{platformdomain.RoleOperator: true, "no-plugins": false} {
-		auth.identity.PlatformRole = role
+		auth.identity.PlatformRoles = []string{role}
 		body := serve(handler, platformRequest(http.MethodGet, "/platform/tenants", nil, false)).Body.String()
 		if got := strings.Contains(body, `href="/platform/plugins/site/"`); got != want {
 			t.Errorf("%s: plugin entry %v, want %v", role, got, want)

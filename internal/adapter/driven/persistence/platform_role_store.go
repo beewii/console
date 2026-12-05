@@ -1,0 +1,182 @@
+package persistence
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/beewii/console/internal/core/auth/domain"
+)
+
+// The sources of platform_role_assignments. A sign-in writes the config and
+// idp rows, SyncConfiguredAdmins the config rows; the console rows belong to
+// the team page.
+const (
+	sourceConfig = "config"
+	sourceIdP    = "idp"
+)
+
+// The platform_member.* actions stay out of the publish_platform_event
+// trigger list: they are audit only, and the change feed knows no such
+// subject.
+var platformGrantEvents = map[string][2]string{
+	sourceConfig: {"platform_member.configured", "platform_member.unconfigured"},
+	sourceIdP:    {"platform_member.idp_granted", "platform_member.idp_revoked"},
+}
+
+// lockPrincipalByEmail locks the principal holding a normalized address, or
+// creates it. A concurrent creation of the same address is waited for and
+// reused.
+func lockPrincipalByEmail(ctx context.Context, tx pgx.Tx, email string, at time.Time) (id string, created bool, err error) {
+	err = tx.QueryRow(ctx, `INSERT INTO principals (email, created_at, updated_at) VALUES ($1, $2, $2) ON CONFLICT (email) DO NOTHING RETURNING id`, email, at).Scan(&id)
+	if err == nil {
+		return id, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", false, err
+	}
+	err = tx.QueryRow(ctx, `SELECT id FROM principals WHERE email = $1 FOR UPDATE`, email).Scan(&id)
+	return id, false, err
+}
+
+// foldPendingHolder makes way for survivor to take a verified address: a
+// pending principal holding it, with no identity and no account, is folded
+// into survivor. Any other holder keeps it and the sign-in is refused.
+func foldPendingHolder(ctx context.Context, tx pgx.Tx, email, survivor string) error {
+	var holder string
+	err := tx.QueryRow(ctx, `SELECT id FROM principals WHERE email = $1 AND id <> $2 FOR UPDATE`, email, survivor).Scan(&holder)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("query principal holding the address: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT fold_pending_principal($1, $2)`, holder, survivor); err != nil {
+		if pgCode(err, "P0002") {
+			return domain.ErrAlreadyExists
+		}
+		return fmt.Errorf("fold pending principal: %w", err)
+	}
+	return nil
+}
+
+// setPlatformGrant makes the row of one source carry role, or removes it when
+// role is empty, and audits a real change only, so granted_at stays the time
+// of the grant. actor is empty when nobody signed in.
+func setPlatformGrant(ctx context.Context, tx pgx.Tx, principalID, source, role, actor string, at time.Time) error {
+	var previous string
+	err := tx.QueryRow(ctx, `SELECT builtin_role FROM platform_role_assignments WHERE principal_id = $1 AND source = $2 FOR UPDATE`, principalID, source).Scan(&previous)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("query %s platform grant: %w", source, err)
+	}
+	if previous == role {
+		return nil
+	}
+	if role == "" {
+		_, err = tx.Exec(ctx, `DELETE FROM platform_role_assignments WHERE principal_id = $1 AND source = $2`, principalID, source)
+	} else {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO platform_role_assignments (principal_id, source, builtin_role, granted_at) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (principal_id, source) DO UPDATE SET builtin_role = EXCLUDED.builtin_role, granted_by = NULL, granted_at = EXCLUDED.granted_at`,
+			principalID, source, role, at)
+	}
+	if err != nil {
+		return fmt.Errorf("write %s platform grant: %w", source, err)
+	}
+	granted, revoked := platformGrantEvents[source][0], platformGrantEvents[source][1]
+	if previous != "" {
+		if err := recordPlatformMemberEvent(ctx, tx, actor, revoked, principalID, at); err != nil {
+			return err
+		}
+	}
+	if role != "" {
+		return recordPlatformMemberEvent(ctx, tx, actor, granted, principalID, at)
+	}
+	return nil
+}
+
+func recordPlatformMemberEvent(ctx context.Context, tx pgx.Tx, actor, action, principalID string, at time.Time) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO platform_events (actor_principal_id, action, subject_type, subject_id, occurred_at) VALUES (NULLIF($1, '')::uuid, $2, 'platform_member', $3, $4)`, actor, action, principalID, at); err != nil {
+		return fmt.Errorf("record %s: %w", action, err)
+	}
+	return nil
+}
+
+// syncPlatformRoles returns the distinct roles of every source and keeps
+// principals.platform_role, read by replicas that predate the assignments,
+// as admin:platform when a source grants it and NULL otherwise. An operator
+// is never copied as an administrator.
+func syncPlatformRoles(ctx context.Context, tx pgx.Tx, principalID string, at time.Time) ([]string, error) {
+	var roles []string
+	if err := tx.QueryRow(ctx, `SELECT `+platformRolesColumn+` FROM principals p WHERE p.id = $1`, principalID).Scan(&roles); err != nil {
+		return nil, fmt.Errorf("query platform roles: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE principals SET platform_role = new.role, updated_at = CASE WHEN platform_role IS DISTINCT FROM new.role THEN $2 ELSE updated_at END
+		FROM (SELECT CASE WHEN EXISTS (SELECT 1 FROM platform_role_assignments WHERE principal_id = $1 AND builtin_role = 'admin:platform') THEN 'admin:platform' END AS role) new
+		WHERE id = $1`, principalID, at); err != nil {
+		return nil, fmt.Errorf("synchronize legacy platform role: %w", err)
+	}
+	return roles, nil
+}
+
+// platformRolesColumn selects the sorted, distinct roles of principal p.
+const platformRolesColumn = `ARRAY(SELECT DISTINCT a.builtin_role FROM platform_role_assignments a WHERE a.principal_id = p.id ORDER BY 1)`
+
+// SyncConfiguredAdmins makes the config grants match CONSOLE_PLATFORM_ADMIN_EMAILS:
+// a listed address without a principal gets a pending one, which its first
+// verified sign-in links, and an address no longer listed loses its config
+// grant. The server runs it at startup; an advisory lock serializes replicas,
+// which must carry the same list.
+func (s *UserStore) SyncConfiguredAdmins(ctx context.Context, emails []string, at time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin configured admins synchronization: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('platform-config-admins', 0))`); err != nil {
+		return fmt.Errorf("lock configured admins: %w", err)
+	}
+	listed := make([]string, 0, len(emails))
+	for _, email := range emails {
+		listed = append(listed, domain.NormalizeEmail(email))
+	}
+	for _, email := range listed {
+		id, _, err := lockPrincipalByEmail(ctx, tx, email, at)
+		if err != nil {
+			return fmt.Errorf("resolve configured admin: %w", err)
+		}
+		if err := setPlatformGrant(ctx, tx, id, sourceConfig, domain.PlatformAdmin, "", at); err != nil {
+			return err
+		}
+		if _, err := syncPlatformRoles(ctx, tx, id, at); err != nil {
+			return err
+		}
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT p.id FROM principals p JOIN platform_role_assignments a ON a.principal_id = p.id AND a.source = 'config'
+		WHERE p.email IS NULL OR NOT p.email = ANY($1)
+		ORDER BY p.id FOR UPDATE OF p`, listed)
+	if err != nil {
+		return fmt.Errorf("query unconfigured admins: %w", err)
+	}
+	removed, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("read unconfigured admins: %w", err)
+	}
+	for _, id := range removed {
+		if err := setPlatformGrant(ctx, tx, id, sourceConfig, "", "", at); err != nil {
+			return err
+		}
+		if _, err := syncPlatformRoles(ctx, tx, id, at); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit configured admins synchronization: %w", err)
+	}
+	return nil
+}

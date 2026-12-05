@@ -169,7 +169,7 @@ func TestLocaleSwitchIsOfferedEverywhere(t *testing.T) {
 	tenancy.organizations = []tenantdomain.Organization{tenancy.resolveOrganization}
 	handler := newTestHandler(auth, tenancy, true)
 	platformAuth, platformTenancy := defaultFakes()
-	platformAuth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRole: "admin:platform"}
+	platformAuth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRoles: []string{"admin:platform"}}
 	platform := newStandaloneTestHandler(platformAuth, platformTenancy, fakePlatform{})
 	for _, tc := range []struct {
 		handler http.Handler

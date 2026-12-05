@@ -73,7 +73,7 @@ func TestProvisioningReadTimestampsAndCursorKey(t *testing.T) {
 		}
 	}
 	// Attachment and repeated sign-ins must preserve the account validator.
-	principal, _, err := fixture.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "etag-subject", Email: account.Email, EmailVerified: true}, "", false, time.Now())
+	principal, _, err := fixture.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "etag-subject", Email: account.Email, EmailVerified: true}, authdomain.PlatformSources{}, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestProvisioningReadTimestampsAndCursorKey(t *testing.T) {
 		}
 		assertStable()
 	}
-	if _, _, err := fixture.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "etag-subject", Email: account.Email, EmailVerified: true}, "", false, time.Now()); err != nil {
+	if _, _, err := fixture.userStore.ResolvePrincipal(ctx, authdomain.Claims{Issuer: "https://issuer.example", Subject: "etag-subject", Email: account.Email, EmailVerified: true}, authdomain.PlatformSources{}, false, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	assertStable()

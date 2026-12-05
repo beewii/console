@@ -403,7 +403,7 @@ func (f *fakeTenancy) SetOwnLocale(_ context.Context, actor tenantdomain.Actor, 
 // access engine and its implications, as the composition root does.
 type builtinPlatformAccess struct{}
 
-func (builtinPlatformAccess) PlatformPermissions(role string) []platformdomain.Permission {
+func (builtinPlatformAccess) PlatformPermissions(roles []string) []platformdomain.Permission {
 	catalog := access.Catalog{Scope: "platform", Implications: map[string][]string{}}
 	for _, permission := range platformdomain.Permissions() {
 		catalog.Permissions = append(catalog.Permissions, string(permission))
@@ -421,7 +421,7 @@ func (builtinPlatformAccess) PlatformPermissions(role string) []platformdomain.P
 		catalog.Roles = append(catalog.Roles, granted)
 	}
 	var permissions []platformdomain.Permission
-	for _, key := range access.Resolve(catalog, []string{role}).Keys() {
+	for _, key := range access.Resolve(catalog, roles).Keys() {
 		permissions = append(permissions, platformdomain.Permission(key))
 	}
 	return permissions
@@ -526,7 +526,7 @@ func TestBaseOriginSharesApplicationRoutesAndPlatformIsModeBound(t *testing.T) {
 	if rec := request(t, managed, http.MethodGet, "http://app.localhost:8080/platform", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("managed platform status=%d", rec.Code)
 	}
-	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRole: "admin:platform"}
+	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRoles: []string{"admin:platform"}}
 	standalone := newStandaloneTestHandler(auth, tenancy, fakePlatform{})
 	if rec := request(t, standalone, http.MethodGet, "http://app.localhost:8080/platform", nil, &http.Cookie{Name: developmentSessionCookieName, Value: "valid"}); rec.Code != http.StatusOK {
 		t.Fatalf("standalone platform status=%d body=%s", rec.Code, rec.Body)
@@ -536,8 +536,8 @@ func TestBaseOriginSharesApplicationRoutesAndPlatformIsModeBound(t *testing.T) {
 func TestPlatformFormDocumentsAndNoJavaScriptFallback(t *testing.T) {
 	auth, tenancy := defaultFakes()
 	auth.identity = authdomain.Identity{
-		PrincipalID:  "00000000-0000-0000-0000-000000000301",
-		PlatformRole: "admin:platform",
+		PrincipalID:   "00000000-0000-0000-0000-000000000301",
+		PlatformRoles: []string{"admin:platform"},
 	}
 	platform := &recordingPlatform{}
 	handler := newStandaloneTestHandler(auth, tenancy, platform)

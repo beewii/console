@@ -584,9 +584,13 @@ func TestCorrectContactRefusals(t *testing.T) {
 	if err := f.store.CorrectContact(ctx, contactsOnly, guarded, guardedOwner, "right@owner-guard.test", ""); !errors.Is(err, platformdomain.ErrForbidden) {
 		t.Fatalf("owner without owners.add: %v", err)
 	}
-	var guardedEmail string
-	if err := f.owner.QueryRow(`SELECT email FROM users WHERE id = $1`, guardedOwner).Scan(&guardedEmail); err != nil || guardedEmail != "wrong@owner-guard.test" {
-		t.Fatalf("email=%q %v", guardedEmail, err)
+	// A name alone moves no access: contacts.manage is enough.
+	if err := f.store.CorrectContact(ctx, contactsOnly, guarded, guardedOwner, "wrong@owner-guard.test", "Right Name"); err != nil {
+		t.Fatalf("owner name without owners.add: %v", err)
+	}
+	var guardedEmail, guardedName string
+	if err := f.owner.QueryRow(`SELECT email, COALESCE(display_name, '') FROM users WHERE id = $1`, guardedOwner).Scan(&guardedEmail, &guardedName); err != nil || guardedEmail != "wrong@owner-guard.test" || guardedName != "Right Name" {
+		t.Fatalf("email=%q name=%q %v", guardedEmail, guardedName, err)
 	}
 	// A person who is not a contact does not exist for this act.
 	tenantID, ownerID := f.tenant(t, "private", "owner@private.test")

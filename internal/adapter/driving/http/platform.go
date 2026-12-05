@@ -220,7 +220,7 @@ func (h *handler) platformOperations(w http.ResponseWriter, r *http.Request) {
 		if readiness != "attention" {
 			continue
 		}
-		state.Signals = append(state.Signals, tenantSignals(ctx, row, h.localResource("member"), can.Contacts)...)
+		state.Signals = append(state.Signals, tenantSignals(ctx, row, h.localResource("member"), can)...)
 	}
 	state.Recent = slices.Clone(rows)
 	slices.SortFunc(state.Recent, func(a, b tenantRow) int { return b.Tenant.CreatedAt.Compare(a.Tenant.CreatedAt) })
@@ -233,26 +233,38 @@ func (h *handler) platformOperations(w http.ResponseWriter, r *http.Request) {
 // tenantSignals explains why a tenant needs attention, one signal per cause. An
 // owner problem leads to the tenant's contacts when the console owns members, and
 // otherwise waits for the control plane. A viewer who may not read contacts is
-// led to the tenant page instead.
-func tenantSignals(ctx context.Context, row tenantRow, membersLocal, contactsReadable bool) []ui.Signal {
+// led to the tenant page instead, and a next step is named only to a viewer
+// who may take it.
+func tenantSignals(ctx context.Context, row tenantRow, membersLocal bool, can ui.PlatformCan) []ui.Signal {
 	href := "/platform/tenants/" + row.Tenant.ID
 	contacts := tenantTabHref(row.Tenant.ID, "contacts")
 	action := t(ctx, "platform.tenant.tab.contacts")
-	if !contactsReadable {
+	if !can.Contacts {
 		contacts, action = href, t(ctx, "platform.signal.open")
+	}
+	// The owner email step names resending and correcting the address, and
+	// correcting an owner's address also needs owners.add.
+	step := func(key string) string {
+		if !can.ManageContacts || !can.AddOwner {
+			return ""
+		}
+		return t(ctx, key)
 	}
 	var signals []ui.Signal
 	switch {
 	case row.Tenant.OwnerState == platformdomain.OwnerMissing:
-		next := "platform.signal.owner_missing.next"
-		if !membersLocal {
-			next = "platform.signal.owner_missing.next_control_plane"
+		var next string
+		switch {
+		case !membersLocal:
+			next = t(ctx, "platform.signal.owner_missing.next_control_plane")
+		case can.AddOwner:
+			next = t(ctx, "platform.signal.owner_missing.next")
 		}
-		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.owner_missing.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.owner_missing.detail"), Next: t(ctx, next), Href: contacts, Action: action})
+		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.owner_missing.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.owner_missing.detail"), Next: next, Href: contacts, Action: action})
 	case row.Tenant.OwnerNeedsAttention() && row.Tenant.OwnerEmailStatus == "failed":
-		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.email_failed.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.email_failed.detail"), Next: t(ctx, "platform.signal.email_failed.next"), Href: contacts, Action: action})
+		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.email_failed.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.email_failed.detail"), Next: step("platform.signal.email_failed.next"), Href: contacts, Action: action})
 	case row.Tenant.OwnerNeedsAttention():
-		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.owner_inactive.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.owner_inactive.detail"), Next: t(ctx, "platform.signal.owner_inactive.next"), Href: contacts, Action: action})
+		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.owner_inactive.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.owner_inactive.detail"), Next: step("platform.signal.owner_inactive.next"), Href: contacts, Action: action})
 	}
 	for _, status := range row.Apps {
 		switch {

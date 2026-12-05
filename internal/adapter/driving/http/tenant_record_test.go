@@ -206,7 +206,7 @@ func TestReadinessAndSignalsFollowTheOwnerState(t *testing.T) {
 			if got := row.Readiness(); got != test.want {
 				t.Fatalf("readiness=%s want=%s", got, test.want)
 			}
-			signals := tenantSignals(ctx, row, true, true)
+			signals := tenantSignals(ctx, row, true, adminCan)
 			if test.signal == "" {
 				if len(signals) != 0 {
 					t.Fatalf("signals=%+v", signals)

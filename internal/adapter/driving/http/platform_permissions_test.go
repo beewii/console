@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 	authdomain "github.com/beewii/console/internal/core/auth/domain"
 	platformdomain "github.com/beewii/console/internal/core/platform/domain"
@@ -366,4 +367,34 @@ type ownerAttentionPlatform struct{ fakePlatform }
 
 func (ownerAttentionPlatform) ListTenants(context.Context, platformdomain.Actor) ([]platformdomain.Tenant, error) {
 	return []platformdomain.Tenant{{ID: httpTenantID, Name: "Demo", Slug: "demo", Status: platformdomain.StatusActive, OwnerState: platformdomain.OwnerMissing}}, nil
+}
+
+// adminCan holds every platform permission, as admin:platform does.
+var adminCan = ui.PlatformCan{Tenants: true, CreateTenant: true, EditTenant: true, SuspendTenant: true, DeleteTenant: true, Domains: true, Contacts: true, ManageContacts: true, AddOwner: true, Applications: true, Plugins: true}
+
+func TestOwnerAddressStaysWithOwnersAdd(t *testing.T) {
+	owner := platformdomain.Contact{UserID: httpUserID, Email: "owner@example.com", Owner: true, Status: platformdomain.StatusActive}
+	access := roleAccess{"contacts": {platformdomain.PermissionTenantsRead, platformdomain.PermissionContactsRead, platformdomain.PermissionContactsManage}, "admin": platformdomain.Permissions()}
+	editable := regexp.MustCompile(`<input[^>]*name="email"[^>]*value="owner@example.com"[^>]*>`)
+	for role, readOnly := range map[string]bool{"contacts": true, "admin": false} {
+		for _, fragment := range []bool{false, true} {
+			auth, tenancy := staffFakes(role)
+			handler := NewHandler(Options{PlatformAccess: access, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: &contactPlatform{contacts: []platformdomain.Contact{owner}}, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: true, Development: true})
+			response := serve(handler, platformRequest(http.MethodGet, "/platform/tenants/"+httpTenantID+"/contacts", nil, fragment))
+			if response.Code != http.StatusOK {
+				t.Fatalf("%s fragment=%v: status %d", role, fragment, response.Code)
+			}
+			body := response.Body.String()
+			if !strings.Contains(body, `/contacts/`+httpUserID+`/address"`) {
+				t.Fatalf("%s fragment=%v: no correction form", role, fragment)
+			}
+			field := editable.FindString(body)
+			if field == "" {
+				t.Fatalf("%s fragment=%v: no address field", role, fragment)
+			}
+			if got := strings.Contains(field, "readonly"); got != readOnly {
+				t.Errorf("%s fragment=%v: address read-only %v, want %v", role, fragment, got, readOnly)
+			}
+		}
+	}
 }

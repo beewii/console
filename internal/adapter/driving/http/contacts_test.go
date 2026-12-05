@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	authdomain "github.com/beewii/console/internal/core/auth/domain"
 	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
@@ -275,15 +276,27 @@ func TestContactsFollowMemberOwnership(t *testing.T) {
 	}
 	ctx := englishContext(t)
 	row := tenantRow{Tenant: platformdomain.Tenant{ID: httpTenantID, Name: "Demo", OwnerState: platformdomain.OwnerMissing}}
-	if signals := tenantSignals(ctx, row, false, true); len(signals) != 1 || !strings.Contains(signals[0].Next, "control plane") {
+	if signals := tenantSignals(ctx, row, false, adminCan); len(signals) != 1 || !strings.Contains(signals[0].Next, "control plane") {
 		t.Fatalf("signals=%+v", signals)
 	}
-	signals := tenantSignals(ctx, row, true, true)
+	signals := tenantSignals(ctx, row, true, adminCan)
 	if len(signals) != 1 || !strings.Contains(signals[0].Next, "add an owner") || !strings.HasSuffix(signals[0].Href, "/contacts") {
 		t.Fatalf("signals=%+v", signals)
 	}
-	// A viewer who may not read contacts is led to the tenant page.
-	if signals := tenantSignals(ctx, row, true, false); len(signals) != 1 || signals[0].Href != "/platform/tenants/"+httpTenantID {
+	// A viewer who may not read contacts is led to the tenant page, and a
+	// viewer who may not add an owner is told no step to take.
+	if signals := tenantSignals(ctx, row, true, ui.PlatformCan{Tenants: true}); len(signals) != 1 || signals[0].Href != "/platform/tenants/"+httpTenantID || signals[0].Next != "" {
+		t.Fatalf("signals=%+v", signals)
+	}
+	if signals := tenantSignals(ctx, row, true, ui.PlatformCan{Tenants: true, Contacts: true, ManageContacts: true}); len(signals) != 1 || !strings.HasSuffix(signals[0].Href, "/contacts") || signals[0].Next != "" {
+		t.Fatalf("signals=%+v", signals)
+	}
+	// The address steps need both contacts.manage and owners.add.
+	failed := tenantRow{Tenant: platformdomain.Tenant{ID: httpTenantID, Name: "Demo", OwnerState: platformdomain.OwnerNeverSignedIn, OwnerEmailStatus: "failed"}}
+	if signals := tenantSignals(ctx, failed, true, adminCan); len(signals) != 1 || signals[0].Next == "" {
+		t.Fatalf("signals=%+v", signals)
+	}
+	if signals := tenantSignals(ctx, failed, true, ui.PlatformCan{Tenants: true, Contacts: true, ManageContacts: true}); len(signals) != 1 || signals[0].Next != "" {
 		t.Fatalf("signals=%+v", signals)
 	}
 }

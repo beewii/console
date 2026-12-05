@@ -235,8 +235,8 @@ func (s *PlatformStore) CorrectContact(ctx context.Context, actor platformdomain
 			return false, platformdomain.ErrRefused
 		}
 		// Moving an owner's access to another address grants owner access:
-		// it needs the permission that adds an owner.
-		if contact.Owner {
+		// it needs the permission that adds an owner. A name alone does not.
+		if contact.Owner && contact.Email != email {
 			if err := platformdomain.Authorize(actor, platformdomain.PermissionOwnersAdd); err != nil {
 				return false, err
 			}

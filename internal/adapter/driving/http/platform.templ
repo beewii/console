@@ -492,11 +492,15 @@ templ tenantContacts(state tenantPageState) {
 												}
 											</div>
 										</form>
-										if canInvite && contact.CanCorrect() && (!contact.Owner || state.Can.AddOwner) {
+										if canInvite && contact.CanCorrect() {
 											<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/contacts/" + contact.UserID + "/address") } hx-boost="false" class="grid gap-2">
 												<label class="grid gap-1">
 													{ t(ctx, "field.email") }
-													@input.Input(input.Props{Type: "email", Name: "email", Value: contact.Email, Required: true, Attributes: templ.Attributes{"maxlength": "320", "autocomplete": "off"}})
+													if contact.Owner && !state.Can.AddOwner {
+														@input.Input(input.Props{Type: "email", Name: "email", Value: contact.Email, Required: true, ReadOnly: true, Attributes: templ.Attributes{"maxlength": "320", "autocomplete": "off"}})
+													} else {
+														@input.Input(input.Props{Type: "email", Name: "email", Value: contact.Email, Required: true, Attributes: templ.Attributes{"maxlength": "320", "autocomplete": "off"}})
+													}
 												</label>
 												<label class="grid gap-1">
 													{ t(ctx, "field.name") }

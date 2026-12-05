@@ -55,6 +55,7 @@ func readContacts(ctx context.Context, tx pgx.Tx, tenantID string) ([]contactRow
 // lockedContact is what an act on a contact decides from.
 type lockedContact struct {
 	Owner, Disabled, SignedIn bool
+	Email                     string
 }
 
 // lockContact locks one contact's account. An account that is not a contact reads
@@ -62,11 +63,11 @@ type lockedContact struct {
 func lockContact(ctx context.Context, tx pgx.Tx, tenantID, userID string) (lockedContact, error) {
 	var contact lockedContact
 	err := tx.QueryRow(ctx, `
-		SELECT u.tenant_role = 'owner', u.disabled_at IS NOT NULL, u.first_login_at IS NOT NULL
+		SELECT u.tenant_role = 'owner', u.disabled_at IS NOT NULL, u.first_login_at IS NOT NULL, u.email
 		FROM users u
 		WHERE u.tenant_id = $1 AND u.id = $2 AND u.deleted_at IS NULL
 		  AND (u.tenant_role = 'owner' OR EXISTS (SELECT 1 FROM tenant_contacts c WHERE c.tenant_id = u.tenant_id AND c.user_id = u.id))
-		FOR UPDATE OF u`, tenantID, userID).Scan(&contact.Owner, &contact.Disabled, &contact.SignedIn)
+		FOR UPDATE OF u`, tenantID, userID).Scan(&contact.Owner, &contact.Disabled, &contact.SignedIn, &contact.Email)
 	return contact, err
 }
 

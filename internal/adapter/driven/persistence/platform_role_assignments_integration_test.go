@@ -577,3 +577,38 @@ func TestSessionReadsAssignmentsOnEveryRequest(t *testing.T) {
 		}
 	}
 }
+
+// A configured administrator whose sign-in is refused, because another
+// principal keeps the address the provider returned, keeps the config grant
+// that startup gives by the stored address: no flip, no audit.
+func TestRefusedSignInKeepsTheConfigGrantOfTheStoredAddress(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	claims := memberClaims("configured", "configured@example.com")
+	configured, _, err := f.userStore.ResolvePrincipal(ctx, claims, authdomain.PlatformSources{Config: true}, true, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := NewSessionStore(f.store.pool)
+	token := []byte("configured-session-token-refused")
+	now := time.Now()
+	if err := sessions.RotateForHost(ctx, configured.ID, "app.localhost", "", "oidc", token, nil, now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	moved := memberClaims("configured", "platform@example.com")
+	if _, _, err := f.userStore.ResolvePrincipal(ctx, moved, authdomain.PlatformSources{}, true, now); !errors.Is(err, authdomain.ErrAlreadyExists) {
+		t.Fatalf("sign-in with an address another principal keeps: %v", err)
+	}
+	if err := f.userStore.SyncConfiguredAdmins(ctx, []string{"configured@example.com"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := grantsOf(t, f, configured.ID); len(got) != 1 || got["config"] != authdomain.PlatformAdmin {
+		t.Fatalf("grants=%v", got)
+	}
+	if memberEvents(t, f, configured.ID, "platform_member.unconfigured") != 0 || memberEvents(t, f, configured.ID, "platform_member.configured") != 1 {
+		t.Fatal("the config grant flipped")
+	}
+	if identity, err := sessions.IdentityByHostTokenHash(ctx, "app.localhost", "", token, now); err != nil || !slices.Equal(identity.PlatformRoles, []string{authdomain.PlatformAdmin}) {
+		t.Fatalf("session roles=%v err=%v", identity.PlatformRoles, err)
+	}
+}

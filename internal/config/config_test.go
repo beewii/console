@@ -617,6 +617,8 @@ func TestPlatformAdminEmails(t *testing.T) {
 		{name: "no at", value: "ada.example.com", err: "entry 1 must be a bare email address"},
 		{name: "empty local part", value: "@example.com", err: "entry 1 must be a bare email address"},
 		{name: "two at", value: "ada@x@example.com", err: "entry 1 must be a bare email address"},
+		{name: "angle brackets", value: "<ada@example.com>", err: "entry 1 must be a bare email address"},
+		{name: "display name", value: "Ada<ada@example.com>", err: "entry 1 must be a bare email address"},
 		{name: "space", value: "ada@example.com, grace@example.org", err: "entry 2 must not contain spaces or control characters"},
 		{name: "comma only", value: ",", err: "entry 1 is empty"},
 		{name: "doubled comma", value: "ada@example.com,,grace@example.org", err: "entry 2 is empty"},

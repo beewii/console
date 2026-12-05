@@ -44,9 +44,10 @@ never for a role name (see [Console shells](../concepts/console-shells.md)).
   `operator:platform` are interpreted; with both, `admin:platform` wins. Each
   sign-in rewrites the `idp` row, and an absent claim removes it.
 - **Configuration.** A sign-in whose verified email is listed gets the `config`
-  row, and one that is not listed loses it. A sign-in without a verified email
-  leaves the row alone, so sign-in and startup match the same stored address. At startup, under an advisory lock,
-  `serve` gives every listed address its row, creating a pending principal (an
+  row, and one that is not listed loses it. A sign-in without a verified
+  email, or with one another principal keeps, leaves the row alone, so
+  sign-in and startup match the same stored address. At startup, under an
+  advisory lock, `serve` gives every listed address its row, creating a pending principal (an
   email, no identity, no account) when none exists, and removes the row of
   every address no longer listed. Every replica must carry the same list:
   replicas with different lists undo each other at startup.
@@ -60,8 +61,7 @@ The fold is audited as `platform_member.folded`, with the pending principal as
 subject and the surviving one as actor. It refuses, and the sign-in fails,
 when the holder has an identity or an account in any status, or when both hold
 a console grant; that refused sign-in still commits the identity provider
-grant and the removal of a `config` grant, but grants none from an address it
-could not take.
+grant and leaves the `config` grant to the address the principal keeps.
 
 A sign-in refused for want of an account still commits the synchronization,
 so a revocation is never undone by the refusal. Every session reads the

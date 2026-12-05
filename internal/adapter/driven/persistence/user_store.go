@@ -24,6 +24,17 @@ func NewUserStore(pool *pgxpool.Pool) *UserStore { return &UserStore{pool: pool}
 var _ driven.PrincipalStore = (*UserStore)(nil)
 
 func (s *UserStore) ResolvePrincipal(ctx context.Context, claims domain.Claims, sources domain.PlatformSources, standalone bool, at time.Time) (domain.Principal, []domain.TenantAccess, error) {
+	// A fold locks the signing-in principal, then the holder; startup locks
+	// principals in list order. PostgreSQL aborts one side of such a cycle,
+	// and the provider code is already spent: try the resolution again once.
+	principal, accesses, err := s.resolvePrincipal(ctx, claims, sources, standalone, at)
+	if pgCode(err, "40P01") {
+		principal, accesses, err = s.resolvePrincipal(ctx, claims, sources, standalone, at)
+	}
+	return principal, accesses, err
+}
+
+func (s *UserStore) resolvePrincipal(ctx context.Context, claims domain.Claims, sources domain.PlatformSources, standalone bool, at time.Time) (domain.Principal, []domain.TenantAccess, error) {
 	email := domain.NormalizeEmail(claims.Email)
 	verified := claims.EmailVerified && email != ""
 	tx, err := s.pool.Begin(ctx)
@@ -72,10 +83,11 @@ func (s *UserStore) ResolvePrincipal(ctx context.Context, claims domain.Claims, 
 			principal.Email = email
 		}
 	}
-	// The configured list is matched against a verified address only, the one
-	// the principal now holds: an unverified claim, or one whose address
-	// another principal keeps, leaves a config grant alone and only removes it.
-	if verified && (!conflict || !sources.Config) {
+	// The configured list is matched against the stored address, as startup
+	// does: only a verified address the principal now holds rewrites the
+	// config grant. An unverified claim, or one whose address another
+	// principal keeps, leaves it alone.
+	if verified && !conflict {
 		configRole := ""
 		if sources.Config {
 			configRole = domain.PlatformAdmin

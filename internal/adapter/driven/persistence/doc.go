@@ -18,7 +18,8 @@
 // by the owner and reading accounts past forced row security, merges a
 // pending principal into the identity that now carries its verified address,
 // audited as platform_member.folded. A sign-in refused because another
-// principal keeps the address still commits its revocations.
+// principal keeps the address still commits its idp grant, and a deadlock
+// victim, at sign-in or at startup, is tried again once.
 // Owner-changing mutations first take a transaction-scoped advisory lock keyed
 // by tenant or organization, before reading or locking individual owners.
 // Provisioning and console writes share these locks across connections and

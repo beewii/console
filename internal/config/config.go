@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"os"
@@ -897,13 +898,13 @@ func checkPlatformAdminEmails(emails []string) []error {
 	}
 	seen := make(map[string]bool, len(emails))
 	for i, email := range emails {
-		local, domain, found := strings.Cut(email, "@")
+		parsed, err := mail.ParseAddress(email)
 		switch {
 		case email == "":
 			errs = append(errs, fmt.Errorf("%s entry %d is empty", variable, i+1))
 		case strings.ContainsFunc(email, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }):
 			errs = append(errs, fmt.Errorf("%s entry %d must not contain spaces or control characters", variable, i+1))
-		case !found || local == "" || domain == "" || strings.Contains(domain, "@"):
+		case err != nil || parsed.Name != "" || parsed.Address != email:
 			errs = append(errs, fmt.Errorf("%s entry %d must be a bare email address", variable, i+1))
 		case email != strings.ToLower(email):
 			errs = append(errs, fmt.Errorf("%s entry %d must be lowercase", variable, i+1))

@@ -74,9 +74,9 @@ hostname. Both shells are sidebar layouts collapsible with Ctrl B; Ctrl K opens 
 | `domains.manage` | suspend and reactivate a domain |
 | `contacts.read` | the Contacts tab, each read recorded |
 | `contacts.manage` | designate, correct, suspend contacts and resend their access email |
-| `owners.add` | add an owner to a tenant |
+| `owners.add` | add an owner to a tenant, and correct the address of an owner who never signed in |
 | `applications.read` | Applications and an application page |
-| `plugins.use` | the platform plugin console, platform plugin pages, and the principal pages of platform plugins as `admin:platform` |
+| `plugins.use` | the platform plugin console and platform plugin pages; on the principal pages of platform plugins, which stay open to any signed-in principal, the `admin:platform` plugin role |
 | `team.read`, `team.manage`, `roles.manage` | reserved for the platform team and roles pages |
 
 `admin:platform` holds every permission. `operator:platform` holds all of them

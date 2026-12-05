@@ -576,6 +576,18 @@ func TestCorrectContactRefusals(t *testing.T) {
 			}
 		})
 	}
+	// Moving an owner's access to another address needs the permission that
+	// adds owners, not only the one that manages contacts.
+	guarded, guardedOwner := f.tenant(t, "owner-guard", "wrong@owner-guard.test")
+	contactsOnly := f.admin
+	contactsOnly.Permissions = []platformdomain.Permission{platformdomain.PermissionContactsRead, platformdomain.PermissionContactsManage}
+	if err := f.store.CorrectContact(ctx, contactsOnly, guarded, guardedOwner, "right@owner-guard.test", ""); !errors.Is(err, platformdomain.ErrForbidden) {
+		t.Fatalf("owner without owners.add: %v", err)
+	}
+	var guardedEmail string
+	if err := f.owner.QueryRow(`SELECT email FROM users WHERE id = $1`, guardedOwner).Scan(&guardedEmail); err != nil || guardedEmail != "wrong@owner-guard.test" {
+		t.Fatalf("email=%q %v", guardedEmail, err)
+	}
 	// A person who is not a contact does not exist for this act.
 	tenantID, ownerID := f.tenant(t, "private", "owner@private.test")
 	member := f.member(t, tenantID, ownerID, "member@private.test")

@@ -103,7 +103,7 @@ func (h *handler) platformShell(r *http.Request, section, title string, crumbs .
 		Collapsed:     sidebarCollapsed(r),
 		WorkspaceHref: "/tenants",
 		Can:           can,
-		Create:        can.CreateTenant && h.localBootstrap(),
+		Create:        h.canCreateTenant(r),
 		Plugins:       can.Plugins && h.platformPluginsConsole,
 		PluginLinks:   h.platformPluginNavigation(r),
 		NoTenant:      identity.TenantID == "",

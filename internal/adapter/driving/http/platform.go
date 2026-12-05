@@ -101,6 +101,12 @@ func (h *handler) platformLanding(r *http.Request) string {
 	return ""
 }
 
+// canCreateTenant reports whether tenant creation is offered: the viewer may
+// create tenants and every bootstrap family is written locally.
+func (h *handler) canCreateTenant(r *http.Request) bool {
+	return h.platformCan(r, platformdomain.PermissionTenantsCreate) && h.localBootstrap()
+}
+
 // platformHome renders the Operations desk to a principal who may read
 // tenants, and sends anyone else to the first platform page they may open.
 func (h *handler) platformHome(w http.ResponseWriter, r *http.Request) {
@@ -176,6 +182,7 @@ func (h *handler) tenantRows(r *http.Request) ([]tenantRow, bool, error) {
 }
 
 type operationsState struct {
+	Can         ui.PlatformCan
 	Create      bool
 	Signals     []ui.Signal
 	Apps        []appsyncdomain.AppState
@@ -193,11 +200,15 @@ func (h *handler) platformOperations(w http.ResponseWriter, r *http.Request) {
 		h.platformFailure(w, r, "list platform tenants", err)
 		return
 	}
-	ctx := r.Context()
-	state := operationsState{Create: h.localBootstrap(), Apps: h.applicationOverview(ctx), Counts: map[string]int{}, Unavailable: unavailable}
+	ctx, can := r.Context(), h.platformCanFor(r)
+	state := operationsState{Can: can, Create: h.canCreateTenant(r), Apps: h.applicationOverview(ctx), Counts: map[string]int{}, Unavailable: unavailable}
 	for _, app := range state.Apps {
 		if app.Status != appsyncdomain.StatusReachable {
-			state.Signals = append(state.Signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.app_down.title", app.App.Name, stateWord(ctx, string(app.Status))), Detail: t(ctx, "platform.signal.app_down.detail", app.Code), Next: t(ctx, "platform.signal.app_down.next"), Href: "/platform/applications/" + url.PathEscape(app.App.ID), Action: t(ctx, "platform.signal.open")})
+			signal := ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.app_down.title", app.App.Name, stateWord(ctx, string(app.Status))), Detail: t(ctx, "platform.signal.app_down.detail", app.Code), Next: t(ctx, "platform.signal.app_down.next")}
+			if can.Applications {
+				signal.Href, signal.Action = "/platform/applications/"+url.PathEscape(app.App.ID), t(ctx, "platform.signal.open")
+			}
+			state.Signals = append(state.Signals, signal)
 		}
 	}
 	for _, row := range rows {
@@ -209,7 +220,7 @@ func (h *handler) platformOperations(w http.ResponseWriter, r *http.Request) {
 		if readiness != "attention" {
 			continue
 		}
-		state.Signals = append(state.Signals, tenantSignals(ctx, row, h.localResource("member"))...)
+		state.Signals = append(state.Signals, tenantSignals(ctx, row, h.localResource("member"), can.Contacts)...)
 	}
 	state.Recent = slices.Clone(rows)
 	slices.SortFunc(state.Recent, func(a, b tenantRow) int { return b.Tenant.CreatedAt.Compare(a.Tenant.CreatedAt) })
@@ -221,11 +232,15 @@ func (h *handler) platformOperations(w http.ResponseWriter, r *http.Request) {
 
 // tenantSignals explains why a tenant needs attention, one signal per cause. An
 // owner problem leads to the tenant's contacts when the console owns members, and
-// otherwise waits for the control plane.
-func tenantSignals(ctx context.Context, row tenantRow, membersLocal bool) []ui.Signal {
+// otherwise waits for the control plane. A viewer who may not read contacts is
+// led to the tenant page instead.
+func tenantSignals(ctx context.Context, row tenantRow, membersLocal, contactsReadable bool) []ui.Signal {
 	href := "/platform/tenants/" + row.Tenant.ID
 	contacts := tenantTabHref(row.Tenant.ID, "contacts")
 	action := t(ctx, "platform.tenant.tab.contacts")
+	if !contactsReadable {
+		contacts, action = href, t(ctx, "platform.signal.open")
+	}
 	var signals []ui.Signal
 	switch {
 	case row.Tenant.OwnerState == platformdomain.OwnerMissing:
@@ -279,7 +294,7 @@ func (h *handler) platformTenants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
-	state := tenantsPageState{View: query.Get("view"), Query: strings.TrimSpace(query.Get("q")), Counts: map[string]int{}, Create: h.localBootstrap(), Unavailable: unavailable, Total: len(rows)}
+	state := tenantsPageState{View: query.Get("view"), Query: strings.TrimSpace(query.Get("q")), Counts: map[string]int{}, Create: h.canCreateTenant(r), Unavailable: unavailable, Total: len(rows)}
 	needle := strings.ToLower(state.Query)
 	var matched []tenantRow
 	for _, row := range rows {

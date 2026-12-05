@@ -61,7 +61,11 @@ templ operationsMain(state operationsState) {
 						for _, app := range state.Apps {
 							<li class="flex items-center gap-2 text-sm">
 								@ui.AppTile(app.App.Name, "size-6 text-[10px]")
-								<a href={ templ.SafeURL("/platform/applications/" + app.App.ID) } class="flex-1 hover:underline">{ app.App.Name }</a>
+								if state.Can.Applications {
+									<a href={ templ.SafeURL("/platform/applications/" + app.App.ID) } class="flex-1 hover:underline">{ app.App.Name }</a>
+								} else {
+									<span class="flex-1">{ app.App.Name }</span>
+								}
 								@ui.StatusBadge(string(app.Status))
 							</li>
 						}
@@ -488,7 +492,7 @@ templ tenantContacts(state tenantPageState) {
 												}
 											</div>
 										</form>
-										if canInvite && contact.CanCorrect() {
+										if canInvite && contact.CanCorrect() && (!contact.Owner || state.Can.AddOwner) {
 											<form method="post" action={ templ.SafeURL("/platform/tenants/" + tenant.ID + "/contacts/" + contact.UserID + "/address") } hx-boost="false" class="grid gap-2">
 												<label class="grid gap-1">
 													{ t(ctx, "field.email") }

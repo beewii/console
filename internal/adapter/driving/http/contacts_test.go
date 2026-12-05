@@ -275,11 +275,15 @@ func TestContactsFollowMemberOwnership(t *testing.T) {
 	}
 	ctx := englishContext(t)
 	row := tenantRow{Tenant: platformdomain.Tenant{ID: httpTenantID, Name: "Demo", OwnerState: platformdomain.OwnerMissing}}
-	if signals := tenantSignals(ctx, row, false); len(signals) != 1 || !strings.Contains(signals[0].Next, "control plane") {
+	if signals := tenantSignals(ctx, row, false, true); len(signals) != 1 || !strings.Contains(signals[0].Next, "control plane") {
 		t.Fatalf("signals=%+v", signals)
 	}
-	signals := tenantSignals(ctx, row, true)
+	signals := tenantSignals(ctx, row, true, true)
 	if len(signals) != 1 || !strings.Contains(signals[0].Next, "add an owner") || !strings.HasSuffix(signals[0].Href, "/contacts") {
+		t.Fatalf("signals=%+v", signals)
+	}
+	// A viewer who may not read contacts is led to the tenant page.
+	if signals := tenantSignals(ctx, row, true, false); len(signals) != 1 || signals[0].Href != "/platform/tenants/"+httpTenantID {
 		t.Fatalf("signals=%+v", signals)
 	}
 }

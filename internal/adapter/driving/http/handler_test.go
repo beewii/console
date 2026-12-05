@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beewii/console/internal/core/access"
 	authdomain "github.com/beewii/console/internal/core/auth/domain"
 	authservice "github.com/beewii/console/internal/core/auth/service"
 	platformdomain "github.com/beewii/console/internal/core/platform/domain"
@@ -398,17 +399,32 @@ func (f *fakeTenancy) SetOwnLocale(_ context.Context, actor tenantdomain.Actor, 
 	return f.localeErr
 }
 
-// builtinPlatformAccess grants the built-in platform roles their permissions,
-// as the composition root does through the access engine.
+// builtinPlatformAccess resolves the built-in platform roles through the
+// access engine and its implications, as the composition root does.
 type builtinPlatformAccess struct{}
 
 func (builtinPlatformAccess) PlatformPermissions(role string) []platformdomain.Permission {
-	for _, builtin := range platformdomain.BuiltinRoles() {
-		if builtin.Name == role {
-			return builtin.Permissions
+	catalog := access.Catalog{Scope: "platform", Implications: map[string][]string{}}
+	for _, permission := range platformdomain.Permissions() {
+		catalog.Permissions = append(catalog.Permissions, string(permission))
+	}
+	for permission, implied := range platformdomain.Implications() {
+		for _, key := range implied {
+			catalog.Implications[string(permission)] = append(catalog.Implications[string(permission)], string(key))
 		}
 	}
-	return nil
+	for _, builtin := range platformdomain.BuiltinRoles() {
+		granted := access.Role{Name: builtin.Name}
+		for _, permission := range builtin.Permissions {
+			granted.Permissions = append(granted.Permissions, string(permission))
+		}
+		catalog.Roles = append(catalog.Roles, granted)
+	}
+	var permissions []platformdomain.Permission
+	for _, key := range access.Resolve(catalog, []string{role}).Keys() {
+		permissions = append(permissions, platformdomain.Permission(key))
+	}
+	return permissions
 }
 
 func newTestHandler(auth *fakeAuth, tenancy *fakeTenancy, development bool) http.Handler {

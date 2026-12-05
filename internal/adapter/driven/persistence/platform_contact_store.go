@@ -234,6 +234,13 @@ func (s *PlatformStore) CorrectContact(ctx context.Context, actor platformdomain
 		if contact.SignedIn || contact.Disabled {
 			return false, platformdomain.ErrRefused
 		}
+		// Moving an owner's access to another address grants owner access:
+		// it needs the permission that adds an owner.
+		if contact.Owner {
+			if err := platformdomain.Authorize(actor, platformdomain.PermissionOwnersAdd); err != nil {
+				return false, err
+			}
+		}
 		changed, err := updateAccountIdentity(ctx, tx, tenantID, userID, displayName, email)
 		if err != nil || !changed {
 			return false, err

@@ -107,6 +107,8 @@ func (s *Service) SetContactFunctions(ctx context.Context, actor domain.Actor, t
 }
 
 // CorrectContact replaces the name and address of a contact who never signed in.
+// For an owner, the store also asks for PermissionOwnersAdd, in the
+// transaction that reads whether the contact is one.
 func (s *Service) CorrectContact(ctx context.Context, actor domain.Actor, tenantID, userID, email, displayName string) error {
 	if err := domain.Authorize(actor, domain.PermissionContactsManage); err != nil {
 		return err

@@ -194,8 +194,10 @@
 // host serves GET /platform/plugins, every plugin with its manifest, and
 // /platform/plugins/{plugin}/, the same proxy for the admin routes of a
 // platform plugin, both behind the plugins.use platform permission. Plugins
-// know one platform role: whoever holds plugins.use reaches them, and the
-// principal pages under /me/plugins/, as admin:platform. A platform page
+// know one platform role, admin:platform, which whoever holds plugins.use
+// carries there. The principal pages under /me/plugins/ stay open to any
+// signed-in principal; holding plugins.use adds that role to the routes a
+// grant opens to it. A platform page
 // carries the principal ID and that role instead of the tenant and user
 // headers.
 //

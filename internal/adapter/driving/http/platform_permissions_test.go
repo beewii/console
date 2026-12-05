@@ -1,10 +1,12 @@
 package httpadapter
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"regexp"
 	"slices"
@@ -37,40 +39,49 @@ func staffFakes(role string) (*fakeAuth, *fakeTenancy) {
 	return auth, tenancy
 }
 
-// platformRoutePermissions names the permission of every /platform route.
-// GET /platform asks for none: it lands on the first page the viewer may open.
-var platformRoutePermissions = map[string]platformdomain.Permission{
-	"GET /platform/search":                                             platformdomain.PermissionTenantsRead,
-	"GET /platform/applications":                                       platformdomain.PermissionApplicationsRead,
-	"GET /platform/applications/{appID}":                               platformdomain.PermissionApplicationsRead,
-	"GET /platform/tenants":                                            platformdomain.PermissionTenantsRead,
-	"GET /platform/tenants/new":                                        platformdomain.PermissionTenantsCreate,
-	"GET /platform/tenants/address":                                    platformdomain.PermissionTenantsCreate,
-	"GET /platform/tenants/{tenantID}":                                 platformdomain.PermissionTenantsRead,
-	"GET /platform/tenants/{tenantID}/provisioning":                    platformdomain.PermissionTenantsRead,
-	"GET /platform/tenants/{tenantID}/edit":                            platformdomain.PermissionTenantsEdit,
-	"POST /platform/tenants":                                           platformdomain.PermissionTenantsCreate,
-	"POST /platform/tenants/new":                                       platformdomain.PermissionTenantsCreate,
-	"POST /platform/tenants/{tenantID}/status":                         platformdomain.PermissionTenantsSuspend,
-	"POST /platform/tenants/{tenantID}/deletion":                       platformdomain.PermissionTenantsDelete,
-	"POST /platform/tenants/{tenantID}/deletion/cancel":                platformdomain.PermissionTenantsDelete,
-	"POST /platform/tenants/{tenantID}/record":                         platformdomain.PermissionTenantsEdit,
-	"POST /platform/tenants/{tenantID}/domains/{hostname}/status":      platformdomain.PermissionDomainsManage,
-	"GET /platform/tenants/{tenantID}/contacts":                        platformdomain.PermissionContactsRead,
-	"POST /platform/tenants/{tenantID}/contacts":                       platformdomain.PermissionContactsManage,
-	"POST /platform/tenants/{tenantID}/contacts/owner":                 platformdomain.PermissionOwnersAdd,
-	"POST /platform/tenants/{tenantID}/contacts/{userID}/functions":    platformdomain.PermissionContactsManage,
-	"POST /platform/tenants/{tenantID}/contacts/{userID}/address":      platformdomain.PermissionContactsManage,
-	"POST /platform/tenants/{tenantID}/contacts/{userID}/status":       platformdomain.PermissionContactsManage,
-	"POST /platform/tenants/{tenantID}/contacts/{userID}/access-email": platformdomain.PermissionContactsManage,
-	"GET /platform/plugins":                                            platformdomain.PermissionPluginsUse,
-	"/platform/plugins/{plugin}/{path...}":                             platformdomain.PermissionPluginsUse,
+// platformRoute is what a /platform route asks for and how it answers a
+// viewer who holds it: the status, and the start of the redirect target.
+type platformRoute struct {
+	permission platformdomain.Permission
+	body       string
+	status     int
+	location   string
 }
 
-var routeRegistration = regexp.MustCompile(`HandleFunc\("((?:GET |POST )?/platform[^"]*)"`)
+// platformRoutes names the permission of every /platform route. GET /platform
+// asks for none: it lands on the first page the viewer may open.
+var platformRoutes = map[string]platformRoute{
+	"GET /platform/search":                                             {permission: platformdomain.PermissionTenantsRead, status: http.StatusOK},
+	"GET /platform/applications":                                       {permission: platformdomain.PermissionApplicationsRead, status: http.StatusOK},
+	"GET /platform/applications/{appID}":                               {permission: platformdomain.PermissionApplicationsRead, status: http.StatusOK},
+	"GET /platform/tenants":                                            {permission: platformdomain.PermissionTenantsRead, status: http.StatusOK},
+	"GET /platform/tenants/new":                                        {permission: platformdomain.PermissionTenantsCreate, status: http.StatusOK},
+	"GET /platform/tenants/address":                                    {permission: platformdomain.PermissionTenantsCreate, status: http.StatusOK},
+	"GET /platform/tenants/{tenantID}":                                 {permission: platformdomain.PermissionTenantsRead, status: http.StatusOK},
+	"GET /platform/tenants/{tenantID}/provisioning":                    {permission: platformdomain.PermissionTenantsRead, status: http.StatusOK},
+	"GET /platform/tenants/{tenantID}/edit":                            {permission: platformdomain.PermissionTenantsEdit, status: http.StatusOK},
+	"POST /platform/tenants":                                           {permission: platformdomain.PermissionTenantsCreate, body: "slug=demo&name=Demo&owner_email=owner@example.com", status: http.StatusSeeOther, location: "/platform/tenants/"},
+	"POST /platform/tenants/new":                                       {permission: platformdomain.PermissionTenantsCreate, body: "step=2&action=back", status: http.StatusOK},
+	"POST /platform/tenants/{tenantID}/status":                         {permission: platformdomain.PermissionTenantsSuspend, body: "status=active", status: http.StatusSeeOther, location: "/platform/tenants/" + httpTenantID},
+	"POST /platform/tenants/{tenantID}/deletion":                       {permission: platformdomain.PermissionTenantsDelete, body: "confirm=demo", status: http.StatusSeeOther, location: "/platform/tenants/" + httpTenantID + "?notice=deletion-scheduled"},
+	"POST /platform/tenants/{tenantID}/deletion/cancel":                {permission: platformdomain.PermissionTenantsDelete, status: http.StatusSeeOther, location: "/platform/tenants/" + httpTenantID + "?notice=deletion-cancelled"},
+	"POST /platform/tenants/{tenantID}/record":                         {permission: platformdomain.PermissionTenantsEdit, body: "name=Demo", status: http.StatusSeeOther, location: "/platform/tenants/" + httpTenantID + "?notice=record-updated"},
+	"POST /platform/tenants/{tenantID}/domains/{hostname}/status":      {permission: platformdomain.PermissionDomainsManage, body: "status=active", status: http.StatusSeeOther, location: "/platform/tenants/" + httpTenantID + "?tab=domains"},
+	"GET /platform/tenants/{tenantID}/contacts":                        {permission: platformdomain.PermissionContactsRead, status: http.StatusOK},
+	"POST /platform/tenants/{tenantID}/contacts":                       {permission: platformdomain.PermissionContactsManage, body: "email=dpo@example.com&function=privacy", status: http.StatusSeeOther, location: "/platform/tenants/" + httpTenantID + "/contacts?notice=contact-added"},
+	"POST /platform/tenants/{tenantID}/contacts/owner":                 {permission: platformdomain.PermissionOwnersAdd, body: "email=owner2@example.com", status: http.StatusSeeOther, location: "/platform/tenants/" + httpTenantID + "/contacts?notice=owner-added"},
+	"POST /platform/tenants/{tenantID}/contacts/{userID}/functions":    {permission: platformdomain.PermissionContactsManage, body: "function=privacy", status: http.StatusSeeOther, location: "/platform/tenants/" + httpTenantID + "/contacts?notice=contact-updated"},
+	"POST /platform/tenants/{tenantID}/contacts/{userID}/address":      {permission: platformdomain.PermissionContactsManage, body: "email=right@example.com", status: http.StatusSeeOther, location: "/platform/tenants/" + httpTenantID + "/contacts?notice=contact-corrected"},
+	"POST /platform/tenants/{tenantID}/contacts/{userID}/status":       {permission: platformdomain.PermissionContactsManage, body: "status=active", status: http.StatusSeeOther, location: "/platform/tenants/" + httpTenantID + "/contacts?notice=contact-status"},
+	"POST /platform/tenants/{tenantID}/contacts/{userID}/access-email": {permission: platformdomain.PermissionContactsManage, status: http.StatusSeeOther, location: "/platform/tenants/" + httpTenantID + "/contacts?notice=contact-email"},
+	"GET /platform/plugins":                                            {permission: platformdomain.PermissionPluginsUse, status: http.StatusOK},
+	"/platform/plugins/{plugin}/{path...}":                             {permission: platformdomain.PermissionPluginsUse, status: http.StatusOK},
+}
+
+var routeRegistration = regexp.MustCompile(`Handle(?:Func)?\("((?:[A-Z]+ )?/platform[^"]*)"`)
 
 // TestEveryPlatformRouteIsClassified fails when a /platform route is
-// registered without an entry in platformRoutePermissions.
+// registered without an entry in platformRoutes.
 func TestEveryPlatformRouteIsClassified(t *testing.T) {
 	source, err := os.ReadFile("handler.go")
 	if err != nil {
@@ -81,11 +92,11 @@ func TestEveryPlatformRouteIsClassified(t *testing.T) {
 		registered = append(registered, match[1])
 	}
 	for _, pattern := range registered {
-		if _, ok := platformRoutePermissions[pattern]; !ok && pattern != "GET /platform" {
-			t.Errorf("route %q names no permission in platformRoutePermissions", pattern)
+		if _, ok := platformRoutes[pattern]; !ok && pattern != "GET /platform" {
+			t.Errorf("route %q names no permission in platformRoutes", pattern)
 		}
 	}
-	for pattern := range platformRoutePermissions {
+	for pattern := range platformRoutes {
 		if !slices.Contains(registered, pattern) {
 			t.Errorf("route %q is not registered", pattern)
 		}
@@ -93,8 +104,11 @@ func TestEveryPlatformRouteIsClassified(t *testing.T) {
 }
 
 func TestEveryPlatformRouteAsksForItsPermission(t *testing.T) {
+	upstream := newPluginUpstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "plugin page") })
+	grants := &fakePluginGrants{grants: map[string][]string{"admin:platform": {"billing.manage", "billing.operate"}}}
+	directory := fakeDirectory{states: []appsyncdomain.AppState{{App: appsyncdomain.App{ID: "app", Name: "App"}, Status: appsyncdomain.StatusReachable}}}
 	replacer := strings.NewReplacer("{tenantID}", httpTenantID, "{appID}", "app", "{hostname}", "demo.localhost", "{userID}", httpUserID, "{plugin}", "billing", "{path...}", "")
-	for pattern, permission := range platformRoutePermissions {
+	for pattern, route := range platformRoutes {
 		method, path, found := strings.Cut(pattern, " ")
 		if !found {
 			method, path = http.MethodGet, pattern
@@ -102,34 +116,44 @@ func TestEveryPlatformRouteAsksForItsPermission(t *testing.T) {
 		path = replacer.Replace(path)
 		var others []platformdomain.Permission
 		for _, held := range platformdomain.Permissions() {
-			if held != permission {
+			if held != route.permission {
 				others = append(others, held)
 			}
 		}
-		access := roleAccess{"without": others, "with": {permission}}
 		for _, fragment := range []bool{false, true} {
 			auth, tenancy := staffFakes("without")
-			handler := newStaffHandler(auth, tenancy, access, &fakePluginHost{})
-			var body io.Reader
-			if method == http.MethodPost {
-				body = strings.NewReader("")
+			options := pluginHandlerOptions(auth, tenancy, principalPlugins(upstream.port(t)), grants, true)
+			options.PlatformAccess, options.Applications, options.DeletionRetention = roleAccess{"without": others, "with": {route.permission}}, directory, 720*time.Hour
+			handler := NewHandler(options)
+			request := func() *httptest.ResponseRecorder {
+				var body io.Reader
+				if method == http.MethodPost {
+					body = strings.NewReader(route.body)
+				}
+				request := platformRequest(method, path, body, fragment)
+				if method == http.MethodPost {
+					request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				}
+				return serve(handler, request)
 			}
-			response := serve(handler, platformRequest(method, path, body, fragment))
+			before := upstream.count()
+			response := request()
 			if response.Code != http.StatusForbidden {
-				t.Errorf("%s fragment=%v without %s: status %d", pattern, fragment, permission, response.Code)
+				t.Errorf("%s fragment=%v without %s: status %d", pattern, fragment, route.permission, response.Code)
 				continue
 			}
 			assertDocumentShape(t, response, fragment)
-			label := sourceMessage(t, "platform.permission."+string(permission))
+			label := sourceMessage(t, "platform.permission."+string(route.permission))
 			if !strings.Contains(response.Body.String(), label) {
 				t.Errorf("%s: the refusal does not name %q", pattern, label)
 			}
-			auth.identity.PlatformRole = "with"
-			if method == http.MethodPost {
-				body = strings.NewReader("")
+			if upstream.count() != before {
+				t.Errorf("%s: a refused request reached the plugin", pattern)
 			}
-			if response := serve(handler, platformRequest(method, path, body, fragment)); response.Code == http.StatusForbidden {
-				t.Errorf("%s fragment=%v with %s: status %d", pattern, fragment, permission, response.Code)
+			auth.identity.PlatformRole = "with"
+			response = request()
+			if response.Code != route.status || !strings.HasPrefix(response.Header().Get("Location"), route.location) {
+				t.Errorf("%s fragment=%v with %s: status %d location %q, want %d %q", pattern, fragment, route.permission, response.Code, response.Header().Get("Location"), route.status, route.location)
 			}
 		}
 	}
@@ -307,4 +331,39 @@ func TestPlatformPluginNavigationFollowsPluginsUse(t *testing.T) {
 			t.Errorf("%s: plugin console %v, want %v", role, got, want)
 		}
 	}
+}
+
+func TestOperationsOffersOnlyWhatTheViewerMayOpen(t *testing.T) {
+	directory := fakeDirectory{states: []appsyncdomain.AppState{{App: appsyncdomain.App{ID: "app", Name: "App"}, Status: appsyncdomain.StatusUnreachable, Code: "timeout"}}}
+	access := roleAccess{"reader": {platformdomain.PermissionTenantsRead}, "admin": platformdomain.Permissions()}
+	owner := ownerAttentionPlatform{}
+	for role, want := range map[string]bool{"admin": true, "reader": false} {
+		for _, fragment := range []bool{false, true} {
+			auth, tenancy := staffFakes(role)
+			handler := NewHandler(Options{PlatformAccess: access, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: owner, Applications: directory, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: true, Development: true})
+			for _, path := range []string{"/platform", "/platform/tenants"} {
+				response := serve(handler, platformRequest(http.MethodGet, path, nil, fragment))
+				if response.Code != http.StatusOK {
+					t.Fatalf("%s %s fragment=%v: status %d", role, path, fragment, response.Code)
+				}
+				body := response.Body.String()
+				links := []string{`href="/platform/tenants/new"`}
+				if path == "/platform" {
+					links = append(links, `href="/platform/applications/app"`, `href="/platform/tenants/`+httpTenantID+`/contacts"`)
+				}
+				for _, link := range links {
+					if got := strings.Contains(body, link); got != want {
+						t.Errorf("%s %s fragment=%v: %s offered %v, want %v", role, path, fragment, link, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// ownerAttentionPlatform lists one tenant whose owner never signed in.
+type ownerAttentionPlatform struct{ fakePlatform }
+
+func (ownerAttentionPlatform) ListTenants(context.Context, platformdomain.Actor) ([]platformdomain.Tenant, error) {
+	return []platformdomain.Tenant{{ID: httpTenantID, Name: "Demo", Slug: "demo", Status: platformdomain.StatusActive, OwnerState: platformdomain.OwnerMissing}}, nil
 }

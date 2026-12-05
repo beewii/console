@@ -22,11 +22,25 @@ migrations discard data: the pages that describe a feature say which.
 Migration 000031 copies every `admin:platform` principal as an identity
 provider grant and replaces `CONSOLE_DEV_PLATFORM_ADMIN_EMAIL`, which now fails
 validation when it carries a value, with `CONSOLE_PLATFORM_ADMIN_EMAILS`. Set
-the same list on every replica. Replicas of the previous release still write
-`principals.platform_role` and ignore the assignments: migrate, route sign-in
-callbacks to upgraded replicas only, and grant `operator:platform` only once
-every replica is upgraded. The down migration keeps every administrator as
-`principals.platform_role` and loses the sources and every operator role.
+the same list on every replica.
+
+A replica of the previous release writes only `principals.platform_role`,
+which upgraded replicas never read. A sign-in it serves after the migration
+can therefore revoke an administrator in that column while the copied grant
+keeps them administrator everywhere else. Upgrade with an explicit cutover:
+
+1. Stop sending sign-in callbacks (`/oidc/callback`, `/oauth/github/callback`,
+   `/oidc/google/callback`) to replicas of the previous release, or stop them,
+   and let in-flight sign-ins finish. Sessions already open keep working.
+2. Apply the migrations.
+3. Start the upgraded replicas and send callbacks to them only. Replace the
+   remaining replicas of the previous release before sending them callbacks
+   again.
+4. Grant `operator:platform` only once every replica is upgraded: a replica
+   of the previous release sees an operator as no role.
+
+The down migration keeps every administrator as `principals.platform_role` and
+loses the sources and every operator role.
 
 ## Source URL requirement
 

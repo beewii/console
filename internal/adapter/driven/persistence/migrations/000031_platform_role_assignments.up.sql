@@ -14,6 +14,8 @@ CREATE TABLE platform_role_assignments (
     PRIMARY KEY (principal_id, source),
     CONSTRAINT platform_role_assignments_config_admin CHECK (source <> 'config' OR builtin_role = 'admin:platform')
 );
+-- Deleting a principal sets the grants it issued to NULL through this index.
+CREATE INDEX platform_role_assignments_granted_by_idx ON platform_role_assignments (granted_by) WHERE granted_by IS NOT NULL;
 
 -- Until now the only source was the identity provider claim.
 INSERT INTO platform_role_assignments (principal_id, source, builtin_role, granted_at)

@@ -640,10 +640,14 @@ func TestOrphanPurgeSkipsAPrincipalBeingGranted(t *testing.T) {
 	}
 	// A cutoff later than any stamp: only the lock protects the principal.
 	cutoff := time.Now().Add(time.Hour)
+	// A purge that blocked would wait on this test's own transaction, which
+	// PostgreSQL cannot see as a deadlock: fail it on a deadline instead.
 	purge := func() {
 		t.Helper()
-		if _, err := app.Exec(ctx, `SELECT delete_orphan_principals($1)`, cutoff); err != nil {
-			t.Fatal(err)
+		deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if _, err := app.Exec(deadline, `SELECT delete_orphan_principals($1)`, cutoff); err != nil {
+			t.Fatalf("purge: %v", err)
 		}
 	}
 	tx, err := app.Begin(ctx)

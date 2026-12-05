@@ -21,9 +21,9 @@
 // principal first and stamps principals.updated_at with the database clock;
 // delete_orphan_principals locks its candidates with SKIP LOCKED and checks
 // them again in a second statement, so a principal granted while the purge
-// runs is never deleted on a stale snapshot. A sign-in refused because another principal keeps the address
-// still commits its idp grant, and a deadlock victim, at sign-in or at
-// startup, is tried again once.
+// runs is never deleted on a stale snapshot. A sign-in refused because
+// another principal keeps the address still commits its idp grant, and a
+// deadlock victim, at sign-in or at startup, is tried again once.
 // Owner-changing mutations first take a transaction-scoped advisory lock keyed
 // by tenant or organization, before reading or locking individual owners.
 // Provisioning and console writes share these locks across connections and

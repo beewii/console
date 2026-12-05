@@ -12,7 +12,7 @@ import (
 func TestAccountLocaleIsWrittenAuditedAndPublishedOnce(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
-	created, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole},
+	created, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, Permissions: platformdomain.Permissions()},
 		platformdomain.CreateTenant{Slug: "acme", Name: "Acme", Domain: "acme.console.test", OwnerEmail: "owner@acme.test"})
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +86,7 @@ func TestAccountLocaleIsWrittenAuditedAndPublishedOnce(t *testing.T) {
 func TestMemberETagsAreKeptPerApplicationAndMember(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
-	created, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole},
+	created, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, Permissions: platformdomain.Permissions()},
 		platformdomain.CreateTenant{Slug: "acme", Name: "Acme", Domain: "acme.console.test", OwnerEmail: "owner@acme.test"})
 	if err != nil {
 		t.Fatal(err)

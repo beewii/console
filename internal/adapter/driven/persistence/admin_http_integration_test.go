@@ -15,6 +15,7 @@ import (
 
 	httpadapter "github.com/beewii/console/internal/adapter/driving/http"
 	authservice "github.com/beewii/console/internal/core/auth/service"
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 	platformservice "github.com/beewii/console/internal/core/platform/service"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 	tenantservice "github.com/beewii/console/internal/core/tenancy/service"
@@ -35,7 +36,7 @@ func TestAdminHTTPCreatesTenantAndAccountWithCache(t *testing.T) {
 	}
 	tenancy := tenantservice.New(NewTenancyStore(pool))
 	handler := httpadapter.NewHandler(httpadapter.Options{
-		Auth: auth, Tenancy: tenancy, Platform: platformservice.New(fixture.store, "app.localhost"),
+		Auth: auth, Tenancy: tenancy, Platform: platformservice.New(fixture.store, "app.localhost"), PlatformAccess: adminPlatformAccess{},
 		BaseURL: "http://app.localhost", TenantCacheTTL: 5 * time.Second,
 		Standalone: true, TenantConsoleWrites: true, Development: true,
 	})
@@ -159,4 +160,14 @@ func TestAdminHTTPCreatesTenantAndAccountWithCache(t *testing.T) {
 	if accountEvents != 1 {
 		t.Fatalf("account creation audit events=%d, want 1", accountEvents)
 	}
+}
+
+// adminPlatformAccess grants admin:platform the whole platform catalog.
+type adminPlatformAccess struct{}
+
+func (adminPlatformAccess) PlatformPermissions(role string) []platformdomain.Permission {
+	if role == platformdomain.RoleAdmin {
+		return platformdomain.Permissions()
+	}
+	return nil
 }

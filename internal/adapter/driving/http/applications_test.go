@@ -51,7 +51,8 @@ func newApplicationsTestHandler(directory applicationDirectory, platformRole str
 	auth, tenancy := defaultFakes()
 	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301", PlatformRole: platformRole}
 	options := Options{
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: &recordingPlatform{},
+		PlatformAccess: builtinPlatformAccess{},
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: &recordingPlatform{},
 		BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute,
 		AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: true, Development: true,
 	}

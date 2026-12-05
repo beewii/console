@@ -26,7 +26,7 @@ func TestResourceLifecycleRetentionExportAndPurge(t *testing.T) {
 	life := NewLifecycleStore(provision)
 	store := NewTenancyStore(provision)
 	reads := NewProvisioningReadStore(provision)
-	tenant, err := f.store.CreateTenant(ctx, platform.Actor{PrincipalID: f.actor.ID, PlatformRole: "admin:platform"}, platform.CreateTenant{Slug: "lifecycle", Name: "Lifecycle", Domain: "lifecycle.test", OwnerEmail: f.actor.Email})
+	tenant, err := f.store.CreateTenant(ctx, platform.Actor{PrincipalID: f.actor.ID, Permissions: platform.Permissions()}, platform.CreateTenant{Slug: "lifecycle", Name: "Lifecycle", Domain: "lifecycle.test", OwnerEmail: f.actor.Email})
 	if err != nil {
 		t.Fatal(err)
 	}

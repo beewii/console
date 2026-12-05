@@ -14,7 +14,7 @@ func TestRecordRequiresThePlatformRoleAndACanonicalID(t *testing.T) {
 	ctx := context.Background()
 	store := &platformStore{}
 	service := New(store)
-	admin := domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "admin:platform"}
+	admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	stranger := domain.Actor{PrincipalID: platformPrincipal}
 	if err := service.UpdateRecord(ctx, stranger, recordTenant, domain.Record{Name: "Renamed"}); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("update without role: %v", err)
@@ -38,7 +38,7 @@ func TestRecordNormalizesBeforeTheStore(t *testing.T) {
 	ctx := context.Background()
 	store := &platformStore{}
 	service := New(store)
-	admin := domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "admin:platform"}
+	admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	if err := service.UpdateRecord(ctx, admin, recordTenant, domain.Record{Name: "  Renamed  ", Country: "fr"}); err != nil || store.record.Name != "Renamed" || store.record.Country != "FR" {
 		t.Fatalf("record=%+v err=%v", store.record, err)
 	}
@@ -67,7 +67,7 @@ func TestRecordNormalizesBeforeTheStore(t *testing.T) {
 func TestCreateTenantRefusesATakenAddress(t *testing.T) {
 	store := &platformStore{taken: true}
 	service := New(store, "app.example.com")
-	admin := domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "admin:platform"}
+	admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	_, err := service.CreateTenant(context.Background(), admin, domain.CreateTenant{Slug: "former", Name: "Former", OwnerEmail: "o@example.com"})
 	if !errors.Is(err, domain.ErrConflict) || store.creates != 0 {
 		t.Fatalf("err=%v creates=%d", err, store.creates)

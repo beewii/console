@@ -38,13 +38,13 @@ func TestContactActsRequireThePlatformRoleAndCanonicalIDs(t *testing.T) {
 		if err := act(domain.Actor{PrincipalID: platformPrincipal}, recordTenant, contactUser); !errors.Is(err, domain.ErrForbidden) {
 			t.Errorf("%s without role: %v", name, err)
 		}
-		admin := domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "admin:platform"}
+		admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 		var validation *domain.ValidationError
 		if err := act(admin, "NOT-CANONICAL", contactUser); !errors.As(err, &validation) || validation.Field != "tenant_id" {
 			t.Errorf("%s bad tenant: %v", name, err)
 		}
 	}
-	admin := domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "admin:platform"}
+	admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	var validation *domain.ValidationError
 	if err := service.SetContactFunctions(ctx, admin, recordTenant, "NOT-CANONICAL", nil); !errors.As(err, &validation) || validation.Field != "user_id" {
 		t.Fatalf("bad user: %v", err)
@@ -58,7 +58,7 @@ func TestContactActsNormalizeBeforeTheStore(t *testing.T) {
 	ctx := context.Background()
 	store := &platformStore{}
 	service := New(store)
-	admin := domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "admin:platform"}
+	admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	if err := service.AddContact(ctx, admin, recordTenant, domain.NewContact{Email: " DPO@Example.TEST ", DisplayName: " Ada ", Functions: []string{domain.ContactPrivacy}}); err != nil {
 		t.Fatal(err)
 	}

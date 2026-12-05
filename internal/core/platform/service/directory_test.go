@@ -12,7 +12,7 @@ const platformTenant = "00000000-0000-0000-0000-000000000002"
 
 func TestPlatformDirectoryRequiresThePlatformRole(t *testing.T) {
 	ctx, store := context.Background(), &platformStore{}
-	service, actor := New(store), domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "owner"}
+	service, actor := New(store), domain.Actor{PrincipalID: platformPrincipal, Permissions: nil}
 	for name, call := range map[string]func() error{
 		"domains": func() error { _, err := service.TenantDomains(ctx, actor, platformTenant); return err },
 		"events":  func() error { _, err := service.TenantEvents(ctx, actor, platformTenant); return err },
@@ -31,7 +31,7 @@ func TestPlatformDirectoryRequiresThePlatformRole(t *testing.T) {
 // from it, so the form can warn about either before submission.
 func TestAddressAvailableChecksSlugAndDefaultHostname(t *testing.T) {
 	store := &platformStore{taken: true}
-	actor := domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "admin:platform"}
+	actor := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	available, err := New(store, "Console.Example.COM.").AddressAvailable(context.Background(), actor, " Acme ")
 	if err != nil || available {
 		t.Fatalf("available=%v err=%v", available, err)
@@ -47,7 +47,7 @@ func TestAddressAvailableChecksSlugAndDefaultHostname(t *testing.T) {
 
 func TestTenantEventsAreBounded(t *testing.T) {
 	store := &platformStore{}
-	actor := domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "admin:platform"}
+	actor := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	if _, err := New(store).TenantEvents(context.Background(), actor, platformTenant); err != nil {
 		t.Fatal(err)
 	}

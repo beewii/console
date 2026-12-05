@@ -31,8 +31,8 @@ type homeState struct {
 func (h *handler) home(w http.ResponseWriter, r *http.Request) {
 	tenant, identity := tenantFromRequest(r), identityFromRequest(r)
 	if tenant.ID == "" {
-		if h.standalone && identity.PlatformRole == platformAdminRole {
-			http.Redirect(w, r, "/platform", http.StatusSeeOther)
+		if landing := h.platformLanding(r); landing != "" {
+			http.Redirect(w, r, landing, http.StatusSeeOther)
 			return
 		}
 		http.Redirect(w, r, "/tenants", http.StatusSeeOther)

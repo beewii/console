@@ -197,13 +197,39 @@ func TestLocaleSwitchIsOfferedEverywhere(t *testing.T) {
 
 // dynamicPrefixes are the key groups completed at runtime, from a state word,
 // a role or a date part; the other keys must appear literally in the code.
-var dynamicPrefixes = []string{"contact.function.", "status.", "role.", "role_label.", "role_help.", "date.weekday.", "date.month.", "locale.", "email."}
+var dynamicPrefixes = []string{"contact.function.", "status.", "role.", "role_label.", "role_help.", "date.weekday.", "date.month.", "locale.", "email.", "platform.permission."}
 
 var (
 	translateCall  = regexp.MustCompile(`\bt\((?:ctx|r\.Context\(\)), "([^"]*)"`)
 	keyLiteral     = regexp.MustCompile(`"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"`)
 	sourceCatalogs = filepath.Join("..", "..", "..", "i18n", "locales", "en.json")
 )
+
+// TestEveryPlatformPermissionHasALabel covers the labels the platform pages
+// build from a permission key, which the unused-key check cannot see.
+func TestEveryPlatformPermissionHasALabel(t *testing.T) {
+	data, err := os.ReadFile(sourceCatalogs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalog map[string]any
+	if err := json.Unmarshal(data, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	known := map[string]bool{}
+	for _, permission := range platformdomain.Permissions() {
+		key := "platform.permission." + string(permission)
+		known[key] = true
+		if _, ok := catalog[key]; !ok {
+			t.Errorf("no label for %s", permission)
+		}
+	}
+	for key := range catalog {
+		if strings.HasPrefix(key, "platform.permission.") && !known[key] {
+			t.Errorf("label %q names no platform permission", key)
+		}
+	}
+}
 
 // TestMessageKeysMatchTheSourceCatalog keeps the code and locales/en.json in
 // step: every key the code translates exists, and every catalog key is used.
@@ -382,7 +408,7 @@ func TestUnsupportedAccountLocaleServesTheConfiguredDefault(t *testing.T) {
 	auth, tenancy := ownerFakes()
 	tenancy.organizations = []tenantdomain.Organization{tenancy.resolveOrganization}
 	auth.identity.Locale = "pt-BR"
-	handler := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Development: true, DefaultLocale: "es"})
+	handler := NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Development: true, DefaultLocale: "es"})
 	rec := localizedRequest(t, handler, "http://demo.localhost/admin", "fr", false, session(), &http.Cookie{Name: localeCookieName, Value: "fr"})
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Language") != "es" || !strings.Contains(rec.Body.String(), "Resumen") {
 		t.Fatalf("status=%d Content-Language=%q", rec.Code, rec.Header().Get("Content-Language"))

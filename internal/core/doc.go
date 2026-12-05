@@ -1,6 +1,8 @@
 // Package core defines the dependency rules for future product bounded
 // contexts. Auth and tenancy are independent contexts composed by adapters;
-// neither imports the other.
+// neither imports the other. Access resolves roles into permissions for any
+// scope; no context imports it, and an adapter converts a context's own
+// permission vocabulary into an access catalog.
 //
 // A context may add domain packages for real invariants, service packages for
 // use-case orchestration, and consumer-owned ports for required dependencies.

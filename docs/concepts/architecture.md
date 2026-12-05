@@ -90,8 +90,11 @@ The authorization axes remain independent:
   the plugin pages;
 - `org:owner`, `org:admin`, and `org:member` control one organization; owners
   and admins hold `manage_teams` for its teams;
-- `admin:platform` is a global opaque permission used by local
-  `/platform` routes.
+- platform roles, `admin:platform` and `operator:platform`, resolve into the
+  platform permission catalog that local `/platform` routes and platform acts
+  ask for. The `access` core context resolves roles into permissions for a
+  scope; the platform context keeps its own vocabulary and an adapter converts
+  it, so tenant roles can reuse the same resolution later.
 
 A platform administrator is not implicitly a tenant account. The actor may name
 their own verified email as the first owner; the new tenant account is then

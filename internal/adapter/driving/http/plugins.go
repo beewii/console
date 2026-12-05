@@ -238,28 +238,25 @@ func (h *handler) memberPluginProxy(w http.ResponseWriter, r *http.Request) {
 
 // principalPluginProxy forwards a request under /me/plugins/{plugin}/ to the
 // principal routes of a platform plugin, for any signed-in principal, with or
-// without a tenant. Only the platform administrator holds a role there, where
-// the platform plugin console is mounted: in standalone mode.
+// without a tenant. Only platform staff who may use plugins hold a role there,
+// where the platform plugin console is mounted: in standalone mode.
 func (h *handler) principalPluginProxy(w http.ResponseWriter, r *http.Request) {
 	name, identity := r.PathValue("plugin"), identityFromRequest(r)
-	var roles []string
-	if h.platformPluginsConsole && identity.PlatformRole == pluginsdk.RolePlatformAdmin {
-		roles = []string{pluginsdk.RolePlatformAdmin}
-	}
+	roles := h.platformPluginRoles(r)
 	h.proxyPlugin(w, r, pluginMount{name: name, basePath: "/me/plugins/" + name + "/", segments: 3, scope: pluginsdk.ScopePlatform, host: pluginsdk.RouteHostBase, access: pluginsdk.RouteAccessPrincipal, roles: roles, shell: shellPrincipal, identity: func(header http.Header) {
 		header.Set(pluginsdk.HeaderPrincipalID, identity.PrincipalID)
 	}})
 }
 
 // platformPluginProxy forwards a request under /platform/plugins/{plugin}/
-// to the admin routes of a platform plugin, for the platform administrator
-// asking. It names no tenant or user, even for an administrator who owns a
-// tenant.
+// to the admin routes of a platform plugin, for platform staff who may use
+// plugins. The plugin sees them as the platform administrator, its only
+// platform role. It names no tenant or user, even for staff who own a tenant.
 func (h *handler) platformPluginProxy(w http.ResponseWriter, r *http.Request) {
-	name, actor := r.PathValue("plugin"), platformActor(r)
+	name, actor := r.PathValue("plugin"), h.platformActor(r)
 	h.proxyPlugin(w, r, pluginMount{name: name, basePath: "/platform/plugins/" + name + "/", segments: 3, scope: pluginsdk.ScopePlatform, host: pluginsdk.RouteHostBase, access: pluginsdk.RouteAccessAdmin, roles: []string{pluginsdk.RolePlatformAdmin}, shell: shellPlatform, identity: func(header http.Header) {
 		header.Set(pluginsdk.HeaderPrincipalID, actor.PrincipalID)
-		header.Set(pluginsdk.HeaderPlatformRole, actor.PlatformRole)
+		header.Set(pluginsdk.HeaderPlatformRole, pluginsdk.RolePlatformAdmin)
 	}})
 }
 

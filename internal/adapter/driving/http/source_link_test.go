@@ -14,6 +14,7 @@ import (
 
 	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	authdomain "github.com/beewii/console/internal/core/auth/domain"
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 )
 
@@ -24,6 +25,7 @@ const testSourceHref = `href="https://git.example.com/console?ref=v1&amp;x=2"`
 
 func newSourceTestHandler(auth *fakeAuth, tenancy *fakeTenancy, sourceURL string) http.Handler {
 	return NewHandler(Options{
+		PlatformAccess:         builtinPlatformAccess{},
 		Logger:                 slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Readiness:              fakeReadiness{},
 		Auth:                   auth,
@@ -120,7 +122,7 @@ func TestSourceLinkOnNoticePages(t *testing.T) {
 		{name: "notice", page: conflictPage(), fragment: conflictMain()},
 		{name: "last owner", page: lastOwnerPage(true), fragment: lastOwnerMain(true)},
 		{name: "no organization", page: forbiddenPage(), fragment: forbiddenMain()},
-		{name: "platform forbidden", page: platformForbiddenPage(), fragment: platformForbiddenMain()},
+		{name: "platform forbidden", page: platformForbiddenPage(platformdomain.PermissionTenantsRead), fragment: platformForbiddenMain(platformdomain.PermissionTenantsRead)},
 		{name: "authentication failure", page: authFailurePage("auth_failure.title", "/sign-in"), fragment: authFailureMain("auth_failure.title", "/sign-in")},
 	} {
 		for kind, component := range map[string]templ.Component{"document": tt.page, "fragment": tt.fragment} {

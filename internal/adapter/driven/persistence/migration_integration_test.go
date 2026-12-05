@@ -260,7 +260,7 @@ func TestGlobalPrincipalMigrationConsolidatesIdentitiesAndInvalidatesFlows(t *te
 	if err != nil || selected.TenantID != tenantB {
 		t.Fatalf("selected=%+v error=%v", selected, err)
 	}
-	created, err := NewPlatformStore(appPool).CreateTenant(ctx, platformdomain.Actor{PrincipalID: principalID, PlatformRole: "admin:platform"}, platformdomain.CreateTenant{Slug: "created", Name: "Created tenant", Domain: "created.localhost", OwnerEmail: "owner@example.com"})
+	created, err := NewPlatformStore(appPool).CreateTenant(ctx, platformdomain.Actor{PrincipalID: principalID, Permissions: platformdomain.Permissions()}, platformdomain.CreateTenant{Slug: "created", Name: "Created tenant", Domain: "created.localhost", OwnerEmail: "owner@example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}

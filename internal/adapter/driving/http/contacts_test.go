@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	authdomain "github.com/beewii/console/internal/core/auth/domain"
 	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
@@ -220,7 +221,7 @@ func TestPlatformContactActsLogNoAddress(t *testing.T) {
 	var logs bytes.Buffer
 	auth, tenancy := platformFakes()
 	platform := &contactPlatform{}
-	handler := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(&logs, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: platform, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: true, Development: true})
+	handler := NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(&logs, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: platform, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: true, Development: true})
 	base := "http://app.localhost:8080/platform/tenants/" + httpTenantID + "/contacts"
 	for _, test := range []struct {
 		err  error
@@ -263,7 +264,7 @@ func TestContactActsRequireThePlatformRole(t *testing.T) {
 func TestContactsFollowMemberOwnership(t *testing.T) {
 	auth, tenancy := platformFakes()
 	platform := &contactPlatform{}
-	handler := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, Platform: platform, Standalone: true, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour,
+	handler := NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, Platform: platform, Standalone: true, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour,
 		Ownership: map[string]string{"tenant": "local", "tenant_domain": "local", "organization": "local", "member": "control_plane", "organization_membership": "local"}})
 	base := "http://app.localhost:8080/platform/tenants/" + httpTenantID + "/contacts"
 	body := get(t, handler, base, false).Body.String()
@@ -275,12 +276,44 @@ func TestContactsFollowMemberOwnership(t *testing.T) {
 	}
 	ctx := englishContext(t)
 	row := tenantRow{Tenant: platformdomain.Tenant{ID: httpTenantID, Name: "Demo", OwnerState: platformdomain.OwnerMissing}}
-	if signals := tenantSignals(ctx, row, false); len(signals) != 1 || !strings.Contains(signals[0].Next, "control plane") {
+	if signals := tenantSignals(ctx, row, false, adminCan); len(signals) != 1 || !strings.Contains(signals[0].Next, "control plane") {
 		t.Fatalf("signals=%+v", signals)
 	}
-	signals := tenantSignals(ctx, row, true)
+	signals := tenantSignals(ctx, row, true, adminCan)
 	if len(signals) != 1 || !strings.Contains(signals[0].Next, "add an owner") || !strings.HasSuffix(signals[0].Href, "/contacts") {
 		t.Fatalf("signals=%+v", signals)
+	}
+	// A viewer who may not read contacts is led to the tenant page, and a
+	// viewer who may not add an owner is told no step to take.
+	if signals := tenantSignals(ctx, row, true, ui.PlatformCan{Tenants: true}); len(signals) != 1 || signals[0].Href != "/platform/tenants/"+httpTenantID || signals[0].Next != "" {
+		t.Fatalf("signals=%+v", signals)
+	}
+	if signals := tenantSignals(ctx, row, true, ui.PlatformCan{Tenants: true, Contacts: true, ManageContacts: true}); len(signals) != 1 || !strings.HasSuffix(signals[0].Href, "/contacts") || signals[0].Next != "" {
+		t.Fatalf("signals=%+v", signals)
+	}
+	// The owner email step follows the contact forms.
+	contactManager := ui.PlatformCan{Tenants: true, Contacts: true, ManageContacts: true}
+	for _, owner := range []platformdomain.Tenant{
+		{ID: httpTenantID, Name: "Demo", OwnerState: platformdomain.OwnerNeverSignedIn, OwnerEmailStatus: "failed"},
+		{ID: httpTenantID, Name: "Demo", OwnerState: platformdomain.OwnerNeverSignedIn, OwnerEmailStatus: "not_queued"},
+	} {
+		row := tenantRow{Tenant: owner}
+		for _, test := range []struct {
+			name         string
+			membersLocal bool
+			can          ui.PlatformCan
+			want         string
+		}{
+			{"control plane", false, adminCan, "wait for the control plane to send it again or correct the address."},
+			{"resend and correct", true, adminCan, "resend it or correct the address in the tenant's contacts."},
+			{"resend only", true, contactManager, "resend it from the tenant's contacts."},
+			{"read only", true, ui.PlatformCan{Tenants: true, Contacts: true}, ""},
+		} {
+			signals := tenantSignals(ctx, row, test.membersLocal, test.can)
+			if len(signals) != 1 || signals[0].Next != test.want {
+				t.Errorf("email status %q, %s: signals=%+v, want next %q", owner.OwnerEmailStatus, test.name, signals, test.want)
+			}
+		}
 	}
 }
 
@@ -343,7 +376,7 @@ func TestTenantContactsRefuseAMemberAndFollowOwnership(t *testing.T) {
 		t.Fatalf("member status=%d contact=%+v", rec.Code, tenancy.contact)
 	}
 	auth.identity.TenantRole = "owner"
-	handler = NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, Development: true,
+	handler = NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, Development: true,
 		Ownership: map[string]string{"tenant": "local", "tenant_domain": "local", "organization": "local", "member": "control_plane", "organization_membership": "local"}})
 	if rec := request(t, handler, http.MethodPost, url, strings.NewReader("email=a%40example.test&function=privacy"), session()); rec.Code != http.StatusForbidden || tenancy.contact.Email != "" {
 		t.Fatalf("control plane status=%d contact=%+v", rec.Code, tenancy.contact)
@@ -418,7 +451,7 @@ func TestSignInLinksThePrivacyNoticeWhenSet(t *testing.T) {
 	auth, tenancy := defaultFakes()
 	auth.identity = authdomain.Identity{}
 	auth.resolveErr = authdomain.ErrNotFound
-	options := Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, Development: true}
+	options := Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, Development: true}
 	if body := get(t, NewHandler(options), "http://app.localhost:8080/sign-in", false).Body.String(); strings.Contains(body, "Privacy notice") {
 		t.Fatal("privacy notice shown without a URL")
 	}

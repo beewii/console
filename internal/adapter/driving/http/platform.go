@@ -46,20 +46,78 @@ type platformManager interface {
 	RequeueContactEmail(context.Context, platformdomain.Actor, string, string) error
 }
 
-func platformActor(r *http.Request) platformdomain.Actor {
-	identity := identityFromRequest(r)
-	requestID, _ := r.Context().Value(requestIDKey).(string)
-	return platformdomain.Actor{RequestID: requestID, PrincipalID: identity.PrincipalID, PlatformRole: identity.PlatformRole}
+// platformAccess resolves a stored platform role into the platform
+// permissions it grants, closed over the catalog's implications. An unknown
+// role grants none.
+type platformAccess interface {
+	PlatformPermissions(role string) []platformdomain.Permission
 }
 
-func (h *handler) requirePlatform(next http.HandlerFunc) http.HandlerFunc {
+// platformPermissions are the platform permissions of the principal asking.
+// Outside local administration, or without a resolver, nobody holds any.
+func (h *handler) platformPermissions(r *http.Request) []platformdomain.Permission {
+	role := identityFromRequest(r).PlatformRole
+	if !h.standalone || h.platformAccess == nil || role == "" {
+		return nil
+	}
+	return h.platformAccess.PlatformPermissions(role)
+}
+
+// platformCan reports whether the principal asking holds permission.
+func (h *handler) platformCan(r *http.Request, permission platformdomain.Permission) bool {
+	return slices.Contains(h.platformPermissions(r), permission)
+}
+
+func (h *handler) platformActor(r *http.Request) platformdomain.Actor {
+	identity := identityFromRequest(r)
+	requestID, _ := r.Context().Value(requestIDKey).(string)
+	return platformdomain.Actor{RequestID: requestID, PrincipalID: identity.PrincipalID, Permissions: h.platformPermissions(r)}
+}
+
+// requirePlatformPermission serves next to a signed-in principal holding
+// permission, and the platform 403 to anyone else. It never compares a role
+// name.
+func (h *handler) requirePlatformPermission(permission platformdomain.Permission, next http.HandlerFunc) http.HandlerFunc {
 	return h.requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		if !h.standalone || identityFromRequest(r).PlatformRole != platformAdminRole {
-			h.renderPageOrFragment(w, r, http.StatusForbidden, platformForbiddenPage(), platformForbiddenMain())
+		if !h.platformCan(r, permission) {
+			h.renderPageOrFragment(w, r, http.StatusForbidden, platformForbiddenPage(permission), platformForbiddenMain(permission))
 			return
 		}
 		next(w, r)
 	})
+}
+
+// platformLanding is the first platform page the principal asking may open,
+// or empty when none is mounted for them.
+func (h *handler) platformLanding(r *http.Request) string {
+	switch {
+	case h.platform != nil && h.platformCan(r, platformdomain.PermissionTenantsRead):
+		return "/platform"
+	case h.platform != nil && h.platformCan(r, platformdomain.PermissionApplicationsRead):
+		return "/platform/applications"
+	case h.platformPluginsConsole && h.platformCan(r, platformdomain.PermissionPluginsUse):
+		return "/platform/plugins"
+	}
+	return ""
+}
+
+// canCreateTenant reports whether tenant creation is offered: the viewer may
+// create tenants and every bootstrap family is written locally.
+func (h *handler) canCreateTenant(r *http.Request) bool {
+	return h.platformCan(r, platformdomain.PermissionTenantsCreate) && h.localBootstrap()
+}
+
+// platformHome renders the Operations desk to a principal who may read
+// tenants, and sends anyone else to the first platform page they may open.
+func (h *handler) platformHome(w http.ResponseWriter, r *http.Request) {
+	switch landing := h.platformLanding(r); landing {
+	case "/platform":
+		h.platformOperations(w, r)
+	case "":
+		h.renderPageOrFragment(w, r, http.StatusForbidden, platformForbiddenPage(""), platformForbiddenMain(""))
+	default:
+		http.Redirect(w, r, landing, http.StatusSeeOther)
+	}
 }
 
 // tenantRow is one tenant with the console's record of it in every
@@ -99,7 +157,7 @@ func (row tenantRow) Readiness() string {
 // tenantRows reads the tenants with their application statuses. A failed
 // status read leaves the statuses out and reports it.
 func (h *handler) tenantRows(r *http.Request) ([]tenantRow, bool, error) {
-	tenants, err := h.platform.ListTenants(r.Context(), platformActor(r))
+	tenants, err := h.platform.ListTenants(r.Context(), h.platformActor(r))
 	if err != nil {
 		return nil, false, err
 	}
@@ -124,6 +182,7 @@ func (h *handler) tenantRows(r *http.Request) ([]tenantRow, bool, error) {
 }
 
 type operationsState struct {
+	Can         ui.PlatformCan
 	Create      bool
 	Signals     []ui.Signal
 	Apps        []appsyncdomain.AppState
@@ -141,11 +200,15 @@ func (h *handler) platformOperations(w http.ResponseWriter, r *http.Request) {
 		h.platformFailure(w, r, "list platform tenants", err)
 		return
 	}
-	ctx := r.Context()
-	state := operationsState{Create: h.localBootstrap(), Apps: h.applicationOverview(ctx), Counts: map[string]int{}, Unavailable: unavailable}
+	ctx, can := r.Context(), h.platformCanFor(r)
+	state := operationsState{Can: can, Create: h.canCreateTenant(r), Apps: h.applicationOverview(ctx), Counts: map[string]int{}, Unavailable: unavailable}
 	for _, app := range state.Apps {
 		if app.Status != appsyncdomain.StatusReachable {
-			state.Signals = append(state.Signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.app_down.title", app.App.Name, stateWord(ctx, string(app.Status))), Detail: t(ctx, "platform.signal.app_down.detail", app.Code), Next: t(ctx, "platform.signal.app_down.next"), Href: "/platform/applications/" + url.PathEscape(app.App.ID), Action: t(ctx, "platform.signal.open")})
+			signal := ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.app_down.title", app.App.Name, stateWord(ctx, string(app.Status))), Detail: t(ctx, "platform.signal.app_down.detail", app.Code), Next: t(ctx, "platform.signal.app_down.next")}
+			if can.Applications {
+				signal.Href, signal.Action = "/platform/applications/"+url.PathEscape(app.App.ID), t(ctx, "platform.signal.open")
+			}
+			state.Signals = append(state.Signals, signal)
 		}
 	}
 	for _, row := range rows {
@@ -157,7 +220,7 @@ func (h *handler) platformOperations(w http.ResponseWriter, r *http.Request) {
 		if readiness != "attention" {
 			continue
 		}
-		state.Signals = append(state.Signals, tenantSignals(ctx, row, h.localResource("member"))...)
+		state.Signals = append(state.Signals, tenantSignals(ctx, row, h.localResource("member"), can)...)
 	}
 	state.Recent = slices.Clone(rows)
 	slices.SortFunc(state.Recent, func(a, b tenantRow) int { return b.Tenant.CreatedAt.Compare(a.Tenant.CreatedAt) })
@@ -169,23 +232,45 @@ func (h *handler) platformOperations(w http.ResponseWriter, r *http.Request) {
 
 // tenantSignals explains why a tenant needs attention, one signal per cause. An
 // owner problem leads to the tenant's contacts when the console owns members, and
-// otherwise waits for the control plane.
-func tenantSignals(ctx context.Context, row tenantRow, membersLocal bool) []ui.Signal {
+// otherwise waits for the control plane. A viewer who may not read contacts is
+// led to the tenant page instead, and a next step is named only to a viewer
+// who may take it.
+func tenantSignals(ctx context.Context, row tenantRow, membersLocal bool, can ui.PlatformCan) []ui.Signal {
 	href := "/platform/tenants/" + row.Tenant.ID
 	contacts := tenantTabHref(row.Tenant.ID, "contacts")
 	action := t(ctx, "platform.tenant.tab.contacts")
+	if !can.Contacts {
+		contacts, action = href, t(ctx, "platform.signal.open")
+	}
+	// The owner email step follows the contact forms: the control plane acts
+	// when it owns members, contacts.manage resends, and correcting an owner's
+	// address also needs owners.add.
+	step := func(key string) string {
+		switch {
+		case !membersLocal:
+			return t(ctx, "platform.signal.owner_email.next_control_plane")
+		case can.ManageContacts && can.AddOwner:
+			return t(ctx, key)
+		case can.ManageContacts:
+			return t(ctx, "platform.signal.owner_email.next_resend")
+		}
+		return ""
+	}
 	var signals []ui.Signal
 	switch {
 	case row.Tenant.OwnerState == platformdomain.OwnerMissing:
-		next := "platform.signal.owner_missing.next"
-		if !membersLocal {
-			next = "platform.signal.owner_missing.next_control_plane"
+		var next string
+		switch {
+		case !membersLocal:
+			next = t(ctx, "platform.signal.owner_missing.next_control_plane")
+		case can.AddOwner:
+			next = t(ctx, "platform.signal.owner_missing.next")
 		}
-		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.owner_missing.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.owner_missing.detail"), Next: t(ctx, next), Href: contacts, Action: action})
+		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.owner_missing.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.owner_missing.detail"), Next: next, Href: contacts, Action: action})
 	case row.Tenant.OwnerNeedsAttention() && row.Tenant.OwnerEmailStatus == "failed":
-		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.email_failed.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.email_failed.detail"), Next: t(ctx, "platform.signal.email_failed.next"), Href: contacts, Action: action})
+		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.email_failed.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.email_failed.detail"), Next: step("platform.signal.email_failed.next"), Href: contacts, Action: action})
 	case row.Tenant.OwnerNeedsAttention():
-		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.owner_inactive.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.owner_inactive.detail"), Next: t(ctx, "platform.signal.owner_inactive.next"), Href: contacts, Action: action})
+		signals = append(signals, ui.Signal{Tone: "danger", Title: t(ctx, "platform.signal.owner_inactive.title", row.Tenant.Name), Detail: t(ctx, "platform.signal.owner_inactive.detail"), Next: step("platform.signal.owner_inactive.next"), Href: contacts, Action: action})
 	}
 	for _, status := range row.Apps {
 		switch {
@@ -227,7 +312,7 @@ func (h *handler) platformTenants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
-	state := tenantsPageState{View: query.Get("view"), Query: strings.TrimSpace(query.Get("q")), Counts: map[string]int{}, Create: h.localBootstrap(), Unavailable: unavailable, Total: len(rows)}
+	state := tenantsPageState{View: query.Get("view"), Query: strings.TrimSpace(query.Get("q")), Counts: map[string]int{}, Create: h.canCreateTenant(r), Unavailable: unavailable, Total: len(rows)}
 	needle := strings.ToLower(state.Query)
 	var matched []tenantRow
 	for _, row := range rows {
@@ -258,14 +343,17 @@ func tenantMatches(tenant platformdomain.Tenant, needle string) bool {
 }
 
 type tenantPageState struct {
-	Row             tenantRow
-	Record          platformdomain.Record
-	Tab             string
-	Domains         []platformdomain.Domain
-	Events          []platformdomain.Event
-	Apps            map[string]appsyncdomain.App
-	Created         bool
-	Notice          string
+	Row     tenantRow
+	Record  platformdomain.Record
+	Tab     string
+	Domains []platformdomain.Domain
+	Events  []platformdomain.Event
+	Apps    map[string]appsyncdomain.App
+	Created bool
+	Notice  string
+	// Can holds the platform acts of the viewer: a form is hidden when the
+	// same act would be refused.
+	Can             ui.PlatformCan
 	TenantsWritable bool
 	DomainsWritable bool
 	// ContactsWritable follows the member resource, whichever act it allows.
@@ -291,7 +379,14 @@ var tenantTabs = []struct{ Key, Label string }{
 }
 
 func (h *handler) platformTenant(w http.ResponseWriter, r *http.Request) {
-	state, err := h.tenantPage(r, r.URL.Query().Get("tab"))
+	tab := r.URL.Query().Get("tab")
+	// The contacts tab names people: it asks for its own permission whichever
+	// address opens it.
+	if tab == "contacts" && !h.platformCan(r, platformdomain.PermissionContactsRead) {
+		h.renderPageOrFragment(w, r, http.StatusForbidden, platformForbiddenPage(platformdomain.PermissionContactsRead), platformForbiddenMain(platformdomain.PermissionContactsRead))
+		return
+	}
+	state, err := h.tenantPage(r, tab)
 	if err != nil {
 		h.platformFailure(w, r, "read platform tenant", err)
 		return
@@ -316,7 +411,7 @@ func (h *handler) platformTenantProvisioning(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *handler) tenantPage(r *http.Request, tab string) (tenantPageState, error) {
-	actor := platformActor(r)
+	actor := h.platformActor(r)
 	tenant, err := h.platform.Tenant(r.Context(), actor, r.PathValue("tenantID"))
 	if err != nil {
 		return tenantPageState{}, err
@@ -327,6 +422,7 @@ func (h *handler) tenantPage(r *http.Request, tab string) (tenantPageState, erro
 		Tab:              tab,
 		Created:          query.Get("created") == "1",
 		Notice:           query.Get("notice"),
+		Can:              h.platformCanFor(r),
 		TenantsWritable:  h.localResource("tenant"),
 		DomainsWritable:  h.localResource("tenant_domain"),
 		ContactsWritable: h.localResource("member"),
@@ -381,7 +477,7 @@ func (h *handler) platformAddress(w http.ResponseWriter, r *http.Request) {
 		h.render(w, r, http.StatusOK, addressStatus("", ""))
 		return
 	}
-	available, err := h.platform.AddressAvailable(r.Context(), platformActor(r), slug)
+	available, err := h.platform.AddressAvailable(r.Context(), h.platformActor(r), slug)
 	var validation *platformdomain.ValidationError
 	switch {
 	case errors.As(err, &validation):
@@ -421,7 +517,7 @@ func (h *handler) platformSetTenantStatus(w http.ResponseWriter, r *http.Request
 		h.platformFailure(w, r, "parse platform tenant status", err)
 		return
 	}
-	actor, tenantID := platformActor(r), r.PathValue("tenantID")
+	actor, tenantID := h.platformActor(r), r.PathValue("tenantID")
 	status := platformdomain.Status(r.PostFormValue("status"))
 	if status == platformdomain.StatusSuspended {
 		tenant, err := h.platform.Tenant(r.Context(), actor, tenantID)
@@ -447,7 +543,7 @@ func (h *handler) platformScheduleTenantDeletion(w http.ResponseWriter, r *http.
 		h.platformFailure(w, r, "parse tenant deletion", err)
 		return
 	}
-	actor, tenantID := platformActor(r), r.PathValue("tenantID")
+	actor, tenantID := h.platformActor(r), r.PathValue("tenantID")
 	tenant, err := h.platform.Tenant(r.Context(), actor, tenantID)
 	if err != nil {
 		h.platformFailure(w, r, "read platform tenant", err)
@@ -468,7 +564,7 @@ func (h *handler) platformScheduleTenantDeletion(w http.ResponseWriter, r *http.
 // the tenant stays suspended.
 func (h *handler) platformCancelTenantDeletion(w http.ResponseWriter, r *http.Request) {
 	tenantID := r.PathValue("tenantID")
-	if err := h.platform.CancelTenantDeletion(r.Context(), platformActor(r), tenantID); err != nil {
+	if err := h.platform.CancelTenantDeletion(r.Context(), h.platformActor(r), tenantID); err != nil {
 		h.platformFailure(w, r, "cancel tenant deletion", err)
 		return
 	}
@@ -487,7 +583,7 @@ func (h *handler) platformSetDomainStatus(w http.ResponseWriter, r *http.Request
 		http.Redirect(w, r, "/platform/tenants/"+url.PathEscape(tenantID)+"?tab=domains&notice=domain-confirm", http.StatusSeeOther)
 		return
 	}
-	if err := h.platform.SetDomainStatus(r.Context(), platformActor(r), tenantID, hostname, status); err != nil {
+	if err := h.platform.SetDomainStatus(r.Context(), h.platformActor(r), tenantID, hostname, status); err != nil {
 		h.platformFailure(w, r, "set platform domain status", err)
 		return
 	}
@@ -503,7 +599,7 @@ type tenantEditState struct {
 }
 
 func (h *handler) tenantEdit(r *http.Request) (tenantEditState, error) {
-	actor := platformActor(r)
+	actor := h.platformActor(r)
 	tenant, err := h.platform.Tenant(r.Context(), actor, r.PathValue("tenantID"))
 	if err != nil {
 		return tenantEditState{}, err
@@ -544,7 +640,7 @@ func (h *handler) platformUpdateRecord(w http.ResponseWriter, r *http.Request) {
 	}
 	tenantID := r.PathValue("tenantID")
 	typed := platformdomain.Record{Name: r.PostFormValue("name"), LegalName: r.PostFormValue("legal_name"), Country: r.PostFormValue("country"), RegistrationNumber: r.PostFormValue("registration_number"), ExternalReference: r.PostFormValue("external_reference")}
-	err := h.platform.UpdateRecord(r.Context(), platformActor(r), tenantID, typed)
+	err := h.platform.UpdateRecord(r.Context(), h.platformActor(r), tenantID, typed)
 	var validation *platformdomain.ValidationError
 	switch {
 	case err == nil:
@@ -569,7 +665,7 @@ func (h *handler) platformSearch(w http.ResponseWriter, r *http.Request) {
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	var commands []ui.Command
 	if len(query) >= 2 {
-		tenants, err := h.platform.ListTenants(r.Context(), platformActor(r))
+		tenants, err := h.platform.ListTenants(r.Context(), h.platformActor(r))
 		if err != nil {
 			h.logger.ErrorContext(r.Context(), "search tenants", "error", err)
 		}
@@ -586,7 +682,7 @@ func (h *handler) platformFailure(w http.ResponseWriter, r *http.Request, operat
 	var validation *platformdomain.ValidationError
 	switch {
 	case errors.Is(err, platformdomain.ErrForbidden):
-		h.renderPageOrFragment(w, r, http.StatusForbidden, platformForbiddenPage(), platformForbiddenMain())
+		h.renderPageOrFragment(w, r, http.StatusForbidden, platformForbiddenPage(""), platformForbiddenMain(""))
 	case errors.Is(err, platformdomain.ErrNotFound):
 		h.notFound(w, r)
 	case errors.Is(err, platformdomain.ErrConflict):

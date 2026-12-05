@@ -94,7 +94,7 @@ func (h *handler) platformAddContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	form := contactForm{Kind: "contact", Email: r.PostFormValue("email"), DisplayName: r.PostFormValue("display_name"), Functions: r.PostForm["function"]}
-	err := h.platform.AddContact(r.Context(), platformActor(r), r.PathValue("tenantID"), platformdomain.NewContact{Email: form.Email, DisplayName: form.DisplayName, Functions: form.Functions})
+	err := h.platform.AddContact(r.Context(), h.platformActor(r), r.PathValue("tenantID"), platformdomain.NewContact{Email: form.Email, DisplayName: form.DisplayName, Functions: form.Functions})
 	h.finishContactAct(w, r, err, "contact-added", form)
 }
 
@@ -103,7 +103,7 @@ func (h *handler) platformAddOwner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	form := contactForm{Kind: "owner", Email: r.PostFormValue("email"), DisplayName: r.PostFormValue("display_name")}
-	err := h.platform.AddOwner(r.Context(), platformActor(r), r.PathValue("tenantID"), platformdomain.NewContact{Email: form.Email, DisplayName: form.DisplayName})
+	err := h.platform.AddOwner(r.Context(), h.platformActor(r), r.PathValue("tenantID"), platformdomain.NewContact{Email: form.Email, DisplayName: form.DisplayName})
 	h.finishContactAct(w, r, err, "owner-added", form)
 }
 
@@ -111,7 +111,7 @@ func (h *handler) platformSetContactFunctions(w http.ResponseWriter, r *http.Req
 	if !h.parseContactForm(w, r) {
 		return
 	}
-	err := h.platform.SetContactFunctions(r.Context(), platformActor(r), r.PathValue("tenantID"), r.PathValue("userID"), r.PostForm["function"])
+	err := h.platform.SetContactFunctions(r.Context(), h.platformActor(r), r.PathValue("tenantID"), r.PathValue("userID"), r.PostForm["function"])
 	h.finishContactAct(w, r, err, "contact-updated", contactForm{})
 }
 
@@ -119,7 +119,7 @@ func (h *handler) platformCorrectContact(w http.ResponseWriter, r *http.Request)
 	if !h.parseContactForm(w, r) {
 		return
 	}
-	err := h.platform.CorrectContact(r.Context(), platformActor(r), r.PathValue("tenantID"), r.PathValue("userID"), r.PostFormValue("email"), r.PostFormValue("display_name"))
+	err := h.platform.CorrectContact(r.Context(), h.platformActor(r), r.PathValue("tenantID"), r.PathValue("userID"), r.PostFormValue("email"), r.PostFormValue("display_name"))
 	h.finishContactAct(w, r, err, "contact-corrected", contactForm{})
 }
 
@@ -127,11 +127,11 @@ func (h *handler) platformSetContactStatus(w http.ResponseWriter, r *http.Reques
 	if !h.parseContactForm(w, r) {
 		return
 	}
-	err := h.platform.SetContactStatus(r.Context(), platformActor(r), r.PathValue("tenantID"), r.PathValue("userID"), platformdomain.Status(r.PostFormValue("status")))
+	err := h.platform.SetContactStatus(r.Context(), h.platformActor(r), r.PathValue("tenantID"), r.PathValue("userID"), platformdomain.Status(r.PostFormValue("status")))
 	h.finishContactAct(w, r, err, "contact-status", contactForm{})
 }
 
 func (h *handler) platformRequeueContactEmail(w http.ResponseWriter, r *http.Request) {
-	err := h.platform.RequeueContactEmail(r.Context(), platformActor(r), r.PathValue("tenantID"), r.PathValue("userID"))
+	err := h.platform.RequeueContactEmail(r.Context(), h.platformActor(r), r.PathValue("tenantID"), r.PathValue("userID"))
 	h.finishContactAct(w, r, err, "contact-email", contactForm{})
 }

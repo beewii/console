@@ -10,7 +10,7 @@ import (
 // Contacts reads a tenant's contacts for the operator. The store records the read
 // with it, and returns nothing it could not record.
 func (s *Service) Contacts(ctx context.Context, actor domain.Actor, tenantID string) ([]domain.Contact, error) {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionContactsRead); err != nil {
 		return nil, err
 	}
 	tenantID, err := domain.NormalizeID(tenantID)
@@ -38,7 +38,7 @@ func normalizeNewContact(contact domain.NewContact) (domain.NewContact, error) {
 // AddContact designates the account holding an address, creating it when there is
 // none. A designation needs at least one function.
 func (s *Service) AddContact(ctx context.Context, actor domain.Actor, tenantID string, contact domain.NewContact) error {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionContactsManage); err != nil {
 		return err
 	}
 	var err error
@@ -60,7 +60,7 @@ func (s *Service) AddContact(ctx context.Context, actor domain.Actor, tenantID s
 // AddOwner makes the account holding an address an active owner, creating it when
 // there is none. It is how a tenant with no owner is recovered.
 func (s *Service) AddOwner(ctx context.Context, actor domain.Actor, tenantID string, contact domain.NewContact) error {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionOwnersAdd); err != nil {
 		return err
 	}
 	var err error
@@ -90,7 +90,7 @@ func normalizeContactTarget(tenantID, userID string) (string, string, error) {
 // SetContactFunctions replaces a contact's functions. No function withdraws a
 // designation, which answers an objection; an owner stays a contact.
 func (s *Service) SetContactFunctions(ctx context.Context, actor domain.Actor, tenantID, userID string, functions []string) error {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionContactsManage); err != nil {
 		return err
 	}
 	tenantID, userID, err := normalizeContactTarget(tenantID, userID)
@@ -107,8 +107,10 @@ func (s *Service) SetContactFunctions(ctx context.Context, actor domain.Actor, t
 }
 
 // CorrectContact replaces the name and address of a contact who never signed in.
+// A new address for an owner also needs PermissionOwnersAdd, which the store
+// asks for in the transaction that reads the contact.
 func (s *Service) CorrectContact(ctx context.Context, actor domain.Actor, tenantID, userID, email, displayName string) error {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionContactsManage); err != nil {
 		return err
 	}
 	tenantID, userID, err := normalizeContactTarget(tenantID, userID)
@@ -126,7 +128,7 @@ func (s *Service) CorrectContact(ctx context.Context, actor domain.Actor, tenant
 
 // SetContactStatus suspends or reactivates a contact, never the last active owner.
 func (s *Service) SetContactStatus(ctx context.Context, actor domain.Actor, tenantID, userID string, status domain.Status) error {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionContactsManage); err != nil {
 		return err
 	}
 	tenantID, userID, err := normalizeContactTarget(tenantID, userID)
@@ -144,7 +146,7 @@ func (s *Service) SetContactStatus(ctx context.Context, actor domain.Actor, tena
 
 // RequeueContactEmail sends a contact's access email again.
 func (s *Service) RequeueContactEmail(ctx context.Context, actor domain.Actor, tenantID, userID string) error {
-	if err := domain.Authorize(actor); err != nil {
+	if err := domain.Authorize(actor, domain.PermissionContactsManage); err != nil {
 		return err
 	}
 	tenantID, userID, err := normalizeContactTarget(tenantID, userID)

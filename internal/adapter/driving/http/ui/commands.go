@@ -1,6 +1,10 @@
 package ui
 
-import "context"
+import (
+	"context"
+
+	"github.com/a-h/templ"
+)
 
 // userCommands lists the pages and actions of the user shell the viewer may
 // open, so search never offers a page its role would refuse.
@@ -39,17 +43,41 @@ func userCommands(ctx context.Context, s Shell) []Command {
 	return commands
 }
 
-func platformCommands(ctx context.Context, create bool) []Command {
+// platformCommands lists the platform pages and acts the viewer may open.
+func platformCommands(ctx context.Context, p PlatformShell) []Command {
 	pages := t(ctx, "search.group.pages")
 	var commands []Command
-	if create {
+	if p.Create {
 		commands = append(commands, Command{Group: t(ctx, "search.group.actions"), Label: t(ctx, "search.action.create_tenant"), Href: "/platform/tenants/new"})
 	}
-	return append(commands, []Command{
-		{Group: pages, Label: t(ctx, "nav.operations"), Href: "/platform"},
-		{Group: pages, Label: t(ctx, "nav.tenants"), Href: "/platform/tenants"},
-		{Group: pages, Label: t(ctx, "nav.applications"), Href: "/platform/applications"},
-	}...)
+	if p.Can.Tenants {
+		commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.operations"), Href: "/platform"}, Command{Group: pages, Label: t(ctx, "nav.tenants"), Href: "/platform/tenants"})
+	}
+	if p.Can.Applications {
+		commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.applications"), Href: "/platform/applications"})
+	}
+	if p.Plugins {
+		commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.plugins"), Href: "/platform/plugins"})
+	}
+	return commands
+}
+
+// searchAttributes queries searchURL as the viewer types; an empty URL leaves
+// the dialog to its commands.
+func searchAttributes(searchURL string) templ.Attributes {
+	if searchURL == "" {
+		return templ.Attributes{"name": "q"}
+	}
+	return templ.Attributes{"name": "q", "hx-get": searchURL, "hx-trigger": "input changed delay:250ms", "hx-target": "#console-search-results", "hx-swap": "innerHTML"}
+}
+
+// platformSearchPath is the tenant search of the platform dialog, empty for a
+// viewer who may not read tenants.
+func platformSearchPath(can PlatformCan) string {
+	if can.Tenants {
+		return "/platform/search"
+	}
+	return ""
 }
 
 // commandGroups returns the group names in first-seen order.

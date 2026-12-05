@@ -74,7 +74,7 @@ func newRestrictedFixture(t *testing.T) restrictedFixture {
 	if err != nil {
 		t.Fatalf("resolve platform actor: %v", err)
 	}
-	return restrictedFixture{databaseURL: databaseURL, owner: owner, super: super, app: app, store: NewPlatformStore(app), users: users, admin: platformdomain.Actor{PrincipalID: actor.ID, PlatformRole: actor.PlatformRole}}
+	return restrictedFixture{databaseURL: databaseURL, owner: owner, super: super, app: app, store: NewPlatformStore(app), users: users, admin: platformdomain.Actor{PrincipalID: actor.ID, Permissions: platformdomain.Permissions()}}
 }
 
 func restrictedPool(t *testing.T, databaseURL, role string) *pgxpool.Pool {

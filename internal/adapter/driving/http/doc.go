@@ -67,8 +67,14 @@
 // (FindOrganizationCandidate); accounts are never listed outside the tenant
 // console. Any member may read the owners of its organizations by name.
 //
-// Local administration additionally mounts /platform for the current global
-// admin:platform permission. Tenant/domain mutations check their own resource;
+// Local administration additionally mounts /platform. Each route is behind
+// requirePlatformPermission with one platform permission, which the
+// Options.PlatformAccess resolver derives from the session's platform role;
+// without a resolver nobody holds any. GET /platform renders Operations to a
+// viewer who may read tenants and redirects anyone else to the first platform
+// page they may open, or refuses. The sidebar, the Ctrl K commands and the
+// tenant page offer only what ui.PlatformCan allows, and a refusal names the
+// missing permission. Tenant/domain mutations check their own resource;
 // bootstrap requires all five resource families to be local, and tenant
 // creation and its address check are offered only then. POST /platform/tenants/new
 // validates one creation step and shows the next, carrying what was typed as hidden
@@ -187,9 +193,13 @@
 // composition root sets PlatformPlugins in standalone mode only), the base
 // host serves GET /platform/plugins, every plugin with its manifest, and
 // /platform/plugins/{plugin}/, the same proxy for the admin routes of a
-// platform plugin, both behind requirePlatform, with admin:platform as the
-// role. A platform page carries the principal ID and the platform role
-// instead of the tenant and user headers.
+// platform plugin, both behind the plugins.use platform permission. Plugins
+// know one platform role, admin:platform, which whoever holds plugins.use
+// carries there. The principal pages under /me/plugins/ stay open to any
+// signed-in principal; holding plugins.use adds that role to the routes a
+// grant opens to it. A platform page
+// carries the principal ID and that role instead of the tenant and user
+// headers.
 //
 // Public plugin routes are mounted at NewHandler time from the manifests the
 // plugin host lists, after every host route and before the not-found

@@ -87,8 +87,8 @@ func TestPlatformStoreCreateTenantLinksPlatformActorAsFirstOwner(t *testing.T) {
 	fixture := newPlatformStoreFixture(t)
 	ctx := t.Context()
 	created, err := fixture.store.CreateTenant(ctx, platformdomain.Actor{
-		PrincipalID:  fixture.actor.ID,
-		PlatformRole: fixture.actor.PlatformRole,
+		PrincipalID: fixture.actor.ID,
+		Permissions: platformdomain.Permissions(),
 	}, platformdomain.CreateTenant{
 		Slug:       "created",
 		Name:       "Created tenant",
@@ -139,7 +139,7 @@ func TestPlatformStoreCreateTenantLinksPlatformActorAsFirstOwner(t *testing.T) {
 		t.Fatalf("platform principal accesses=%+v", accesses)
 	}
 
-	actor := platformdomain.Actor{PrincipalID: fixture.actor.ID, PlatformRole: fixture.actor.PlatformRole}
+	actor := platformdomain.Actor{PrincipalID: fixture.actor.ID, Permissions: platformdomain.Permissions()}
 	if _, err := fixture.store.CreateTenant(ctx, actor, platformdomain.CreateTenant{
 		Slug: "created", Name: "Duplicate slug", Domain: "other.localhost", OwnerEmail: "other@example.com",
 	}); !errors.Is(err, platformdomain.ErrConflict) {
@@ -166,8 +166,8 @@ func TestPlatformStoreCreateTenantBootstrapsHomeOrganization(t *testing.T) {
 	actor := fixture.actor
 	store := fixture.store
 	created, err := store.CreateTenant(ctx, platformdomain.Actor{
-		PrincipalID:  actor.ID,
-		PlatformRole: actor.PlatformRole,
+		PrincipalID: actor.ID,
+		Permissions: platformdomain.Permissions(),
 	}, platformdomain.CreateTenant{
 		Slug:       "created",
 		Name:       "Created tenant",
@@ -349,8 +349,8 @@ func TestPlatformStoreCreateTenantBootstrapsHomeOrganization(t *testing.T) {
 		_, _ = owner.Exec(`DROP FUNCTION IF EXISTS reject_initial_membership()`)
 	})
 	_, createErr := store.CreateTenant(ctx, platformdomain.Actor{
-		PrincipalID:  actor.ID,
-		PlatformRole: actor.PlatformRole,
+		PrincipalID: actor.ID,
+		Permissions: platformdomain.Permissions(),
 	}, platformdomain.CreateTenant{
 		Slug:       "rolled-back",
 		Name:       "Rolled back tenant",
@@ -437,7 +437,7 @@ func readBootstrapRowCounts(t *testing.T, owner *sql.DB) bootstrapRowCounts {
 func TestPlatformStoreReadsOneTenant(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
-	created, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, PlatformRole: f.actor.PlatformRole},
+	created, err := f.store.CreateTenant(ctx, platformdomain.Actor{PrincipalID: f.actor.ID, Permissions: platformdomain.Permissions()},
 		platformdomain.CreateTenant{Slug: "support", Name: "Support", Domain: "support.console.test", OwnerEmail: "owner@support.test"})
 	if err != nil {
 		t.Fatal(err)

@@ -66,7 +66,7 @@ func TestTenantRecordReachesTheApplicationsOnlyThroughItsName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := platformdomain.Actor{PrincipalID: principal.ID, PlatformRole: "admin:platform", RequestID: "0123456789abcdef0123456789abcdef"}
+	admin := platformdomain.Actor{PrincipalID: principal.ID, Permissions: platformdomain.Permissions(), RequestID: "0123456789abcdef0123456789abcdef"}
 	platform := persistence.NewPlatformStore(consoleApp)
 	tenant, err := platform.CreateTenant(ctx, admin, platformdomain.CreateTenant{Slug: "correctable", Name: "Typo", Domain: "correctable.console.test", OwnerEmail: "owner@correctable.test"})
 	if err != nil {

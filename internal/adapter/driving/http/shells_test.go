@@ -194,7 +194,7 @@ func TestAddPeopleReviewsThenApplies(t *testing.T) {
 		created = append(created, email)
 		return tenantdomain.Account{UserID: "00000000-0000-0000-0000-000000000108", Email: email, TenantRole: role}, nil
 	}}
-	handler := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: creator, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, TenantConsoleWrites: true, Development: true})
+	handler := NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: creator, BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, TenantConsoleWrites: true, Development: true})
 	expectPage(t, handler, "http://demo.localhost/admin/accounts/new", http.StatusOK, `name="emails"`, `name="organization" value="main"`)
 	form := url.Values{"emails": {"New@Example.com, owner@example.test\nbad"}, "tenant_role": {"member"}, "organization": {"main"}, "role_main": {"admin"}, "step": {"review"}}
 	review := formRequest(t, handler, "/admin/accounts/new", form.Encode())
@@ -270,10 +270,20 @@ func TestPlatformRefusalNamesThePermission(t *testing.T) {
 	auth, tenancy := defaultFakes()
 	auth.identity = authdomain.Identity{PrincipalID: "00000000-0000-0000-0000-000000000301"}
 	handler := newStandaloneTestHandler(auth, tenancy, fakePlatform{})
-	for _, path := range []string{"/platform", "/platform/tenants", "/platform/tenants/" + httpTenantID, "/platform/applications", "/platform/search?q=demo"} {
+	for path, needs := range map[string]string{
+		"/platform":                         "",
+		"/platform/tenants":                 "Read tenants",
+		"/platform/tenants/" + httpTenantID: "Read tenants",
+		"/platform/applications":            "Read applications",
+		"/platform/search?q=demo":           "Read tenants",
+	} {
 		rec := get(t, handler, "http://app.localhost:8080"+path, false)
-		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "admin:platform") || !strings.Contains(rec.Body.String(), "Return to my workspace") {
+		body := rec.Body.String()
+		if rec.Code != http.StatusForbidden || !strings.Contains(body, "Return to my workspace") || strings.Contains(body, "identity provider") {
 			t.Errorf("GET %s status=%d", path, rec.Code)
+		}
+		if needs != "" && !strings.Contains(body, "This page needs the permission: "+needs+".") {
+			t.Errorf("GET %s does not name %q", path, needs)
 		}
 	}
 }

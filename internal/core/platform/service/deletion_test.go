@@ -13,7 +13,7 @@ func TestTenantDeletionRequiresThePlatformRoleAndACanonicalID(t *testing.T) {
 	ctx := context.Background()
 	store := &platformStore{}
 	service := New(store)
-	admin := domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "admin:platform"}
+	admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	stranger := domain.Actor{PrincipalID: platformPrincipal}
 	if err := service.ScheduleTenantDeletion(ctx, stranger, recordTenant, time.Hour); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("schedule without role: %v", err)
@@ -43,7 +43,7 @@ func TestScheduleTenantDeletionBoundsTheGracePeriod(t *testing.T) {
 	ctx := context.Background()
 	store := &platformStore{}
 	service := New(store)
-	admin := domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "admin:platform"}
+	admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	for _, retention := range []time.Duration{0, time.Millisecond, 3651 * 24 * time.Hour} {
 		if err := service.ScheduleTenantDeletion(ctx, admin, recordTenant, retention); err == nil {
 			t.Errorf("retention %s accepted", retention)
@@ -68,7 +68,7 @@ func TestTenantDeletionWrapsStoreErrors(t *testing.T) {
 	ctx := context.Background()
 	store := &platformStore{err: domain.ErrNotFound}
 	service := New(store)
-	admin := domain.Actor{PrincipalID: platformPrincipal, PlatformRole: "admin:platform"}
+	admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	if err := service.ScheduleTenantDeletion(ctx, admin, recordTenant, time.Hour); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("schedule: %v", err)
 	}

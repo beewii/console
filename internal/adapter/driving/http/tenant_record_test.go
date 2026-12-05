@@ -157,7 +157,7 @@ func TestRecordRefusesWithoutThePlatformRole(t *testing.T) {
 func TestRecordFollowsTenantOwnership(t *testing.T) {
 	auth, tenancy := platformFakes()
 	platform := &recordPlatform{}
-	handler := NewHandler(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, Platform: platform, Standalone: true, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour,
+	handler := NewHandler(Options{PlatformAccess: builtinPlatformAccess{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Auth: auth, Tenancy: tenancy, Platform: platform, Standalone: true, BaseURL: "http://app.localhost:8080", Development: true, SessionTTL: time.Hour,
 		Ownership: map[string]string{"tenant": "control_plane", "tenant_domain": "local", "organization": "local", "member": "control_plane", "organization_membership": "local"}})
 	base := "http://app.localhost:8080/platform/tenants/" + httpTenantID
 	if rec := request(t, handler, http.MethodPost, base+"/record", strings.NewReader("name=Renamed"), session()); rec.Code != http.StatusForbidden || platform.record.Name != "" {
@@ -206,7 +206,7 @@ func TestReadinessAndSignalsFollowTheOwnerState(t *testing.T) {
 			if got := row.Readiness(); got != test.want {
 				t.Fatalf("readiness=%s want=%s", got, test.want)
 			}
-			signals := tenantSignals(ctx, row, true)
+			signals := tenantSignals(ctx, row, true, adminCan)
 			if test.signal == "" {
 				if len(signals) != 0 {
 					t.Fatalf("signals=%+v", signals)

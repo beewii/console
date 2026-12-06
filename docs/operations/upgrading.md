@@ -56,6 +56,23 @@ access notices and keeps every tenant message.
 Migration 000033 indexes the team journal among the platform events. Writes to
 `platform_events`, such as a tenant change, wait while it builds.
 
+## Custom platform roles
+
+Migration 000034 adds `access_roles` and `access_role_permissions`, and lets a
+console grant hold a custom role instead of a built-in one, its `builtin_role`
+then NULL. A replica of an earlier release cannot read such a grant: the
+session and sign-in of its holder fail there. Upgrade every replica before
+anyone assigns a custom role on the Team page; creating roles and setting their
+permissions is safe earlier. The down migration refuses while a custom role
+exists: give its holders another role and delete it on the Roles page first.
+Like every refusing down migration, it leaves the migration version marked
+dirty (`console migrate version` reports it). Once the roles are deleted, mark
+version 34 clean again, then retry:
+
+```sql
+UPDATE schema_migrations SET version = 34, dirty = false;
+```
+
 ## Source URL requirement
 
 `CONSOLE_SOURCE_URL` is required outside development. Every command that loads

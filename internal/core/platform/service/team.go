@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/beewii/console/internal/core/platform/domain"
 )
@@ -36,22 +35,41 @@ func (s *Service) TeamEvents(ctx context.Context, actor domain.Actor) ([]domain.
 }
 
 // AssignableRoles returns the roles the actor may assign, change or revoke,
-// none without team.manage.
-func (s *Service) AssignableRoles(actor domain.Actor) []string {
+// none without team.manage: the built-in ones, then the custom ones, each
+// with the definition the guard checked.
+func (s *Service) AssignableRoles(ctx context.Context, actor domain.Actor) ([]domain.AssignableRole, error) {
 	if domain.Authorize(actor, domain.PermissionTeamManage) != nil || s.roles == nil {
-		return nil
+		return nil, nil
 	}
-	return s.roles.AssignableRoles(actor.Permissions)
+	custom, err := s.store.CustomRoles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list platform roles: %w", err)
+	}
+	var roles []domain.AssignableRole
+	for _, ref := range s.roles.AssignableRoles(actor.Permissions, custom) {
+		role := domain.AssignableRole{Ref: ref}
+		for _, definition := range custom {
+			if definition.Ref() == ref {
+				role.Name, role.Version = definition.Name, definition.Version
+			}
+		}
+		roles = append(roles, role)
+	}
+	return roles, nil
 }
 
 // assignable authorizes a team act and returns the roles the actor may touch.
-// A role outside them is refused before the store is reached.
-func (s *Service) assignable(actor domain.Actor, role string) ([]string, error) {
+// A role outside them is refused before the store is reached, which checks
+// them again under its lock.
+func (s *Service) assignable(ctx context.Context, actor domain.Actor, role string) ([]domain.AssignableRole, error) {
 	if err := domain.Authorize(actor, domain.PermissionTeamManage); err != nil {
 		return nil, err
 	}
-	roles := s.AssignableRoles(actor)
-	if role != "" && !slices.Contains(roles, role) {
+	roles, err := s.AssignableRoles(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := domain.FindAssignable(roles, role); role != "" && !ok {
 		return nil, domain.ErrForbidden
 	}
 	return roles, nil
@@ -61,17 +79,18 @@ func (s *Service) assignable(actor domain.Actor, role string) ([]string, error) 
 // to have signed in with the address: the grant waits on a pending principal
 // until someone does with that verified address.
 func (s *Service) AddMember(ctx context.Context, actor domain.Actor, email, role string) error {
-	if _, err := s.assignable(actor, role); err != nil {
+	roles, err := s.assignable(ctx, actor, role)
+	if err != nil {
 		return err
 	}
 	if role == "" {
 		return &domain.ValidationError{Field: "role", Message: "is required"}
 	}
-	email, err := domain.NormalizeMemberEmail(email)
+	email, err = domain.NormalizeMemberEmail(email)
 	if err != nil {
 		return err
 	}
-	if err := s.store.AddMember(ctx, actor, email, role); err != nil {
+	if err := s.store.AddMember(ctx, actor, email, role, roles); err != nil {
 		return fmt.Errorf("add platform team member: %w", err)
 	}
 	return nil
@@ -79,7 +98,7 @@ func (s *Service) AddMember(ctx context.Context, actor domain.Actor, email, role
 
 // ChangeMemberRole replaces the role of a member's console grant.
 func (s *Service) ChangeMemberRole(ctx context.Context, actor domain.Actor, principalID, role string) error {
-	roles, err := s.assignable(actor, role)
+	roles, err := s.assignable(ctx, actor, role)
 	if err != nil {
 		return err
 	}
@@ -98,7 +117,7 @@ func (s *Service) ChangeMemberRole(ctx context.Context, actor domain.Actor, prin
 // RevokeMember removes a member's console grant once the actor has typed the
 // member's address again.
 func (s *Service) RevokeMember(ctx context.Context, actor domain.Actor, principalID, email string) error {
-	roles, err := s.assignable(actor, "")
+	roles, err := s.assignable(ctx, actor, "")
 	if err != nil {
 		return err
 	}

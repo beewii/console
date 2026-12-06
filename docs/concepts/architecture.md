@@ -90,11 +90,14 @@ The authorization axes remain independent:
   the plugin pages;
 - `org:owner`, `org:admin`, and `org:member` control one organization; owners
   and admins hold `manage_teams` for its teams;
-- platform roles, `admin:platform` and `operator:platform`, resolve into the
+- platform roles, the built-in `admin:platform` and `operator:platform` and
+  the custom roles defined on `/platform/roles`, resolve into the
   platform permission catalog that local `/platform` routes and platform acts
   ask for. The `access` core context resolves roles into permissions for a
   scope; the platform context keeps its own vocabulary and an adapter converts
-  it, so tenant roles can reuse the same resolution later.
+  it, so tenant roles can reuse the same resolution later. A custom role is
+  stored data the adapter appends to the code catalog under its reference;
+  implications and the catalog itself stay in code.
 
 A platform administrator is not implicitly a tenant account. The actor may name
 their own verified email as the first owner; the new tenant account is then

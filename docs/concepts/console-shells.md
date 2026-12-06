@@ -77,9 +77,9 @@ hostname. Both shells are sidebar layouts collapsible with Ctrl B; Ctrl K opens 
 | `owners.add` | add an owner to a tenant, and correct the address of an owner who never signed in |
 | `applications.read` | Applications and an application page |
 | `plugins.use` | the platform plugin console and platform plugin pages; on the principal pages of platform plugins, which stay open to any signed-in principal, the `admin:platform` plugin role |
-| `team.read` | Team: the staff, their pending state, the source, role, grantor and last sign-in of each grant, and the access journal of the last 100 `platform_member.*` events |
+| `team.read` | Team: the staff, their pending state, the source, role, grantor and last sign-in of each grant, and the access journal of the last 100 `platform_member.*` events; Roles, read-only |
 | `team.manage` | add a person by email, change the role of a console grant, and revoke it by typing the address again |
-| `roles.manage` | reserved for the platform roles page |
+| `roles.manage` | create, rename and delete custom roles on Roles, and set their permissions, within the permissions the viewer holds |
 
 `admin:platform` holds every permission. `operator:platform` holds all of them
 except `team.read`, `team.manage` and `roles.manage`. Acting implies reading:
@@ -105,6 +105,31 @@ first console grant queues the platform access notice in the same transaction as
 grant and its audit; a role change queues nothing, a revocation withdraws a notice not
 yet sent, and a grant made after a revocation queues a new one. The team is the console's own, so its acts need no console-writes
 ownership.
+
+The Roles page (`/platform/roles`) shows every permission, grouped by resource,
+against every role, with filters by resource and by role kept in the URL. The
+built-in roles are read-only, marked with a lock. Each cell is a checkbox: filled
+for a permission the role grants itself, dashed for one it holds only through
+another, whose title names the permissions it comes through. A custom role grants
+exactly the permissions ticked for it, and each brings the ones it implies. A
+custom role's column header shows its member count and opens its edit and delete
+dialogs; the New role button opens the create dialog, and a refused form opens
+again with its reason. A new role grants nothing until its
+permissions are set, and the Team page offers it like a built-in role, its name
+marked as custom so that it cannot pass for a built-in role. A grant
+names a custom role by its ID, as `custom:<id>`, so a rename changes no grant;
+a role a grant holds cannot be deleted (409). A viewer changes, renames or
+deletes a role only when they hold every permission it grants, before and after
+the change, implications included; anything else is refused with 403, and a cell
+they may not set is locked. Each cell is a submit button posted through HTMX,
+which gets the matrix back, a refusal named inside, or a plain form without
+HTMX. A cell
+form asks for a state, granted or not, so sending it twice changes nothing more,
+and a cell decided while another act changed the role is decided again once;
+the edit form carries the role's version, and a role changed since the page was
+loaded is refused with 409 rather than overwritten. Every role act takes the team
+lock, records `platform_role.*` in the platform audit, outside the team journal,
+and reaches the sessions of the role's holders at their next request.
 
 An owner hands a tenant over in two steps. They appoint another owner from that person's
 page, then remove their own role from their own page, which offers this only while

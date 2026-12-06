@@ -84,9 +84,12 @@ type Identity struct {
 	// Locale is the account's interface language, a canonical tag or empty.
 	Locale     string
 	TenantRole string
-	// PlatformRoles are read from the principal's platform role assignments
-	// on every request.
-	PlatformRoles []string
+	// PlatformRoles are the references of the principal's platform roles, and
+	// PlatformRoleGrants the explicit permissions of each custom one among
+	// them, both read from its assignments and the role definitions on every
+	// request.
+	PlatformRoles      []string
+	PlatformRoleGrants map[string][]string
 }
 
 type Provider struct {

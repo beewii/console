@@ -5,6 +5,7 @@ package persistence
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -19,7 +20,8 @@ import (
 
 func grantsOf(t *testing.T, f platformStoreFixture, principalID string) map[string]string {
 	t.Helper()
-	rows, err := f.owner.Query(`SELECT source, builtin_role FROM platform_role_assignments WHERE principal_id = $1`, principalID)
+	// Read through jsonb, so it also runs on a schema before custom roles.
+	rows, err := f.owner.Query(`SELECT a.source, COALESCE(to_jsonb(a)->>'builtin_role', 'custom:' || (to_jsonb(a)->>'custom_role_id')) FROM platform_role_assignments a WHERE a.principal_id = $1`, principalID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -567,13 +569,22 @@ func TestSessionReadsAssignmentsOnEveryRequest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(identity.PlatformRoles, selected.PlatformRoles) {
-			t.Fatalf("session=%v selected=%v", identity.PlatformRoles, selected.PlatformRoles)
+		if !slices.Equal(identity.PlatformRoles, selected.PlatformRoles) || !maps.EqualFunc(identity.PlatformRoleGrants, selected.PlatformRoleGrants, slices.Equal) {
+			t.Fatalf("session=%v %v selected=%v %v", identity.PlatformRoles, identity.PlatformRoleGrants, selected.PlatformRoles, selected.PlatformRoleGrants)
+		}
+		for ref := range identity.PlatformRoleGrants {
+			if !slices.Contains(identity.PlatformRoles, ref) {
+				t.Fatalf("grants of a role not held: %v", identity.PlatformRoleGrants)
+			}
 		}
 		return identity.PlatformRoles
 	}
 	if got := roles(); len(got) != 0 {
 		t.Fatalf("roles=%v", got)
+	}
+	const customRole = "96000000-0000-0000-0000-000000000003"
+	if _, err := f.owner.Exec(`INSERT INTO access_roles (id, scope, name) VALUES ($1, 'platform', 'Readers')`, customRole); err != nil {
+		t.Fatal(err)
 	}
 	for _, step := range []struct {
 		statement string
@@ -581,6 +592,8 @@ func TestSessionReadsAssignmentsOnEveryRequest(t *testing.T) {
 	}{
 		{`INSERT INTO platform_role_assignments (principal_id, source, builtin_role, granted_at) VALUES ($1, 'console', 'admin:platform', now())`, []string{authdomain.PlatformAdmin}},
 		{`UPDATE platform_role_assignments SET builtin_role = 'operator:platform' WHERE principal_id = $1`, []string{authdomain.PlatformOperator}},
+		{`UPDATE platform_role_assignments SET builtin_role = NULL, custom_role_id = '` + customRole + `' WHERE principal_id = $1`, []string{"custom:" + customRole}},
+		{`INSERT INTO access_role_permissions (role_id, permission) SELECT custom_role_id, 'team.read' FROM platform_role_assignments WHERE principal_id = $1`, []string{"custom:" + customRole}},
 		{`DELETE FROM platform_role_assignments WHERE principal_id = $1`, nil},
 	} {
 		if _, err := f.owner.Exec(step.statement, member.ID); err != nil {

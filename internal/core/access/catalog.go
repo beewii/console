@@ -66,8 +66,23 @@ func Assignable(catalog Catalog, held []string) []string {
 // Resolve returns the permissions granted by the named roles, closed over the
 // catalog's implications. An unknown role grants nothing, and a key the
 // catalog does not declare is dropped before its implications are followed,
-// so it confers nothing either.
+// so it confers nothing either. A role stored outside the code is resolved
+// the same way once the caller adds it to Roles under its reference.
 func Resolve(catalog Catalog, roles []string) PermissionSet {
+	var keys []string
+	for _, name := range roles {
+		for _, role := range catalog.Roles {
+			if role.Name == name {
+				keys = append(keys, role.Permissions...)
+			}
+		}
+	}
+	return Close(catalog, keys)
+}
+
+// Close returns keys closed over the catalog's implications. A key the
+// catalog does not declare is dropped, with everything it would imply.
+func Close(catalog Catalog, keys []string) PermissionSet {
 	known := make(map[string]struct{}, len(catalog.Permissions))
 	for _, key := range catalog.Permissions {
 		known[key] = struct{}{}
@@ -84,15 +99,8 @@ func Resolve(catalog Catalog, roles []string) PermissionSet {
 		set.keys[key] = struct{}{}
 		pending = append(pending, key)
 	}
-	for _, name := range roles {
-		for _, role := range catalog.Roles {
-			if role.Name != name {
-				continue
-			}
-			for _, key := range role.Permissions {
-				add(key)
-			}
-		}
+	for _, key := range keys {
+		add(key)
 	}
 	for len(pending) > 0 {
 		key := pending[len(pending)-1]
@@ -102,4 +110,19 @@ func Resolve(catalog Catalog, roles []string) PermissionSet {
 		}
 	}
 	return set
+}
+
+// ImpliedBy returns the keys of explicit, in their order, that imply key
+// through the catalog's implications, key itself excluded.
+func ImpliedBy(catalog Catalog, explicit []string, key string) []string {
+	var sources []string
+	for _, grant := range explicit {
+		if grant == key {
+			continue
+		}
+		if Close(catalog, []string{grant}).Has(key) {
+			sources = append(sources, grant)
+		}
+	}
+	return sources
 }

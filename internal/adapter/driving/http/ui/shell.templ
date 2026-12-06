@@ -149,6 +149,7 @@ templ PlatformLayout(p PlatformShell) {
 						}
 						if p.Can.Team {
 							@navItem("/platform/team", t(ctx, "nav.team"), icon.Users, p.Section == "team", 0)
+							@navItem("/platform/roles", t(ctx, "nav.roles"), icon.ShieldCheck, p.Section == "roles", 0)
 						}
 					}
 				}

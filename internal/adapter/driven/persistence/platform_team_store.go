@@ -18,11 +18,12 @@ import (
 // address; its Email is then empty.
 func (s *PlatformStore) Team(ctx context.Context) ([]platformdomain.Member, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT p.id, COALESCE(p.email, ''), a.source, a.builtin_role, COALESCE(g.email, ''), g.id IS NULL, a.granted_at,
+		SELECT p.id, COALESCE(p.email, ''), a.source, `+roleRefExpr+`, COALESCE(r.name, ''), COALESCE(g.email, ''), g.id IS NULL, a.granted_at,
 			NOT EXISTS (SELECT 1 FROM external_identities i WHERE i.principal_id = p.id),
 			(SELECT max(i.last_login_at) FROM external_identities i WHERE i.principal_id = p.id)
 		FROM platform_role_assignments a
 		JOIN principals p ON p.id = a.principal_id
+		LEFT JOIN access_roles r ON r.id = a.custom_role_id
 		LEFT JOIN principals g ON g.id = a.granted_by
 		ORDER BY p.email NULLS LAST, p.id, CASE a.source WHEN 'config' THEN 0 WHEN 'idp' THEN 1 ELSE 2 END`)
 	if err != nil {
@@ -34,7 +35,7 @@ func (s *PlatformStore) Team(ctx context.Context) ([]platformdomain.Member, erro
 		var member platformdomain.Member
 		var grant platformdomain.Grant
 		var lastSignIn *time.Time
-		if err := rows.Scan(&member.PrincipalID, &member.Email, &grant.Source, &grant.Role, &grant.GrantedBy, &grant.GrantorGone, &grant.GrantedAt, &member.Pending, &lastSignIn); err != nil {
+		if err := rows.Scan(&member.PrincipalID, &member.Email, &grant.Source, &grant.Role, &grant.RoleName, &grant.GrantedBy, &grant.GrantorGone, &grant.GrantedAt, &member.Pending, &lastSignIn); err != nil {
 			return nil, fmt.Errorf("scan platform team member: %w", err)
 		}
 		if n := len(members); n > 0 && members[n-1].PrincipalID == member.PrincipalID {
@@ -115,8 +116,11 @@ func (s *PlatformStore) teamActOnce(ctx context.Context, actor platformdomain.Ac
 	return nil
 }
 
-func (s *PlatformStore) AddMember(ctx context.Context, actor platformdomain.Actor, email, role string) error {
+func (s *PlatformStore) AddMember(ctx context.Context, actor platformdomain.Actor, email, role string, assignable []platformdomain.AssignableRole) error {
 	return s.teamAct(ctx, actor, func(tx pgx.Tx, at time.Time) error {
+		if err := requireAssignable(ctx, tx, assignable, role); err != nil {
+			return err
+		}
 		principalID, _, err := lockPrincipalByEmail(ctx, tx, email, at)
 		if err != nil {
 			return fmt.Errorf("resolve platform team member: %w", err)
@@ -129,7 +133,8 @@ func (s *PlatformStore) AddMember(ctx context.Context, actor platformdomain.Acto
 		if held {
 			return platformdomain.ErrConflict
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO platform_role_assignments (principal_id, source, builtin_role, granted_by, granted_at) VALUES ($1, 'console', $2, $3, $4)`, principalID, role, actor.PrincipalID, at); err != nil {
+		builtin, custom := roleColumns(role)
+		if _, err := tx.Exec(ctx, `INSERT INTO platform_role_assignments (principal_id, source, builtin_role, custom_role_id, granted_by, granted_at) VALUES ($1, 'console', $2, $3, $4, $5)`, principalID, builtin, custom, actor.PrincipalID, at); err != nil {
 			return fmt.Errorf("write console platform grant: %w", err)
 		}
 		// A grant is activity for the orphan retention, as at sign-in.
@@ -157,10 +162,13 @@ func (s *PlatformStore) AddMember(ctx context.Context, actor platformdomain.Acto
 	})
 }
 
-func (s *PlatformStore) ChangeMemberRole(ctx context.Context, actor platformdomain.Actor, principalID, role string, assignable []string) error {
+func (s *PlatformStore) ChangeMemberRole(ctx context.Context, actor platformdomain.Actor, principalID, role string, assignable []platformdomain.AssignableRole) error {
 	return s.teamAct(ctx, actor, func(tx pgx.Tx, at time.Time) error {
 		_, current, err := lockConsoleGrant(ctx, tx, principalID, assignable)
 		if err != nil || current == role {
+			return err
+		}
+		if err := requireAssignable(ctx, tx, assignable, role); err != nil {
 			return err
 		}
 		if current == platformdomain.RoleAdmin {
@@ -168,7 +176,8 @@ func (s *PlatformStore) ChangeMemberRole(ctx context.Context, actor platformdoma
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE platform_role_assignments SET builtin_role = $2, granted_by = $3, granted_at = $4 WHERE principal_id = $1 AND source = 'console'`, principalID, role, actor.PrincipalID, at); err != nil {
+		builtin, custom := roleColumns(role)
+		if _, err := tx.Exec(ctx, `UPDATE platform_role_assignments SET builtin_role = $2, custom_role_id = $3, granted_by = $4, granted_at = $5 WHERE principal_id = $1 AND source = 'console'`, principalID, builtin, custom, actor.PrincipalID, at); err != nil {
 			return fmt.Errorf("change console platform grant: %w", err)
 		}
 		if _, err := syncPlatformRoles(ctx, tx, principalID, at); err != nil {
@@ -178,7 +187,7 @@ func (s *PlatformStore) ChangeMemberRole(ctx context.Context, actor platformdoma
 	})
 }
 
-func (s *PlatformStore) RevokeMember(ctx context.Context, actor platformdomain.Actor, principalID, email string, assignable []string) error {
+func (s *PlatformStore) RevokeMember(ctx context.Context, actor platformdomain.Actor, principalID, email string, assignable []platformdomain.AssignableRole) error {
 	return s.teamAct(ctx, actor, func(tx pgx.Tx, at time.Time) error {
 		address, current, err := lockConsoleGrant(ctx, tx, principalID, assignable)
 		if err != nil {
@@ -213,7 +222,7 @@ func (s *PlatformStore) RevokeMember(ctx context.Context, actor platformdomain.A
 // lockConsoleGrant locks a member's principal and reads its address and
 // console role. A member holding other grants only is read-only, and a
 // console role outside assignable is beyond the actor.
-func lockConsoleGrant(ctx context.Context, tx pgx.Tx, principalID string, assignable []string) (email, role string, err error) {
+func lockConsoleGrant(ctx context.Context, tx pgx.Tx, principalID string, assignable []platformdomain.AssignableRole) (email, role string, err error) {
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(email, '') FROM principals WHERE id = $1 FOR UPDATE`, principalID).Scan(&email); errors.Is(err, pgx.ErrNoRows) {
 		return "", "", platformdomain.ErrNotFound
 	} else if err != nil {
@@ -221,8 +230,8 @@ func lockConsoleGrant(ctx context.Context, tx pgx.Tx, principalID string, assign
 	}
 	var sources []string
 	if err := tx.QueryRow(ctx, `
-		SELECT COALESCE(array_agg(source ORDER BY source), '{}'), COALESCE(max(builtin_role) FILTER (WHERE source = 'console'), '')
-		FROM platform_role_assignments WHERE principal_id = $1`, principalID).Scan(&sources, &role); err != nil {
+		SELECT COALESCE(array_agg(a.source ORDER BY a.source), '{}'), COALESCE(max(`+roleRefExpr+`) FILTER (WHERE a.source = 'console'), '')
+		FROM platform_role_assignments a WHERE a.principal_id = $1`, principalID).Scan(&sources, &role); err != nil {
 		return "", "", fmt.Errorf("query platform grants: %w", err)
 	}
 	switch {
@@ -230,18 +239,54 @@ func lockConsoleGrant(ctx context.Context, tx pgx.Tx, principalID string, assign
 		return "", "", platformdomain.ErrNotFound
 	case role == "":
 		return "", "", platformdomain.ErrRefused
-	case !slices.Contains(assignable, role):
-		return "", "", platformdomain.ErrForbidden
+	}
+	if err := requireAssignable(ctx, tx, assignable, role); err != nil {
+		return "", "", err
 	}
 	return email, role, nil
+}
+
+// requireAssignable refuses a role outside assignable, and a custom role
+// whose definition changed since the guard checked it. Every writer of a
+// role definition holds the team lock, so the version read here holds until
+// the act commits.
+func requireAssignable(ctx context.Context, tx pgx.Tx, assignable []platformdomain.AssignableRole, ref string) error {
+	role, ok := platformdomain.FindAssignable(assignable, ref)
+	if !ok {
+		return platformdomain.ErrForbidden
+	}
+	id, custom := platformdomain.CustomRoleID(ref)
+	if !custom {
+		return nil
+	}
+	var version int64
+	err := tx.QueryRow(ctx, `SELECT version FROM access_roles WHERE id = $1`, id).Scan(&version)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && version != role.Version {
+		return platformdomain.ErrStale
+	}
+	if err != nil {
+		return fmt.Errorf("read platform role version: %w", err)
+	}
+	return nil
+}
+
+// roleColumns splits a role reference into the builtin_role and
+// custom_role_id of a grant, one of them NULL.
+func roleColumns(ref string) (builtin, custom any) {
+	if id, ok := platformdomain.CustomRoleID(ref); ok {
+		return nil, id
+	}
+	return ref, nil
 }
 
 // requireActorRoles refuses an actor who no longer holds every role its
 // permissions came from. Every assignment writer locks the principal first,
 // so the share lock waits for a sign-in rewriting the actor's grants; the
 // roles are read in a second statement, whose snapshot sees what that sign-in
-// committed. An actor whose roles only grew keeps its permissions, since a
-// role set grants the union of its roles.
+// committed. A custom role's definition changes only under the team lock,
+// which the act holds: each must still grant every permission the request
+// read in it. An actor whose roles or their permissions only grew keeps its
+// permissions, since a role set grants the union of its roles.
 func requireActorRoles(ctx context.Context, tx pgx.Tx, actor platformdomain.Actor) error {
 	if len(actor.Roles) == 0 {
 		return platformdomain.ErrForbidden
@@ -250,12 +295,22 @@ func requireActorRoles(ctx context.Context, tx pgx.Tx, actor platformdomain.Acto
 		return fmt.Errorf("lock platform team actor: %w", err)
 	}
 	var current []string
-	if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT DISTINCT builtin_role FROM platform_role_assignments WHERE principal_id = $1)`, actor.PrincipalID).Scan(&current); err != nil {
+	var grants map[string][]string
+	err := tx.QueryRow(ctx, `SELECT `+platformRolesColumn+`, `+platformRoleGrantsColumn+` FROM principals p WHERE p.id = $1`, actor.PrincipalID).Scan(&current, &grants)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return platformdomain.ErrForbidden
+	}
+	if err != nil {
 		return fmt.Errorf("read platform team actor: %w", err)
 	}
 	for _, role := range actor.Roles {
 		if !slices.Contains(current, role) {
 			return platformdomain.ErrForbidden
+		}
+		for _, permission := range actor.RoleGrants[role] {
+			if !slices.Contains(grants[role], string(permission)) {
+				return platformdomain.ErrForbidden
+			}
 		}
 	}
 	return nil

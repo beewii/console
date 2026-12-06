@@ -17,40 +17,88 @@ type teamCall struct {
 	assignable                    []string
 }
 
+func refs(roles []domain.AssignableRole) []string {
+	var out []string
+	for _, role := range roles {
+		out = append(out, role.Ref)
+	}
+	return out
+}
+
 func (s *platformStore) Team(context.Context) ([]domain.Member, error) { return nil, s.err }
 func (s *platformStore) TeamEvents(_ context.Context, limit int) ([]domain.TeamEvent, error) {
 	s.limit = limit
 	return nil, s.err
 }
-func (s *platformStore) AddMember(_ context.Context, _ domain.Actor, email, role string) error {
-	s.team = teamCall{act: "add", email: email, role: role}
+func (s *platformStore) AddMember(_ context.Context, _ domain.Actor, email, role string, assignable []domain.AssignableRole) error {
+	s.team = teamCall{act: "add", email: email, role: role, assignable: refs(assignable)}
 	return s.err
 }
-func (s *platformStore) ChangeMemberRole(_ context.Context, _ domain.Actor, principalID, role string, assignable []string) error {
-	s.team = teamCall{act: "change", principalID: principalID, role: role, assignable: assignable}
+func (s *platformStore) ChangeMemberRole(_ context.Context, _ domain.Actor, principalID, role string, assignable []domain.AssignableRole) error {
+	s.team = teamCall{act: "change", principalID: principalID, role: role, assignable: refs(assignable)}
 	return s.err
 }
-func (s *platformStore) RevokeMember(_ context.Context, _ domain.Actor, principalID, email string, assignable []string) error {
-	s.team = teamCall{act: "revoke", principalID: principalID, email: email, assignable: assignable}
+func (s *platformStore) RevokeMember(_ context.Context, _ domain.Actor, principalID, email string, assignable []domain.AssignableRole) error {
+	s.team = teamCall{act: "revoke", principalID: principalID, email: email, assignable: refs(assignable)}
 	return s.err
 }
 
-// heldRoles assigns a role when the actor holds every permission listed for
-// it, like the access engine does over the platform catalog.
+// heldRoles assigns a role when the actor holds every permission its
+// closure grants, like the access engine does over the platform catalog.
 type heldRoles map[string][]domain.Permission
 
-func (r heldRoles) AssignableRoles(held []domain.Permission) []string {
+func (r heldRoles) AssignableRoles(held []domain.Permission, custom []domain.CustomRole) []string {
+	within := func(permissions []domain.Permission) bool {
+		for _, permission := range r.Closure(permissions) {
+			if !slices.Contains(held, permission) {
+				return false
+			}
+		}
+		return true
+	}
 	var roles []string
 	for _, name := range []string{domain.RoleAdmin, domain.RoleOperator} {
-		within := true
-		for _, permission := range r[name] {
-			within = within && slices.Contains(held, permission)
-		}
-		if within {
+		if within(r[name]) {
 			roles = append(roles, name)
 		}
 	}
+	for _, role := range custom {
+		if within(role.Permissions) {
+			roles = append(roles, role.Ref())
+		}
+	}
 	return roles
+}
+
+func (heldRoles) Closure(permissions []domain.Permission) []domain.Permission {
+	set := map[domain.Permission]bool{}
+	pending := slices.Clone(permissions)
+	for len(pending) > 0 {
+		permission := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if set[permission] || !domain.KnownPermission(permission) {
+			continue
+		}
+		set[permission] = true
+		pending = append(pending, domain.Implications()[permission]...)
+	}
+	var closed []domain.Permission
+	for _, permission := range domain.Permissions() {
+		if set[permission] {
+			closed = append(closed, permission)
+		}
+	}
+	return closed
+}
+
+func (r heldRoles) ImpliedBy(explicit []domain.Permission, permission domain.Permission) []domain.Permission {
+	var sources []domain.Permission
+	for _, grant := range explicit {
+		if grant != permission && slices.Contains(r.Closure([]domain.Permission{grant}), permission) {
+			sources = append(sources, grant)
+		}
+	}
+	return sources
 }
 
 var builtinHeldRoles = heldRoles{
@@ -61,18 +109,27 @@ var builtinHeldRoles = heldRoles{
 func TestTeamActsRefuseEscalationBeforeTheStore(t *testing.T) {
 	ctx := context.Background()
 	limited := domain.Actor{PrincipalID: platformPrincipal, Permissions: []domain.Permission{domain.PermissionTeamRead, domain.PermissionTeamManage, domain.PermissionTenantsRead}}
-	service := New(refusingStore{}, builtinHeldRoles)
-	if got := service.AssignableRoles(limited); !slices.Equal(got, []string{domain.RoleOperator}) {
-		t.Fatalf("assignable=%v", got)
+	store := &platformStore{customRoles: []domain.CustomRole{
+		{ID: customRoleID, Name: "Reader", Version: 3, Permissions: []domain.Permission{domain.PermissionTenantsRead}},
+		{ID: otherRoleID, Name: "Editor", Version: 1, Permissions: []domain.Permission{domain.PermissionTenantsEdit}},
+	}}
+	service := New(store, builtinHeldRoles)
+	got, err := service.AssignableRoles(ctx, limited)
+	if err != nil || !slices.Equal(refs(got), []string{domain.RoleOperator, "custom:" + customRoleID}) || got[1].Name != "Reader" || got[1].Version != 3 {
+		t.Fatalf("assignable=%+v err=%v", got, err)
 	}
 	for name, call := range map[string]func() error{
 		"add admin":    func() error { return service.AddMember(ctx, limited, "new@example.test", domain.RoleAdmin) },
 		"change admin": func() error { return service.ChangeMemberRole(ctx, limited, teamMember, domain.RoleAdmin) },
 		"add unknown":  func() error { return service.AddMember(ctx, limited, "new@example.test", "owner:platform") },
+		"add editor":   func() error { return service.AddMember(ctx, limited, "new@example.test", "custom:"+otherRoleID) },
 	} {
 		if err := call(); !errors.Is(err, domain.ErrForbidden) {
 			t.Fatalf("%s: %v", name, err)
 		}
+	}
+	if store.team.act != "" {
+		t.Fatalf("a refused act reached the store: %+v", store.team)
 	}
 	if err := New(refusingStore{}, nil).AddMember(ctx, domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}, "new@example.test", domain.RoleOperator); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("without a role catalog: %v", err)

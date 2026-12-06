@@ -9,7 +9,10 @@
 // lifecycle, including retention deletion. Narrow SECURITY DEFINER functions
 // resolve only the active tenant accounts of one principal and never
 // organization data.
-// platform_role_assignments keeps one platform role per principal and source.
+// platform_role_assignments keeps one platform role per principal and source:
+// a built-in role, or for a console grant only a custom role of access_roles,
+// which restricts its deletion. The session reads the role references and, as
+// JSON, the explicit permissions of each custom role on every request.
 // ResolvePrincipal rewrites the config and idp rows of the signing-in
 // principal; SyncConfiguredAdmins, run by serve before it listens under an
 // advisory lock, the config rows of the configured list. Both audit real
@@ -31,7 +34,15 @@
 // the actor, share-locked, still holds every role of the request, recheck the
 // stored role against the roles the actor may touch, keep config and idp rows
 // read-only, and refuse to take the last admin:platform of any source,
-// share-locking the grant they rely on against a concurrent sign-in. An act
+// share-locking the grant they rely on against a concurrent sign-in. A custom
+// role of the actor must still grant every permission the request read in it,
+// and the role a grant gets or loses must keep the version the guard checked.
+// CreateRole, UpdateRole, DeleteRole and SetRolePermission take the same lock,
+// lock the role row, require the version the caller checked and bump it on a
+// real change, recording platform_role.* events by role ID, or role ID and
+// permission key, only then. The down migration of 000034 locks
+// platform_role_assignments and access_roles, in that order, before it refuses
+// while a custom role exists. An act
 // aborted as a deadlock with startup or a fold runs again once, as they do. Sign-in
 // and startup do not take that lock: their sources stay authoritative. The
 // outbox addresses a tenant account or, for the platform notice, a principal.

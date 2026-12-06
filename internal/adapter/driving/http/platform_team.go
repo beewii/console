@@ -18,7 +18,7 @@ type teamPageState struct {
 	Events  []platformdomain.TeamEvent
 	// Roles are the roles the viewer may assign, change or revoke, none
 	// without team.manage: a control is shown only on a grant they may touch.
-	Roles  []string
+	Roles  []platformdomain.AssignableRole
 	Notice string
 	Error  string
 	Form   teamForm
@@ -34,7 +34,11 @@ func (h *handler) teamPage(r *http.Request) (teamPageState, error) {
 	if err != nil {
 		return teamPageState{}, err
 	}
-	return teamPageState{Members: members, Events: events, Roles: h.platform.AssignableRoles(actor), Notice: r.URL.Query().Get("notice")}, nil
+	roles, err := h.platform.AssignableRoles(r.Context(), actor)
+	if err != nil {
+		return teamPageState{}, err
+	}
+	return teamPageState{Members: members, Events: events, Roles: roles, Notice: r.URL.Query().Get("notice")}, nil
 }
 
 func (h *handler) renderTeam(w http.ResponseWriter, r *http.Request, status int, state teamPageState) {
@@ -69,6 +73,8 @@ func teamRefusal(ctx context.Context, err error) (int, string) {
 		return http.StatusConflict, t(ctx, "platform.team.already_member")
 	case errors.Is(err, platformdomain.ErrRefused):
 		return http.StatusConflict, t(ctx, "platform.team.read_only")
+	case errors.Is(err, platformdomain.ErrStale):
+		return http.StatusConflict, t(ctx, "platform.roles.stale")
 	}
 	return 0, ""
 }
@@ -137,13 +143,17 @@ func (h *handler) platformRevokeMember(w http.ResponseWriter, r *http.Request) {
 	h.finishTeamAct(w, r, err, "member-revoked", teamForm{})
 }
 
-// platformRoleLabel names a built-in platform role, and any other by itself.
-func platformRoleLabel(ctx context.Context, role string) string {
-	switch role {
-	case platformdomain.RoleAdmin:
+// platformRoleLabel names a platform role: a built-in one in the viewer's
+// language, a custom one by its name marked as custom, so that a role named
+// like a built-in one cannot pass for it, and any other by its reference.
+func platformRoleLabel(ctx context.Context, role, name string) string {
+	switch {
+	case role == platformdomain.RoleAdmin:
 		return t(ctx, "platform.role.admin")
-	case platformdomain.RoleOperator:
+	case role == platformdomain.RoleOperator:
 		return t(ctx, "platform.role.operator")
+	case name != "":
+		return t(ctx, "platform.role.custom", name)
 	}
 	return role
 }
@@ -207,4 +217,25 @@ func teamEventActor(ctx context.Context, event platformdomain.TeamEvent) string 
 		return t(ctx, "platform.team.by", t(ctx, "platform.team.former_member"))
 	}
 	return t(ctx, "platform.team.by", displayOr(event.Actor, t(ctx, "platform.team.no_address")))
+}
+
+// assignable reports whether the viewer may touch a grant of role.
+func assignable(roles []platformdomain.AssignableRole, role string) bool {
+	_, ok := platformdomain.FindAssignable(roles, role)
+	return ok
+}
+
+// defaultTeamRole is the role the add form selects: the one typed before a
+// refusal, else the operator, the least of the built-in roles, else the
+// first role the viewer may assign.
+func defaultTeamRole(state teamPageState) string {
+	for _, preferred := range []string{state.Form.Role, platformdomain.RoleOperator} {
+		if assignable(state.Roles, preferred) {
+			return preferred
+		}
+	}
+	if len(state.Roles) > 0 {
+		return state.Roles[0].Ref
+	}
+	return ""
 }

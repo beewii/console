@@ -151,6 +151,9 @@ templ PlatformLayout(p PlatformShell) {
 							@navItem("/platform/team", t(ctx, "nav.team"), icon.Users, p.Section == "team", 0)
 							@navItem("/platform/roles", t(ctx, "nav.roles"), icon.ShieldCheck, p.Section == "roles", 0)
 						}
+						if p.Can.Audit {
+							@navItem("/platform/audit", t(ctx, "nav.audit"), icon.ScrollText, p.Section == "audit", 0)
+						}
 					}
 				}
 				if len(p.PluginLinks) > 0 {

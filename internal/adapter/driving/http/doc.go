@@ -120,6 +120,16 @@
 // again with its reason: 409 for a taken name, a role in use, a built-in role or
 // a role changed meanwhile, 400 for invalid input. Each act redirects to the
 // matrix with its filters.
+// /platform/audit reads the platform journal to holders of audit.read, newest
+// first, 50 records a page with previous and next links, filtered by actor,
+// action and a period of whole UTC days kept in the URL; a filter it cannot read
+// answers 400 with the page. Each record is a sentence with its actor's current
+// address and its subject's current name, a tenant linked only for tenants.read
+// and a member's address shown only for team.read. /platform/audit.csv exports
+// every record of the same filters with the same four columns, cells that could
+// read as a formula quoted, and refuses past platformdomain.MaxAuditExport by
+// redirecting to the page with a notice rather than cutting the export short.
+// Neither route writes.
 // An owner's own page offers to remove their role only while another active owner
 // exists, and doing so redirects to / because the admin pages close to them. The store's
 // last-owner guard still decides. /admin/organizations/{slug}/members appoints an owner

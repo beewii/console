@@ -1,0 +1,127 @@
+package httpadapter
+
+import (
+	"strconv"
+
+	"github.com/axadrn/shadcn-templ/v2/components/button"
+	"github.com/axadrn/shadcn-templ/v2/components/icon"
+	"github.com/axadrn/shadcn-templ/v2/components/input"
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
+)
+
+templ platformAuditMain(state auditPageState) {
+	@pageHeader(t(ctx, "nav.audit"), t(ctx, "platform.audit.lead")) {
+		@button.Button(button.Props{Href: auditHref("/platform/audit.csv", state.Query, 1), Variant: button.VariantOutline, Attributes: templ.Attributes{"hx-boost": "false", "download": ""}}) {
+			@icon.Download()
+			{ t(ctx, "platform.audit.export") }
+		}
+	}
+	if state.Notice == "export-too-large" {
+		@ui.Notice("warning") {
+			{ t(ctx, "platform.audit.export_too_large", platformdomain.MaxAuditExport) }
+		}
+	}
+	if state.Error != "" {
+		<p role="alert" class="bw-veil-danger mb-6 rounded-xl border px-4 py-3 text-sm">{ state.Error }</p>
+	}
+	<form method="get" action="/platform/audit" aria-label={ t(ctx, "platform.audit.filters") } class="mb-4 flex flex-wrap items-end gap-3 text-sm">
+		<label class="grid gap-1">
+			{ t(ctx, "platform.audit.col.actor") }
+			<select name="actor" class="h-9 rounded-md border bg-background px-2 text-sm">
+				<option value="" selected?={ state.Query.Actor == "" }>{ t(ctx, "platform.audit.any_actor") }</option>
+				for _, actor := range state.Actors {
+					<option value={ actor.PrincipalID } selected?={ actor.PrincipalID == state.Query.Actor }>{ auditActorLabel(ctx, actor) }</option>
+				}
+			</select>
+		</label>
+		<label class="grid gap-1">
+			{ t(ctx, "platform.audit.action") }
+			<select name="action" class="h-9 rounded-md border bg-background px-2 text-sm">
+				<option value="" selected?={ state.Query.Action == "" }>{ t(ctx, "platform.audit.any_action") }</option>
+				for _, group := range auditGroups() {
+					<optgroup label={ t(ctx, "platform.resource."+group) }>
+						for _, action := range auditActions {
+							if action.Group == group {
+								<option value={ action.Code } selected?={ action.Code == state.Query.Action }>{ t(ctx, action.Label) }</option>
+							}
+						}
+					</optgroup>
+				}
+			</select>
+		</label>
+		<label class="grid gap-1">
+			{ t(ctx, "platform.audit.from") }
+			@input.Input(input.Props{Type: "date", Name: "from", Value: state.Query.From, Class: "w-40"})
+		</label>
+		<label class="grid gap-1">
+			{ t(ctx, "platform.audit.to") }
+			@input.Input(input.Props{Type: "date", Name: "to", Value: state.Query.To, Class: "w-40"})
+		</label>
+		<div class="flex gap-2">
+			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline}) {
+				{ t(ctx, "platform.audit.apply") }
+			}
+			if state.Query.Filtered() {
+				@button.Button(button.Props{Href: "/platform/audit", Variant: button.VariantGhost}) {
+					{ t(ctx, "platform.audit.clear") }
+				}
+			}
+		</div>
+	</form>
+	if len(state.Rows) == 0 {
+		if state.Query.Filtered() || state.Page > 1 {
+			@ui.EmptyState(t(ctx, "platform.audit.no_match.title"), t(ctx, "platform.audit.no_match.description"))
+		} else {
+			@ui.EmptyState(t(ctx, "platform.audit.empty.title"), t(ctx, "platform.audit.empty.description"))
+		}
+	} else {
+		<div class="overflow-x-auto rounded-xl border bg-card">
+			<table class="w-full min-w-[640px] text-left text-sm">
+				<thead class="border-b text-muted-foreground">
+					<tr>
+						<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "platform.audit.col.time") }</th>
+						<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "platform.audit.col.actor") }</th>
+						<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "platform.audit.col.event") }</th>
+						<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "platform.audit.col.subject") }</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y">
+					for _, row := range state.Rows {
+						<tr>
+							<td class="whitespace-nowrap px-4 py-2 text-xs text-muted-foreground">
+								<time datetime={ row.OccurredAt.UTC().Format("2006-01-02T15:04:05Z") }>{ row.At }</time>
+							</td>
+							<td class="px-4 py-2">{ row.Actor }</td>
+							<td class="px-4 py-2">{ row.Event }</td>
+							<td class="px-4 py-2">
+								if row.Href != "" {
+									<a href={ templ.SafeURL(row.Href) } class="font-medium underline-offset-4 hover:underline">{ row.Subject }</a>
+								} else {
+									{ row.Subject }
+								}
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+	if state.Page > 1 || state.More {
+		<nav aria-label={ t(ctx, "platform.audit.pages_label") } class="mt-4 flex items-center justify-between text-sm">
+			<span class="text-muted-foreground">{ t(ctx, "platform.audit.page", strconv.Itoa(state.Page)) }</span>
+			<span class="flex gap-2">
+				if state.Page > 1 {
+					@button.Button(button.Props{Href: auditHref("/platform/audit", state.Query, state.Page-1), Variant: button.VariantOutline, Size: button.SizeSm}) {
+						{ t(ctx, "platform.tenants.previous") }
+					}
+				}
+				if state.More {
+					@button.Button(button.Props{Href: auditHref("/platform/audit", state.Query, state.Page+1), Variant: button.VariantOutline, Size: button.SizeSm}) {
+						{ t(ctx, "platform.tenants.next") }
+					}
+				}
+			</span>
+		</nav>
+	}
+}

@@ -225,6 +225,9 @@ func NewHandler(options Options) http.Handler {
 		h.baseMux.HandleFunc("POST /platform/roles/{roleID}/update", h.requirePlatformPermission(platformdomain.PermissionRolesManage, h.platformUpdateRole))
 		h.baseMux.HandleFunc("POST /platform/roles/{roleID}/delete", h.requirePlatformPermission(platformdomain.PermissionRolesManage, h.platformDeleteRole))
 		h.baseMux.HandleFunc("POST /platform/roles/{roleID}/permissions", h.requirePlatformPermission(platformdomain.PermissionRolesManage, h.platformSetRolePermission))
+		// The journal is read-only: no route writes to it.
+		h.baseMux.HandleFunc("GET /platform/audit", h.requirePlatformPermission(platformdomain.PermissionAuditRead, h.platformAudit))
+		h.baseMux.HandleFunc("GET /platform/audit.csv", h.requirePlatformPermission(platformdomain.PermissionAuditRead, h.platformAuditExport))
 	}
 	if h.platformPluginsConsole {
 		// Registered without plugins too, so the console link never leads to a

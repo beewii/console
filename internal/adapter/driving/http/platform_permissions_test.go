@@ -90,6 +90,8 @@ var platformRoutes = map[string]platformRoute{
 	"POST /platform/roles/{roleID}/update":                             {permission: platformdomain.PermissionRolesManage, body: "name=Support&version=2", status: http.StatusSeeOther, location: "/platform/roles?notice=role-updated"},
 	"POST /platform/roles/{roleID}/delete":                             {permission: platformdomain.PermissionRolesManage, status: http.StatusSeeOther, location: "/platform/roles?notice=role-deleted"},
 	"POST /platform/roles/{roleID}/permissions":                        {permission: platformdomain.PermissionRolesManage, body: "permission=tenants.read&granted=true", status: http.StatusSeeOther, location: "/platform/roles?notice=permission-changed"},
+	"GET /platform/audit":                                              {permission: platformdomain.PermissionAuditRead, status: http.StatusOK},
+	"GET /platform/audit.csv":                                          {permission: platformdomain.PermissionAuditRead, status: http.StatusOK},
 	"GET /platform/plugins":                                            {permission: platformdomain.PermissionPluginsUse, status: http.StatusOK},
 	"/platform/plugins/{plugin}/{path...}":                             {permission: platformdomain.PermissionPluginsUse, status: http.StatusOK},
 }
@@ -198,9 +200,11 @@ func TestPlatformHomeLandsOnTheFirstOpenPage(t *testing.T) {
 		"tenants":      {platformdomain.PermissionTenantsRead},
 		"applications": {platformdomain.PermissionApplicationsRead, platformdomain.PermissionPluginsUse},
 		"plugins":      {platformdomain.PermissionPluginsUse},
+		"team":         {platformdomain.PermissionTeamRead, platformdomain.PermissionAuditRead},
+		"audit":        {platformdomain.PermissionAuditRead},
 		"none":         nil,
 	}
-	for role, want := range map[string]string{"tenants": "", "applications": "/platform/applications", "plugins": "/platform/plugins", "none": "forbidden"} {
+	for role, want := range map[string]string{"tenants": "", "applications": "/platform/applications", "plugins": "/platform/plugins", "team": "/platform/team", "audit": "/platform/audit", "none": "forbidden"} {
 		for _, fragment := range []bool{false, true} {
 			auth, tenancy := staffFakes(role)
 			handler := newStaffHandler(auth, tenancy, access, &fakePluginHost{})
@@ -246,6 +250,7 @@ func TestPlatformChromeFollowsPermissions(t *testing.T) {
 		`href="/platform/applications"`,
 		`href="/platform/plugins"`,
 		`href="/platform/tenants/new"`,
+		`href="/platform/audit"`,
 	}
 	for _, fragment := range []bool{false, true} {
 		auth, tenancy := staffFakes("admin")

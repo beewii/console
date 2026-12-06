@@ -62,6 +62,9 @@ func platformCommands(ctx context.Context, p PlatformShell) []Command {
 	if p.Can.Team {
 		commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.team"), Href: "/platform/team"}, Command{Group: pages, Label: t(ctx, "nav.roles"), Href: "/platform/roles"})
 	}
+	if p.Can.Audit {
+		commands = append(commands, Command{Group: pages, Label: t(ctx, "nav.audit"), Href: "/platform/audit"})
+	}
 	return commands
 }
 

@@ -144,7 +144,8 @@ holding `tenants.read`, a role shows its current name or "A deleted role", and a
 member's address shows only to a viewer holding `team.read`. A recorded contacts
 read (`tenant.contacts_read`) is one act among the others. The actor, action and
 period filters, the period in whole UTC days with its last day included, and the
-page number stay in the URL; a filter the page cannot read answers 400. Export CSV
+page number stay in the URL; a filter the page cannot read, an actor the list does
+not offer included, answers 400 with no result and no export. Export CSV
 (`/platform/audit.csv`) carries every record of the same filters with the page's four
 columns (the date in RFC 3339 UTC) and nothing more: no identifier, no action code.
 Cells that a spreadsheet could read as a formula are quoted. An export holds at most

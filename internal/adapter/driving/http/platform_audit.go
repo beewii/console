@@ -100,34 +100,41 @@ const auditDate = "2006-01-02"
 // UTC days, the last one included. It reports false for a query it cannot
 // decode, an action the filter does not offer or a day it cannot read, so a
 // filter is never dropped; the service checks the actor and the order of the
-// days.
-func parseAuditQuery(r *http.Request) (auditQuery, platformdomain.AuditFilter, bool) {
+// days. A zero time means no bound to the filter, so a day that would parse
+// to it or before it is one it cannot read.
+func parseAuditQuery(r *http.Request) (query auditQuery, filter platformdomain.AuditFilter, ok bool) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return auditQuery{}, platformdomain.AuditFilter{}, false
 	}
-	query := auditQuery{
+	query = auditQuery{
 		Actor:  strings.TrimSpace(values.Get("actor")),
 		Action: strings.TrimSpace(values.Get("action")),
 		From:   strings.TrimSpace(values.Get("from")),
 		To:     strings.TrimSpace(values.Get("to")),
 	}
-	filter := platformdomain.AuditFilter{ActorPrincipalID: query.Actor, Action: query.Action}
+	filter = platformdomain.AuditFilter{ActorPrincipalID: query.Actor, Action: query.Action}
 	if query.Action != "" && !slices.ContainsFunc(auditActions, func(action auditAction) bool { return action.Code == query.Action }) {
 		return query, filter, false
 	}
 	if query.From != "" {
-		if filter.From, err = time.Parse(auditDate, query.From); err != nil {
+		if filter.From, ok = auditDay(query.From); !ok {
 			return query, filter, false
 		}
 	}
 	if query.To != "" {
-		if filter.To, err = time.Parse(auditDate, query.To); err != nil {
+		if filter.To, ok = auditDay(query.To); !ok {
 			return query, filter, false
 		}
 		filter.To = filter.To.AddDate(0, 0, 1)
 	}
 	return query, filter, true
+}
+
+// auditDay reads one day of the period, after the zero time.
+func auditDay(value string) (time.Time, bool) {
+	day, err := time.Parse(auditDate, value)
+	return day, err == nil && day.After(time.Time{})
 }
 
 // auditRow is one record as the page and the export show it.
@@ -159,6 +166,9 @@ func (h *handler) platformAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query, filter, ok := parseAuditQuery(r)
+	// The actor select offers only those who acted: one it cannot show would
+	// read as anyone, and the next filtering would drop it.
+	ok = ok && (query.Actor == "" || slices.ContainsFunc(actors, func(a platformdomain.AuditActor) bool { return a.PrincipalID == query.Actor }))
 	state := auditPageState{Query: query, Actors: actors, Page: 1, Notice: r.URL.Query().Get("notice")}
 	var page platformdomain.AuditPage
 	if ok {

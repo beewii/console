@@ -161,6 +161,8 @@ func TestPlatformAuditRefusesFiltersItCannotRead(t *testing.T) {
 		"malformed day":  "from=2026-13-01",
 		"time of day":    "to=2026-12-01T10:00",
 		"bad encoding":   "actor=%ZZ&action=tenant.created",
+		"year zero":      "to=0000-12-31",
+		"zero time":      "from=0001-01-01",
 	} {
 		t.Run(name, func(t *testing.T) {
 			platform := &auditPlatform{}
@@ -173,6 +175,9 @@ func TestPlatformAuditRefusesFiltersItCannotRead(t *testing.T) {
 				if strings.Contains(response.Body.String(), "/platform/audit.csv") {
 					t.Fatalf("fragment=%v: the refusal offers an export without the filters", fragment)
 				}
+				if body := response.Body.String(); strings.Contains(body, "Nothing recorded yet") || strings.Contains(body, "No record matches") {
+					t.Fatalf("fragment=%v: the refusal shows the result of a query that never ran", fragment)
+				}
 				assertDocumentShape(t, response, fragment)
 			}
 			if response := get(t, handler, "http://app.localhost:8080/platform/audit.csv?"+query, false); response.Code != http.StatusBadRequest {
@@ -183,8 +188,13 @@ func TestPlatformAuditRefusesFiltersItCannotRead(t *testing.T) {
 			}
 		})
 	}
+	// An actor the select cannot show is refused rather than read as anyone.
+	platform := &auditPlatform{}
+	if response := get(t, auditHandler(platform, platformdomain.PermissionAuditRead), "http://app.localhost:8080/platform/audit?actor="+httpMemberID, false); response.Code != http.StatusBadRequest || platform.reads != 0 {
+		t.Fatalf("an actor who never acted: status %d, %d reads", response.Code, platform.reads)
+	}
 	// The service decides the actor and the order of the days.
-	platform := &auditPlatform{err: &platformdomain.ValidationError{Field: "period", Message: "must end after it starts"}}
+	platform = &auditPlatform{err: &platformdomain.ValidationError{Field: "period", Message: "must end after it starts"}}
 	response := get(t, auditHandler(platform, platformdomain.PermissionAuditRead), "http://app.localhost:8080/platform/audit?from=2026-12-03&to=2026-12-01", false)
 	if response.Code != http.StatusBadRequest || !strings.Contains(html.UnescapeString(response.Body.String()), "These filters cannot be read.") {
 		t.Fatalf("inverted period: status %d", response.Code)

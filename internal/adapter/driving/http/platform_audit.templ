@@ -76,13 +76,14 @@ templ platformAuditMain(state auditPageState) {
 			}
 		</div>
 	</form>
-	if len(state.Rows) == 0 {
+	// A refused query never ran: it has no result to show.
+	if state.Error == "" && len(state.Rows) == 0 {
 		if state.Query.Filtered() || state.Page > 1 {
 			@ui.EmptyState(t(ctx, "platform.audit.no_match.title"), t(ctx, "platform.audit.no_match.description"))
 		} else {
 			@ui.EmptyState(t(ctx, "platform.audit.empty.title"), t(ctx, "platform.audit.empty.description"))
 		}
-	} else {
+	} else if state.Error == "" {
 		<div class="overflow-x-auto rounded-xl border bg-card">
 			<table class="w-full min-w-[640px] text-left text-sm">
 				<thead class="border-b text-muted-foreground">

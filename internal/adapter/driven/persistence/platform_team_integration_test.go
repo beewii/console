@@ -98,9 +98,6 @@ func TestAddMemberCommitsGrantAuditAndNoticeTogether(t *testing.T) {
 	if status, _, rows := platformNotice(t, f, member); rows != 1 || status != "pending" {
 		t.Fatalf("notice status=%q rows=%d", status, rows)
 	}
-	if legacyRole(t, f, member) != "" {
-		t.Fatal("an operator was copied as an administrator")
-	}
 
 	// A principal holds one console grant: adding it again is refused.
 	for _, role := range bothRoles {
@@ -111,7 +108,7 @@ func TestAddMemberCommitsGrantAuditAndNoticeTogether(t *testing.T) {
 	if memberEvents(t, f, member, platformdomain.ActionMemberGranted) != 1 {
 		t.Fatal("a repeated grant was audited")
 	}
-	// A role change queues no notice and keeps the legacy copy in step.
+	// A role change queues no notice.
 	if _, err := f.owner.Exec(`UPDATE access_email_outbox SET status = 'sent' WHERE principal_id = $1`, member); err != nil {
 		t.Fatal(err)
 	}
@@ -121,15 +118,15 @@ func TestAddMemberCommitsGrantAuditAndNoticeTogether(t *testing.T) {
 	if status, _, _ := platformNotice(t, f, member); status != "sent" {
 		t.Fatalf("a role change queued the notice: %s", status)
 	}
-	if legacyRole(t, f, member) != platformdomain.RoleAdmin || memberEvents(t, f, member, platformdomain.ActionMemberRoleChanged) != 1 {
-		t.Fatal("the role change is not synchronized and audited")
+	if got := grantsOf(t, f, member); got["console"] != platformdomain.RoleAdmin || memberEvents(t, f, member, platformdomain.ActionMemberRoleChanged) != 1 {
+		t.Fatalf("the role change is not applied and audited: %v", got)
 	}
 
 	// After a revocation, a new first console grant queues the notice again.
 	if err := f.store.RevokeMember(ctx, actor, member, "new@example.com", bothRoles); err != nil {
 		t.Fatal(err)
 	}
-	if got := grantsOf(t, f, member); len(got) != 0 || legacyRole(t, f, member) != "" || memberEvents(t, f, member, platformdomain.ActionMemberRevoked) != 1 {
+	if got := grantsOf(t, f, member); len(got) != 0 || memberEvents(t, f, member, platformdomain.ActionMemberRevoked) != 1 {
 		t.Fatalf("revoke left grants=%v", got)
 	}
 	if _, err := f.owner.Exec(`UPDATE access_email_outbox SET attempts = 3 WHERE principal_id = $1`, member); err != nil {
@@ -929,5 +926,51 @@ func TestLastAdminSurvivesASignInRemovingTheOtherAdmin(t *testing.T) {
 	var admins int
 	if err := f.owner.QueryRow(`SELECT count(*) FROM platform_role_assignments WHERE builtin_role = 'admin:platform'`).Scan(&admins); err != nil || admins != 1 {
 		t.Fatalf("admins=%d err=%v", admins, err)
+	}
+}
+
+// Every team act on a grant is activity for the orphan retention: a member
+// revoked long after their last sign-in ages out from the revocation.
+func TestTeamActsStampThePrincipalForTheOrphanRetention(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	actor := platformTeamActor(f)
+	app := journalPool(t, f, "console_app")
+	if err := f.store.AddMember(ctx, actor, "aged@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
+		t.Fatal(err)
+	}
+	member := principalByEmail(t, f, "aged@example.com")
+	cutoff := time.Now().Add(-time.Hour)
+	stamped := func(act string, run func() error) {
+		t.Helper()
+		if _, err := f.owner.Exec(`UPDATE principals SET updated_at = '2020-01-01' WHERE id = $1`, member); err != nil {
+			t.Fatal(err)
+		}
+		if err := run(); err != nil {
+			t.Fatalf("%s: %v", act, err)
+		}
+		var at time.Time
+		if err := f.owner.QueryRow(`SELECT updated_at FROM principals WHERE id = $1`, member).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		if !at.After(cutoff) {
+			t.Fatalf("%s left the principal stamped %v", act, at)
+		}
+	}
+	stamped("change to admin", func() error {
+		return f.store.ChangeMemberRole(ctx, actor, member, platformdomain.RoleAdmin, bothRoles)
+	})
+	stamped("change to operator", func() error {
+		return f.store.ChangeMemberRole(ctx, actor, member, platformdomain.RoleOperator, bothRoles)
+	})
+	stamped("revoke", func() error {
+		return f.store.RevokeMember(ctx, actor, member, "aged@example.com", bothRoles)
+	})
+	if _, err := app.Exec(ctx, `SELECT delete_orphan_principals($1)`, cutoff); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := f.owner.QueryRow(`SELECT count(*) FROM principals WHERE id = $1`, member).Scan(&left); err != nil || left != 1 {
+		t.Fatalf("the purge took a principal revoked just now: %d %v", left, err)
 	}
 }

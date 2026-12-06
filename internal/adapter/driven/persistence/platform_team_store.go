@@ -141,9 +141,6 @@ func (s *PlatformStore) AddMember(ctx context.Context, actor platformdomain.Acto
 		if _, err := tx.Exec(ctx, `UPDATE principals SET updated_at = GREATEST($2, statement_timestamp()) WHERE id = $1`, principalID, at); err != nil {
 			return fmt.Errorf("stamp console platform grant: %w", err)
 		}
-		if _, err := syncPlatformRoles(ctx, tx, principalID, at); err != nil {
-			return err
-		}
 		if err := recordTeamEvent(ctx, tx, actor, platformdomain.ActionMemberGranted, principalID, at); err != nil {
 			return err
 		}
@@ -180,8 +177,8 @@ func (s *PlatformStore) ChangeMemberRole(ctx context.Context, actor platformdoma
 		if _, err := tx.Exec(ctx, `UPDATE platform_role_assignments SET builtin_role = $2, custom_role_id = $3, granted_by = $4, granted_at = $5 WHERE principal_id = $1 AND source = 'console'`, principalID, builtin, custom, actor.PrincipalID, at); err != nil {
 			return fmt.Errorf("change console platform grant: %w", err)
 		}
-		if _, err := syncPlatformRoles(ctx, tx, principalID, at); err != nil {
-			return err
+		if _, err := tx.Exec(ctx, `UPDATE principals SET updated_at = GREATEST($2, statement_timestamp()) WHERE id = $1`, principalID, at); err != nil {
+			return fmt.Errorf("stamp console platform grant: %w", err)
 		}
 		return recordTeamEvent(ctx, tx, actor, platformdomain.ActionMemberRoleChanged, principalID, at)
 	})
@@ -212,8 +209,10 @@ func (s *PlatformStore) RevokeMember(ctx context.Context, actor platformdomain.A
 			WHERE message_type = 'platform_access.send.v1' AND principal_id = $1 AND status IN ('pending', 'processing')`, principalID); err != nil {
 			return fmt.Errorf("withdraw platform access notice: %w", err)
 		}
-		if _, err := syncPlatformRoles(ctx, tx, principalID, at); err != nil {
-			return err
+		// A revocation is activity too: the principal ages out of the orphan
+		// retention from it, not from its last grant.
+		if _, err := tx.Exec(ctx, `UPDATE principals SET updated_at = GREATEST($2, statement_timestamp()) WHERE id = $1`, principalID, at); err != nil {
+			return fmt.Errorf("stamp console platform revocation: %w", err)
 		}
 		return recordTeamEvent(ctx, tx, actor, platformdomain.ActionMemberRevoked, principalID, at)
 	})

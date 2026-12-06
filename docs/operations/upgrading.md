@@ -73,6 +73,30 @@ version 34 clean again, then retry:
 UPDATE schema_migrations SET version = 34, dirty = false;
 ```
 
+## Dropping the legacy platform role
+
+Migration 000035 drops `principals.platform_role`: `platform_role_assignments`
+becomes the only store of platform roles, and the orphan purge keeps a
+principal only for its accounts and assignments. A principal that only its
+copy protected, which only a replica older than 000031 could leave behind, is
+purged once it ages. Upgrade from a release that has migration 000034, on
+every replica. A replica of that release still writes the column at sign-in,
+at startup and on Team page changes, and those acts fail once it is gone,
+without granting anything. Upgrade with an explicit cutover:
+
+1. Stop sending sign-in callbacks and Team page changes to replicas of the
+   previous release, or stop them, and let in-flight requests finish.
+2. Apply the migrations.
+3. Start the upgraded replicas only.
+
+To roll back, stop the writers, run `console migrate down` with the release
+that has migration 000035, then start the release that has migration 000034.
+That one step leaves the schema at 000034: a release before it needs the
+down migrations of the sections above, in reverse order, before it starts.
+The down migration restores the column as `admin:platform` for every
+principal any source makes an administrator, NULL otherwise, and keeps every
+assignment, operators and custom roles included.
+
 ## Source URL requirement
 
 `CONSOLE_SOURCE_URL` is required outside development. Every command that loads

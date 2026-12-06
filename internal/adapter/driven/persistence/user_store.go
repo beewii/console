@@ -99,8 +99,8 @@ func (s *UserStore) resolvePrincipal(ctx context.Context, claims domain.Claims, 
 	if err := setPlatformGrant(ctx, tx, principal.ID, sourceIdP, sources.IdP, principal.ID, at); err != nil {
 		return domain.Principal{}, nil, err
 	}
-	if principal.PlatformRoles, err = syncPlatformRoles(ctx, tx, principal.ID, at); err != nil {
-		return domain.Principal{}, nil, err
+	if err := tx.QueryRow(ctx, `SELECT `+platformRolesColumn+` FROM principals p WHERE p.id = $1`, principal.ID).Scan(&principal.PlatformRoles); err != nil {
+		return domain.Principal{}, nil, fmt.Errorf("query platform roles: %w", err)
 	}
 	if conflict {
 		if err := tx.Commit(ctx); err != nil {

@@ -77,9 +77,9 @@ sessions. Each change of a `config` or `idp` row is audited in
 An empty entry in `CONSOLE_PLATFORM_ADMIN_EMAILS`, such as a lone comma, fails
 validation instead of emptying the list.
 
-`principals.platform_role` remains, until it is dropped, as a copy for
-replicas that predate the assignments: `admin:platform` when any source grants
-it, empty otherwise. An operator reads there as no role.
+`platform_role_assignments` is the only store of platform roles. Migration
+000035 dropped `principals.platform_role`, the `admin:platform` copy that
+replicas predating the assignments read.
 
 ## Browser flow
 

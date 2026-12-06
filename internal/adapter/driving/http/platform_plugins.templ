@@ -1,7 +1,6 @@
 package httpadapter
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
@@ -91,6 +90,7 @@ templ platformPluginsMain(state platformPluginsState) {
 // revision it shows: a change made meanwhile is refused.
 templ pluginOfferForm(state platformPluginsState, plugin PluginInfo) {
 	{{ offer := offerOrNone(state.Offers, plugin.Name) }}
+	{{ listed := listedTenants(offer) }}
 	<form method="post" action="/platform/plugins" class="grid gap-3 rounded-lg border p-3 text-sm">
 		<input type="hidden" name="plugin" value={ plugin.Name }/>
 		<input type="hidden" name="revision" value={ strconv.FormatInt(offer.Revision, 10) }/>
@@ -109,7 +109,7 @@ templ pluginOfferForm(state platformPluginsState, plugin PluginInfo) {
 				<div class="ml-6 grid max-h-48 gap-1 overflow-y-auto">
 					for _, tenant := range state.Tenants {
 						<label class="flex items-center gap-2">
-							<input type="checkbox" name="tenant" value={ tenant.ID } checked?={ slices.Contains(offer.Tenants, tenant.ID) } class="size-4 accent-brand"/>
+							<input type="checkbox" name="tenant" value={ tenant.ID } checked?={ listed[tenant.ID] } class="size-4 accent-brand"/>
 							{ tenant.Name }
 							<span class="font-mono text-xs text-muted-foreground">{ tenant.Slug }</span>
 						</label>

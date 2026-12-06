@@ -231,9 +231,10 @@ Within one process, the hooks of one tenant and plugin run one at a time,
 each with the change it follows, and an `OnDisable` reads the state again
 first and is skipped once the plugin is on again, so the last hook matches
 the committed state. Across replicas, a re-enable that commits between that
-read and the notice can still be followed by a stale `OnDisable`: the
-plugin's hooks are idempotent, and the owner disables and enables again to
-recover.
+read and the notice can still be followed by a stale `OnDisable`, and two
+enables of the same plugin can both call `OnEnable`, the second possibly
+after the first committed, when its Host calls succeed: the plugin's hooks
+are idempotent, and the owner disables and enables again to recover.
 
 The purge worker starts its own plugin processes, as `serve` does, when
 `CONSOLE_PLUGINS_DIR` is set. It takes the exclusive lifecycle lock, checks

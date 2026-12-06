@@ -131,6 +131,16 @@ func (h *handler) adminSetPlugin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := actorFromRequest(r)
+	// A plugin neither offered to the tenant nor on for it is the 404 of an
+	// unknown one, so the form tells no tenant which plugins are installed.
+	if known, err := h.pluginKnownToTenant(r.Context(), actor.TenantID, name); err != nil || !known {
+		if err != nil {
+			h.tenancyFailure(w, r, "read tenant plugins", err)
+			return
+		}
+		h.notFound(w, r)
+		return
+	}
 	var err error
 	switch action {
 	case "enable":
@@ -300,4 +310,27 @@ func audienceKey(audience pluginsdomain.Audience) string {
 		return "platform.plugins.offer.audience_listed"
 	}
 	return "platform.plugins.offer.audience_none"
+}
+
+// pluginKnownToTenant reports whether the platform offers plugin to the
+// tenant or the tenant still has it on.
+func (h *handler) pluginKnownToTenant(ctx context.Context, tenantID, plugin string) (bool, error) {
+	offered, err := h.pluginActivation.OfferedTo(ctx, tenantID)
+	if err != nil {
+		return false, err
+	}
+	enabled, err := h.enabledPlugins(ctx, tenantID)
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(offered, plugin) || enabled[plugin], nil
+}
+
+// listedTenants is the set of tenants a listed offer names.
+func listedTenants(offer pluginsdomain.Offer) map[string]bool {
+	listed := make(map[string]bool, len(offer.Tenants))
+	for _, tenant := range offer.Tenants {
+		listed[tenant] = true
+	}
+	return listed
 }

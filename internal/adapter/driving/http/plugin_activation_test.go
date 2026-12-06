@@ -292,8 +292,13 @@ func TestTenantOwnerEnablesAndDisablesAnOfferedPlugin(t *testing.T) {
 	if body := serve(handler, pluginRequest(http.MethodGet, "/admin/plugins", nil, false)).Body.String(); strings.Contains(body, `value="example"`) {
 		t.Fatalf("a plugin not offered is listed:\n%s", body)
 	}
-	if response := serve(handler, pluginForm("/admin/plugins", url.Values{"plugin": {"example"}, "action": {"enable"}})); response.Code != http.StatusNotFound {
-		t.Fatalf("enable a plugin not offered: status %d", response.Code)
+	for _, action := range []string{"enable", "disable"} {
+		if response := serve(handler, pluginForm("/admin/plugins", url.Values{"plugin": {"example"}, "action": {action}})); response.Code != http.StatusNotFound {
+			t.Fatalf("%s a plugin not offered: status %d", action, response.Code)
+		}
+	}
+	if len(activation.acts) != 0 {
+		t.Fatalf("a plugin not offered was acted on: %v", activation.acts)
 	}
 	activation.offer("example", pluginsdomain.AudienceListed, httpTenantID)
 	activation.offer("notes", pluginsdomain.AudienceAll)

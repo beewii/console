@@ -157,7 +157,6 @@ func TestPlatformTeamRefusalsExplainThemselves(t *testing.T) {
 		{&platformdomain.ValidationError{Field: "email"}, http.StatusBadRequest, "Enter a complete email address."},
 		{&platformdomain.ValidationError{Field: "role"}, http.StatusBadRequest, "Choose a role."},
 		{&platformdomain.ValidationError{Field: "confirm"}, http.StatusBadRequest, "Nothing was revoked."},
-		{platformdomain.ErrForbidden, http.StatusForbidden, "whose permissions you hold yourself"},
 		{platformdomain.ErrLastAdmin, http.StatusConflict, "last administrator"},
 		{platformdomain.ErrConflict, http.StatusConflict, "already holds a role granted in the console"},
 		{platformdomain.ErrRefused, http.StatusConflict, "Change it there."},
@@ -180,6 +179,16 @@ func TestPlatformTeamRefusalsExplainThemselves(t *testing.T) {
 	platform.actErr = platformdomain.ErrNotFound
 	if rec := postTeam(t, handler, "/platform/team/"+httpMemberID+"/role", "role=operator%3Aplatform", false); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown member status=%d", rec.Code)
+	}
+	// A refused permission may mean the actor was just demoted: the refusal
+	// shows no roster.
+	platform.actErr = platformdomain.ErrForbidden
+	for _, fragment := range []bool{false, true} {
+		rec := postTeam(t, handler, "/platform/team", "email=typed%40example.com&role=admin%3Aplatform", fragment)
+		assertDocumentShape(t, rec, fragment)
+		if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "operator@example.com") || strings.Contains(rec.Body.String(), "typed@example.com") {
+			t.Fatalf("forbidden fragment=%v: status=%d", fragment, rec.Code)
+		}
 	}
 }
 
@@ -208,14 +217,15 @@ func TestPlatformTeamIsNotServedOnATenantHost(t *testing.T) {
 	}
 }
 
-// An act on one's own grant may close the team page: it lands on /platform.
+// An act on one's own grant may close every platform page: it lands on the
+// workspace choice.
 func TestPlatformTeamActOnOwnGrantLandsOnThePlatform(t *testing.T) {
 	auth, tenancy := platformFakes()
 	platform := &teamPlatform{}
 	handler := newStandaloneTestHandler(auth, tenancy, platform)
 	self := auth.identity.PrincipalID
 	for _, path := range []string{"/platform/team/" + self + "/role", "/platform/team/" + self + "/revoke"} {
-		if rec := postTeam(t, handler, path, "role=operator%3Aplatform&confirm=me%40example.com", false); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/platform" {
+		if rec := postTeam(t, handler, path, "role=operator%3Aplatform&confirm=me%40example.com", false); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/tenants" {
 			t.Fatalf("%s: status=%d location=%q", path, rec.Code, rec.Header().Get("Location"))
 		}
 	}
@@ -233,6 +243,22 @@ func TestTeamEventActorNamesWhoActed(t *testing.T) {
 		{platformdomain.TeamEvent{Action: "platform_member.idp_granted"}, "by a member without an address"},
 	} {
 		if got := teamEventActor(ctx, test.event); got != test.want {
+			t.Fatalf("%+v: got %q", test.event, got)
+		}
+	}
+}
+
+func TestTeamEventSentenceNamesTheSubject(t *testing.T) {
+	ctx := englishContext(t)
+	for _, test := range []struct {
+		event platformdomain.TeamEvent
+		want  string
+	}{
+		{platformdomain.TeamEvent{Action: platformdomain.ActionMemberRevoked, Subject: "a@example.com"}, "The console role of a@example.com was revoked"},
+		{platformdomain.TeamEvent{Action: platformdomain.ActionMemberRevoked, SubjectGone: true}, "The console role of a former member was revoked"},
+		{platformdomain.TeamEvent{Action: "platform_member.idp_granted"}, "The identity provider gave a member without an address a role"},
+	} {
+		if got := teamEventSentence(ctx, test.event); got != test.want {
 			t.Fatalf("%+v: got %q", test.event, got)
 		}
 	}

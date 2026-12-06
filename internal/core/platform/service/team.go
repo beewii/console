@@ -105,9 +105,9 @@ func (s *Service) RevokeMember(ctx context.Context, actor domain.Actor, principa
 	if _, err := domain.NormalizeID(principalID); err != nil {
 		return domain.ErrNotFound
 	}
-	confirm, err := domain.NormalizeMemberEmail(email)
+	confirm, err := domain.NormalizeConfirmation(email)
 	if err != nil {
-		return &domain.ValidationError{Field: "confirm", Message: "must repeat the member's address"}
+		return err
 	}
 	if err := s.store.RevokeMember(ctx, actor, principalID, confirm, roles); err != nil {
 		return fmt.Errorf("revoke platform team member: %w", err)

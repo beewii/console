@@ -860,7 +860,6 @@
   "platform.team.notice.revoked": "El acceso de consola se ha revocado.",
   "platform.team.role_required": "Elige un rol.",
   "platform.team.confirm_mismatch": "La dirección escrita no es la de este miembro. No se ha revocado nada.",
-  "platform.team.beyond_permissions": "Solo puedes conceder, cambiar o revocar un rol cuyos permisos tienes tú mismo.",
   "platform.team.last_admin": "Es el último administrador de la plataforma. Nombra antes a otra persona administradora.",
   "platform.team.already_member": "Esta persona ya tiene un rol concedido en la consola. Cámbialo desde su fila.",
   "platform.team.read_only": "Este acceso está declarado en la configuración o gestionado por el proveedor de identidad. Cámbialo allí.",

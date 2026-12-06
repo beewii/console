@@ -860,7 +860,6 @@
   "platform.team.notice.revoked": "The console access is revoked.",
   "platform.team.role_required": "Choose a role.",
   "platform.team.confirm_mismatch": "The address typed is not this member's. Nothing was revoked.",
-  "platform.team.beyond_permissions": "You can only grant, change or revoke a role whose permissions you hold yourself.",
   "platform.team.last_admin": "This is the platform's last administrator. Make someone else an administrator first.",
   "platform.team.already_member": "This person already holds a role granted in the console. Change it from their row instead.",
   "platform.team.read_only": "This access is declared in configuration or managed by the identity provider. Change it there.",

@@ -54,7 +54,7 @@ func (s *PlatformStore) Team(ctx context.Context) ([]platformdomain.Member, erro
 // addresses of their actor and subject; the records themselves hold IDs only.
 func (s *PlatformStore) TeamEvents(ctx context.Context, limit int) ([]platformdomain.TeamEvent, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT e.action, COALESCE(actor.email, ''), COALESCE(subject.email, ''), e.actor_principal_id IS NULL, e.occurred_at
+		SELECT e.action, COALESCE(actor.email, ''), COALESCE(subject.email, ''), e.actor_principal_id IS NULL, subject.id IS NULL, e.occurred_at
 		FROM platform_events e
 		LEFT JOIN principals actor ON actor.id = e.actor_principal_id
 		LEFT JOIN principals subject ON subject.id::text = e.subject_id
@@ -65,7 +65,7 @@ func (s *PlatformStore) TeamEvents(ctx context.Context, limit int) ([]platformdo
 	}
 	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (platformdomain.TeamEvent, error) {
 		var event platformdomain.TeamEvent
-		err := row.Scan(&event.Action, &event.Actor, &event.Subject, &event.Unattributed, &event.OccurredAt)
+		err := row.Scan(&event.Action, &event.Actor, &event.Subject, &event.Unattributed, &event.SubjectGone, &event.OccurredAt)
 		return event, err
 	})
 	if err != nil {
@@ -214,21 +214,20 @@ func lockConsoleGrant(ctx context.Context, tx pgx.Tx, principalID string, assign
 
 // requireActorRoles refuses an actor who no longer holds every role its
 // permissions came from. Every assignment writer locks the principal first,
-// so the share lock waits for a sign-in rewriting the actor's grants and
-// reads what it committed. An actor whose roles only grew keeps its
-// permissions, since a role set grants the union of its roles.
+// so the share lock waits for a sign-in rewriting the actor's grants; the
+// roles are read in a second statement, whose snapshot sees what that sign-in
+// committed. An actor whose roles only grew keeps its permissions, since a
+// role set grants the union of its roles.
 func requireActorRoles(ctx context.Context, tx pgx.Tx, actor platformdomain.Actor) error {
-	var current []string
-	err := tx.QueryRow(ctx, `
-		SELECT `+platformRolesColumn+` FROM principals p WHERE p.id = $1 FOR SHARE`, actor.PrincipalID).Scan(&current)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return platformdomain.ErrForbidden
-	}
-	if err != nil {
-		return fmt.Errorf("read platform team actor: %w", err)
-	}
 	if len(actor.Roles) == 0 {
 		return platformdomain.ErrForbidden
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM principals WHERE id = $1 FOR SHARE`, actor.PrincipalID); err != nil {
+		return fmt.Errorf("lock platform team actor: %w", err)
+	}
+	var current []string
+	if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT DISTINCT builtin_role FROM platform_role_assignments WHERE principal_id = $1)`, actor.PrincipalID).Scan(&current); err != nil {
+		return fmt.Errorf("read platform team actor: %w", err)
 	}
 	for _, role := range actor.Roles {
 		if !slices.Contains(current, role) {

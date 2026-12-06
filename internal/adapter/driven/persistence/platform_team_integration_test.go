@@ -575,3 +575,65 @@ func TestClaimOfARevokedNoticeRacingARegrant(t *testing.T) {
 		t.Fatal(claimErr)
 	}
 }
+
+// A sign-in that revokes the actor's role while the team act waits on the
+// actor's principal is seen: the act reads the roles after the lock.
+func TestTeamActSeesARevocationCommittedWhileItWaits(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	signIn, err := f.owner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := signIn.Exec(`SELECT 1 FROM principals WHERE id = $1 FOR UPDATE`, f.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := signIn.Exec(`DELETE FROM platform_role_assignments WHERE principal_id = $1`, f.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	var addErr error
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		addErr = f.store.AddMember(ctx, platformTeamActor(f), "late-admin@example.com", platformdomain.RoleAdmin)
+	})
+	time.Sleep(200 * time.Millisecond)
+	if err := signIn.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if !errors.Is(addErr, platformdomain.ErrForbidden) {
+		t.Fatalf("an act outlived its actor's revocation: %v", addErr)
+	}
+	var principals int
+	if err := f.owner.QueryRow(`SELECT count(*) FROM principals WHERE email = 'late-admin@example.com'`).Scan(&principals); err != nil || principals != 0 {
+		t.Fatalf("principals=%d err=%v", principals, err)
+	}
+}
+
+// A fold, at the first sign-in of the person, moves the console grant to the
+// survivor and drops the undelivered notice with the pending principal.
+func TestFoldMovesTheGrantAndDropsTheNotice(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	known, _, err := f.userStore.ResolvePrincipal(ctx, memberClaims("known", "old@example.com"), authdomain.PlatformSources{IdP: platformdomain.RoleOperator}, true, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AddMember(ctx, platformTeamActor(f), "new-address@example.com", platformdomain.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	pending := principalByEmail(t, f, "new-address@example.com")
+	if _, _, rows := platformNotice(t, f, pending); rows != 1 {
+		t.Fatalf("notice rows=%d", rows)
+	}
+	if _, _, err := f.userStore.ResolvePrincipal(ctx, memberClaims("known", "new-address@example.com"), authdomain.PlatformSources{IdP: platformdomain.RoleOperator}, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := grantsOf(t, f, known.ID); got["console"] != platformdomain.RoleAdmin {
+		t.Fatalf("survivor grants=%v", got)
+	}
+	var notices int
+	if err := f.owner.QueryRow(`SELECT count(*) FROM access_email_outbox WHERE message_type = 'platform_access.send.v1'`).Scan(&notices); err != nil || notices != 0 {
+		t.Fatalf("notices=%d err=%v", notices, err)
+	}
+}

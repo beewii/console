@@ -860,7 +860,6 @@
   "platform.team.notice.revoked": "L'accès console est révoqué.",
   "platform.team.role_required": "Choisissez un rôle.",
   "platform.team.confirm_mismatch": "L'adresse saisie n'est pas celle de ce membre. Rien n'a été révoqué.",
-  "platform.team.beyond_permissions": "Vous ne pouvez accorder, modifier ou révoquer qu'un rôle dont vous détenez vous-même les permissions.",
   "platform.team.last_admin": "C'est le dernier administrateur de la plateforme. Nommez d'abord quelqu'un d'autre administrateur.",
   "platform.team.already_member": "Cette personne détient déjà un rôle accordé dans la console. Modifiez-le plutôt depuis sa ligne.",
   "platform.team.read_only": "Cet accès est déclaré dans la configuration ou géré par le fournisseur d'identité. Modifiez-le là-bas.",

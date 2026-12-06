@@ -63,8 +63,6 @@ func teamRefusal(ctx context.Context, err error) (int, string) {
 		return http.StatusBadRequest, t(ctx, "platform.team.role_required")
 	case errors.As(err, &validation) && validation.Field == "confirm":
 		return http.StatusBadRequest, t(ctx, "platform.team.confirm_mismatch")
-	case errors.Is(err, platformdomain.ErrForbidden):
-		return http.StatusForbidden, t(ctx, "platform.team.beyond_permissions")
 	case errors.Is(err, platformdomain.ErrLastAdmin):
 		return http.StatusConflict, t(ctx, "platform.team.last_admin")
 	case errors.Is(err, platformdomain.ErrConflict):
@@ -77,19 +75,21 @@ func teamRefusal(ctx context.Context, err error) (int, string) {
 
 // finishTeamAct answers one team act: back to the page with a notice, or the
 // page again with the refusal and what was typed. An act on the actor's own
-// grant may take the team page away from them, so it lands on /platform,
-// which follows the access they hold now.
+// grant may take every platform page away from them, so it lands on the
+// workspace choice, which links the platform page they may still open. A
+// refused permission shows the plain refusal: the store may have found the
+// actor demoted, and the roster is no longer theirs to read.
 func (h *handler) finishTeamAct(w http.ResponseWriter, r *http.Request, err error, notice string, form teamForm) {
 	if err == nil {
 		if target := r.PathValue("principalID"); target != "" && target == identityFromRequest(r).PrincipalID {
-			http.Redirect(w, r, "/platform", http.StatusSeeOther)
+			http.Redirect(w, r, "/tenants", http.StatusSeeOther)
 			return
 		}
 		http.Redirect(w, r, "/platform/team?notice="+url.QueryEscape(notice), http.StatusSeeOther)
 		return
 	}
 	status, message := teamRefusal(r.Context(), err)
-	if message == "" {
+	if message == "" || errors.Is(err, platformdomain.ErrForbidden) {
 		h.platformFailure(w, r, "change platform team", err)
 		return
 	}
@@ -162,8 +162,8 @@ func teamSourceLabel(ctx context.Context, source string) string {
 // teamEventSentence says what a platform_member record did to whom. A
 // subject since deleted is a former member.
 func teamEventSentence(ctx context.Context, event platformdomain.TeamEvent) string {
-	subject := event.Subject
-	if subject == "" {
+	subject := displayOr(event.Subject, t(ctx, "platform.team.no_address"))
+	if event.SubjectGone {
 		subject = t(ctx, "platform.team.former_member")
 	}
 	switch event.Action {

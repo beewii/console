@@ -101,9 +101,11 @@
 // revokes it when the form repeats the member's address; the role controls offer
 // only the roles platformManager.AssignableRoles returns, and grants declared in
 // configuration or by the identity provider show no control. A refused act renders
-// the page again with its reason: 403 beyond the actor's permissions, 409 for the
-// last admin:platform, a read-only source or another console role. The team is
-// the console's own, so these routes need no console-writes ownership.
+// the page again with its reason: 409 for the last admin:platform, a read-only
+// source or another console role. An act beyond the actor's permissions, or by an
+// actor demoted meanwhile, gets the plain 403 without the roster. An act on one's
+// own grant redirects to /tenants. The team is the console's own, so these routes
+// need no console-writes ownership.
 // An owner's own page offers to remove their role only while another active owner
 // exists, and doing so redirects to / because the admin pages close to them. The store's
 // last-owner guard still decides. /admin/organizations/{slug}/members appoints an owner

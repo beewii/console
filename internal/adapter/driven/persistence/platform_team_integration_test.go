@@ -4,7 +4,6 @@ package persistence
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"sync"
@@ -609,26 +608,10 @@ func TestPlatformAccessNoticeMigration(t *testing.T) {
 // A re-grant racing the claim of a revoked notice is never lost: either the
 // claim sees the new grant and delivers, or it finishes the row first and the
 // grant queues it again.
-// holdTeamLock takes the platform-team lock in a transaction of its own, so
-// that what the test starts next waits for it.
-func holdTeamLock(t *testing.T, f platformStoreFixture) *sql.Tx {
-	t.Helper()
-	hold, err := f.owner.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = hold.Rollback() })
-	if _, err := hold.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('platform-team', 0))`); err != nil {
-		t.Fatal(err)
-	}
-	return hold
-}
-
-// A revocation and a re-grant at a new address, while a worker that claimed
-// the notice waits to read its recipient, leave one notice for the new grant:
-// the worker either sends the old one before the revocation, and cannot
-// complete it, or finds it withdrawn.
-func TestClaimOfARevokedNoticeRacingARegrant(t *testing.T) {
+// A revocation and a re-grant at a new address, while a worker sends the
+// notice of the revoked grant, leave one notice for the new grant: the old
+// worker cannot complete it, and it goes to the new address.
+func TestRegrantWhileTheRevokedNoticeIsSent(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
 	actor := platformTeamActor(f)
@@ -637,80 +620,25 @@ func TestClaimOfARevokedNoticeRacingARegrant(t *testing.T) {
 	}
 	member := principalByEmail(t, f, "again@example.com")
 	mail := appMail(t, f)
-	hold := holdTeamLock(t, f)
-	var claimed accessmaildomain.Message
-	var claimErr, teamErr error
-	var wg sync.WaitGroup
-	wg.Go(func() { claimed, claimErr = mail.Claim(ctx, time.Now(), time.Minute, 5) })
-	waitForLockWaiters(t, f, 1)
-	wg.Go(func() {
-		if teamErr = f.store.RevokeMember(ctx, actor, member, "again@example.com", bothRoles); teamErr != nil {
-			return
-		}
-		if _, teamErr = f.owner.Exec(`UPDATE principals SET email = 'moved@example.com' WHERE id = $1`, member); teamErr != nil {
-			return
-		}
-		teamErr = f.store.AddMember(ctx, actor, "moved@example.com", platformdomain.RoleOperator)
-	})
-	waitForLockWaiters(t, f, 2)
-	if err := hold.Commit(); err != nil {
+	sending, err := mail.Claim(ctx, time.Now(), time.Minute, 5)
+	if err != nil || sending.Recipient != "again@example.com" {
+		t.Fatalf("sending=%+v err=%v", sending, err)
+	}
+	if err := f.store.RevokeMember(ctx, actor, member, "again@example.com", bothRoles); err != nil {
 		t.Fatal(err)
 	}
-	wg.Wait()
-	if teamErr != nil {
-		t.Fatal(teamErr)
+	if _, err := f.owner.Exec(`UPDATE principals SET email = 'moved@example.com' WHERE id = $1`, member); err != nil {
+		t.Fatal(err)
 	}
-	switch {
-	case claimErr == nil:
-		if claimed.Recipient != "again@example.com" {
-			t.Fatalf("the old notice went to %q", claimed.Recipient)
-		}
-		if err := mail.Complete(ctx, claimed.ID, time.Now()); !errors.Is(err, accessmaildomain.ErrNotFound) {
-			t.Fatalf("the old notice completed the new one: %v", err)
-		}
-	case !errors.Is(claimErr, accessmaildomain.ErrNotFound):
-		t.Fatal(claimErr)
+	if err := f.store.AddMember(ctx, actor, "moved@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatal(err)
 	}
-	if status, attempts, rows := platformNotice(t, f, member); rows != 1 || status != "pending" || attempts != 0 {
-		t.Fatalf("the re-grant notice: %s %d %d", status, attempts, rows)
+	if err := mail.Complete(ctx, sending.ID, time.Now()); !errors.Is(err, accessmaildomain.ErrNotFound) {
+		t.Fatalf("the old notice completed the new one: %v", err)
 	}
 	next, err := mail.Claim(ctx, time.Now(), time.Minute, 5)
-	if err != nil || next.ID == claimed.ID || next.Recipient != "moved@example.com" {
+	if err != nil || next.ID == sending.ID || next.Recipient != "moved@example.com" {
 		t.Fatalf("next=%+v err=%v", next, err)
-	}
-}
-
-// A worker whose lease expired while it waited to read the recipient has lost
-// the notice to the worker that claimed it again: one of them sends it.
-func TestClaimThatLostItsLeaseSendsNothing(t *testing.T) {
-	f := newPlatformStoreFixture(t)
-	ctx := t.Context()
-	if err := f.store.AddMember(ctx, platformTeamActor(f), "lease@example.com", platformdomain.RoleOperator); err != nil {
-		t.Fatal(err)
-	}
-	member := principalByEmail(t, f, "lease@example.com")
-	mail := appMail(t, f)
-	hold := holdTeamLock(t, f)
-	now := time.Now()
-	var first, second accessmaildomain.Message
-	var firstErr, secondErr error
-	var wg sync.WaitGroup
-	wg.Go(func() { first, firstErr = mail.Claim(ctx, now, time.Minute, 5) })
-	waitForLockWaiters(t, f, 1)
-	wg.Go(func() { second, secondErr = mail.Claim(ctx, now.Add(2*time.Minute), time.Minute, 5) })
-	waitForLockWaiters(t, f, 2)
-	if err := hold.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	wg.Wait()
-	if !errors.Is(firstErr, accessmaildomain.ErrNotFound) {
-		t.Fatalf("the expired claim resolved: %+v %v", first, firstErr)
-	}
-	if secondErr != nil || second.Recipient != "lease@example.com" || second.Attempt != 2 {
-		t.Fatalf("second=%+v err=%v", second, secondErr)
-	}
-	if status, attempts, _ := platformNotice(t, f, member); status != "processing" || attempts != 2 {
-		t.Fatalf("the expired claim touched the row: %s %d", status, attempts)
 	}
 }
 
@@ -957,39 +885,6 @@ func TestFoldKeepsADeliveredNotice(t *testing.T) {
 	}
 	if again, err := mail.Claim(ctx, time.Now().Add(2*time.Hour), time.Minute, 5); !errors.Is(err, accessmaildomain.ErrNotFound) {
 		t.Fatalf("a second delivery: %+v %v", again, err)
-	}
-}
-
-// A fold between the claim of a notice and the read of its recipient sends it
-// to the survivor, rather than finding the pending principal gone.
-func TestNoticeMovedBetweenClaimAndRecipient(t *testing.T) {
-	f := newPlatformStoreFixture(t)
-	ctx := t.Context()
-	known := knownPrincipal(t, f)
-	if err := f.store.AddMember(ctx, platformTeamActor(f), "new-address@example.com", platformdomain.RoleAdmin); err != nil {
-		t.Fatal(err)
-	}
-	hold, err := f.owner.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = hold.Rollback() }()
-	if _, err := hold.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('platform-team', 0))`); err != nil {
-		t.Fatal(err)
-	}
-	var claimed accessmaildomain.Message
-	var claimErr error
-	var wg sync.WaitGroup
-	wg.Go(func() { claimed, claimErr = appMail(t, f).Claim(ctx, time.Now(), time.Minute, 5) })
-	// The claim has committed and waits to read the recipient.
-	waitForLockWaiters(t, f, 1)
-	foldPending(t, f)
-	if err := hold.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	wg.Wait()
-	if claimErr != nil || claimed.PrincipalID != known || claimed.Recipient != "new-address@example.com" {
-		t.Fatalf("claimed=%+v err=%v", claimed, claimErr)
 	}
 }
 

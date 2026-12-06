@@ -39,13 +39,13 @@
 // holds a console grant: RevokeMember withdraws it as grant_revoked, and each
 // grant starts it again under a new id, hence a new Message-ID, so that a
 // worker holding the old id can neither complete nor reschedule it. Claim
-// reads the address outside tenant row security, under the same team lock,
-// and only while the row is still processing at the attempt it claimed. A
-// fold deletes a pending principal and with it its notice, so
-// fold_pending_principal first moves the notice of the pending principal's
-// console grant to the survivor, whatever its status, id and lease included,
-// since the sign-in that folds may still be refused on a tenant host without
-// an account; Claim reads the row's current principal for the same reason.
+// reads the address outside tenant row security, only while the row is still
+// processing under that id and the console grant exists. A fold deletes a
+// pending principal and with it its notice, so fold_pending_principal first
+// moves the notice of the pending principal's console grant to the survivor,
+// whatever its status, id and lease included, since the sign-in that folds
+// may still be refused on a tenant host without an account; Claim reads the
+// row's current principal for the same reason.
 // Owner-changing mutations first take a transaction-scoped advisory lock keyed
 // by tenant or organization, before reading or locking individual owners.
 // Provisioning and console writes share these locks across connections and

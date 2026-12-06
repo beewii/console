@@ -15,10 +15,13 @@ import (
 // addresses from the browser's storage.
 templ platformAuditMain(state auditPageState) {
 	<div hx-history="false">
+	// A filter the page cannot read offers no export: it would not carry it.
 	@pageHeader(t(ctx, "nav.audit"), t(ctx, "platform.audit.lead")) {
-		@button.Button(button.Props{Href: auditHref("/platform/audit.csv", state.Query, 1), Variant: button.VariantOutline, Attributes: templ.Attributes{"hx-boost": "false"}}) {
-			@icon.Download()
-			{ t(ctx, "platform.audit.export") }
+		if state.Error == "" {
+			@button.Button(button.Props{Href: auditHref("/platform/audit.csv", state.Query, 1), Variant: button.VariantOutline, Attributes: templ.Attributes{"hx-boost": "false"}}) {
+				@icon.Download()
+				{ t(ctx, "platform.audit.export") }
+			}
 		}
 	}
 	if state.Notice == "export-too-large" {

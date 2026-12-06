@@ -130,7 +130,8 @@
 // read as a formula quoted, and refuses past platformdomain.MaxAuditExport by
 // redirecting to the page with a notice rather than cutting the export short.
 // A query that does not decode answers 400 rather than losing a filter. Offset
-// paging may repeat a row written meanwhile, never skip one. The page sets
+// paging may repeat a row after a record is written meanwhile, and skip one
+// after a tenant purge or the audit retention removes records. The page sets
 // hx-history="false", so Back asks the server again. Neither route writes.
 // An owner's own page offers to remove their role only while another active owner
 // exists, and doing so redirects to / because the admin pages close to them. The store's

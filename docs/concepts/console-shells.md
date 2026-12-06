@@ -134,8 +134,9 @@ and reaches the sessions of the role's holders at their next request.
 
 The Audit page (`/platform/audit`) reads `platform_events`, every subject together,
 newest first, 50 records a page with previous and next links. Pages are counted
-from the newest record, so one written meanwhile pushes the others down: the next
-page may repeat a row, and never skips one. Each record is a
+from the newest record: a record written meanwhile pushes the others down, so the
+next page may repeat a row, and records removed meanwhile, by a tenant purge or the
+audit retention, pull them up, so it may skip one. Each record is a
 sentence: the date, the actor's current address (or "Console configuration" for a
 record the configuration wrote, "A former member" for an actor since deleted), what
 happened, and its subject's current name. A tenant links to its page for a viewer

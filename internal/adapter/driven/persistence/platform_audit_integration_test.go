@@ -227,8 +227,9 @@ func TestPlatformAuditActorsAreThoseWhoActed(t *testing.T) {
 }
 
 // A record written between two page reads pushes the older ones down: the
-// next page repeats a row, and none is skipped.
-func TestPlatformAuditOffsetPagingRepeatsRatherThanSkips(t *testing.T) {
+// next page repeats a row, and none is skipped. A record removed meanwhile
+// would pull them up instead, which the documentation states.
+func TestPlatformAuditOffsetPagingRepeatsARowWrittenMeanwhile(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	journal := seedAuditJournal(t, f)
 	before := readAudit(t, f, platformdomain.AuditFilter{}, 0, 100)

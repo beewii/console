@@ -170,6 +170,9 @@ func TestPlatformAuditRefusesFiltersItCannotRead(t *testing.T) {
 				if response.Code != http.StatusBadRequest || !strings.Contains(html.UnescapeString(response.Body.String()), "These filters cannot be read.") {
 					t.Fatalf("fragment=%v: status %d", fragment, response.Code)
 				}
+				if strings.Contains(response.Body.String(), "/platform/audit.csv") {
+					t.Fatalf("fragment=%v: the refusal offers an export without the filters", fragment)
+				}
 				assertDocumentShape(t, response, fragment)
 			}
 			if response := get(t, handler, "http://app.localhost:8080/platform/audit.csv?"+query, false); response.Code != http.StatusBadRequest {

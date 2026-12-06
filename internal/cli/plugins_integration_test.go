@@ -226,4 +226,40 @@ func TestServeRunsPluginsWithoutTheHostEnvironment(t *testing.T) {
 		}
 		waitGone(t, child, logs)
 	})
+
+	// The serves above migrated the database. Uninstall starts the plugin
+	// alone, whose OnUninstall the example leaves to the SDK, then deletes
+	// what the console keeps for it.
+	t.Run("uninstall", func(t *testing.T) {
+		conn, err := pgx.Connect(t.Context(), databaseURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close(context.Background())
+		if _, err := conn.Exec(t.Context(), `INSERT INTO plugin_offers (plugin_name, audience, revision) VALUES ('example', 'all', 1)`); err != nil {
+			t.Fatal(err)
+		}
+		uninstall := exec.Command(binary, "plugins", "uninstall", "example")
+		uninstall.Env = []string{
+			"PATH=" + os.Getenv("PATH"),
+			"CONSOLE_ENVIRONMENT=development",
+			"CONSOLE_DATABASE_URL=" + databaseURL,
+			"CONSOLE_DATABASE_MIGRATION_URL=" + databaseURL,
+			"CONSOLE_PROVISIONING_DATABASE_URL=" + databaseURL,
+			"CONSOLE_WEBHOOK_DATABASE_URL=" + databaseURL,
+			"CONSOLE_PLUGINS_DIR=" + pluginsDir,
+		}
+		if out, err := uninstall.CombinedOutput(); err != nil || !strings.Contains(string(out), "Plugin example uninstalled") {
+			t.Fatalf("uninstall: %v\n%s", err, out)
+		}
+		var offers int
+		if err := conn.QueryRow(t.Context(), `SELECT count(*) FROM plugin_offers WHERE plugin_name = 'example'`).Scan(&offers); err != nil || offers != 0 {
+			t.Fatalf("offers after uninstall = %d, %v", offers, err)
+		}
+		missing := exec.Command(binary, "plugins", "uninstall", "missing")
+		missing.Env = uninstall.Env
+		if out, err := missing.CombinedOutput(); err == nil {
+			t.Fatalf("uninstall of an unknown plugin succeeded:\n%s", out)
+		}
+	})
 }

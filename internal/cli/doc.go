@@ -56,10 +56,17 @@
 // App Covenant server across a stop and a restart; another runs it against two
 // draft.3 servers and carries a language chosen in one to the console and the
 // other, and one chosen in the console to both.
-// When CONSOLE_PLUGINS_DIR is set, serve builds the plugin settings store on
-// the public pool and the plugin manager, starts the plugins before the HTTP
-// handler is built, and hands the manager to it through pluginUI, which maps
-// the manager errors onto the adapter's. Its Shutdown is deferred after the
-// public pool, so plugins stop once requests have drained and before that
-// pool closes. The worker starts no plugin.
+// When CONSOLE_PLUGINS_DIR is set, serve builds, through startPlugins, the
+// plugin settings and activation stores on the public pool, the plugins core
+// service and the plugin manager, starts the plugins before the HTTP handler
+// is built, and hands the manager to it through pluginUI, which maps the
+// manager errors onto the adapter's, and the service as its activations. The
+// service reaches the manager through pluginRuntime, set once the manager is
+// built, which needs the service for its Host checks. Its Shutdown is
+// deferred after the public pool, so plugins stop once requests have drained
+// and before that pool closes. The purge worker starts its own plugins the
+// same way, on an application pool of its own, only to notify tenant purges
+// through the noticing lifecycle store; no other worker starts a plugin.
+// plugins uninstall starts the plugin alone through pluginhost.Uninstall and
+// runs the service's Uninstall as the database owner.
 package cli

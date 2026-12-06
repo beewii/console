@@ -36,6 +36,9 @@ type Options struct {
 	Migrate       func(context.Context, string, persistence.MigrationAction) (string, error)
 	Provision     func(context.Context, config.Config, ProvisionRequest) (ProvisionSummary, error)
 	Worker        func(context.Context, config.Config, *slog.Logger) error
+	// UninstallPlugin runs a plugin's OnUninstall and deletes its data: the
+	// plugin name follows the logger.
+	UninstallPlugin func(context.Context, config.Config, *slog.Logger, string) error
 }
 
 func New(options Options) *cobra.Command {
@@ -77,6 +80,9 @@ func New(options Options) *cobra.Command {
 	if options.Worker == nil {
 		options.Worker = worker
 	}
+	if options.UninstallPlugin == nil {
+		options.UninstallPlugin = uninstallPlugin
+	}
 	options.Serve = wrapWithAutoMigrate(options.Migrate, options.Serve)
 	options.Worker = wrapWithAutoMigrate(options.Migrate, options.Worker)
 
@@ -92,6 +98,7 @@ func New(options Options) *cobra.Command {
 	root.AddCommand(newMigrateCommand(options))
 	root.AddCommand(newProvisionCommand(options))
 	root.AddCommand(newWorkerCommand(options))
+	root.AddCommand(newPluginsCommand(options))
 	root.AddCommand(newVersionCommand(options))
 	return root
 }

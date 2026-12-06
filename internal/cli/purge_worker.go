@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/beewii/console/internal/adapter/driven/persistence"
 	"github.com/beewii/console/internal/config"
 )
@@ -15,7 +17,11 @@ func purgeWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) er
 		return err
 	}
 	defer pool.Close()
-	store := persistence.NewLifecycleStore(pool)
+	store, stop, err := purgeStore(ctx, cfg, logger, pool)
+	if err != nil {
+		return err
+	}
+	defer stop()
 	ticker := time.NewTicker(cfg.PurgePollInterval)
 	defer ticker.Stop()
 	for {
@@ -37,6 +43,30 @@ func purgeWorker(ctx context.Context, cfg config.Config, logger *slog.Logger) er
 		case <-ticker.C:
 		}
 	}
+}
+
+// purgeStore is the lifecycle store of the purge worker. With plugins, the
+// worker starts its own, which serve their settings and activations as the
+// server does, and tells them of each tenant purge before it runs; stop
+// shuts them down after the last purge.
+func purgeStore(ctx context.Context, cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool) (*persistence.LifecycleStore, func(), error) {
+	if cfg.PluginsDir == "" {
+		return persistence.NewLifecycleStore(pool), func() {}, nil
+	}
+	appPool, err := persistence.Open(ctx, cfg.DatabaseURL, cfg.DatabaseMaxConns)
+	if err != nil {
+		return nil, nil, err
+	}
+	plugins, activation, err := startPlugins(ctx, cfg, logger, appPool, nil)
+	if err != nil {
+		appPool.Close()
+		return nil, nil, err
+	}
+	stop := func() {
+		plugins.Shutdown()
+		appPool.Close()
+	}
+	return persistence.NewNoticingLifecycleStore(pool, activation.NoticeTenantPurge), stop, nil
 }
 
 // retentionWorker applies the audit and publication retention where no managed worker

@@ -139,11 +139,13 @@ func (s *PlatformStore) AddMember(ctx context.Context, actor platformdomain.Acto
 			return err
 		}
 		// The first console grant queues the notice, or queues it again once an
-		// earlier one has left the queue. A notice still on its way covers it.
+		// earlier one has left the queue, under a new id: the sender derives the
+		// Message-ID from it, and a mailbox may drop a repeated one. A notice
+		// still on its way covers the grant and keeps its id across retries.
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO access_email_outbox (message_type, principal_id) VALUES ('platform_access.send.v1', $1)
 			ON CONFLICT (message_type, principal_id) WHERE principal_id IS NOT NULL DO UPDATE SET
-				status = 'pending', attempts = 0, available_at = now(), lease_expires_at = NULL,
+				id = gen_random_uuid(), status = 'pending', attempts = 0, available_at = now(), lease_expires_at = NULL,
 				last_error_code = NULL, sent_at = NULL, updated_at = now()
 			WHERE access_email_outbox.status NOT IN ('pending', 'processing')`, principalID); err != nil {
 			return fmt.Errorf("queue platform access notice: %w", err)

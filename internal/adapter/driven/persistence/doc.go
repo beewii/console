@@ -35,7 +35,8 @@
 // and startup do not take that lock: their sources stay authoritative. The
 // outbox addresses a tenant account or, for the platform notice, a principal,
 // whose address Claim reads outside tenant row security while a console grant
-// remains, under the same team lock so that a re-grant is never lost. A fold
+// remains, under the same team lock so that a re-grant is never lost. A
+// re-grant requeues the notice under a new id, hence a new Message-ID. A fold
 // deletes a pending principal and with it an undelivered notice: the person
 // has signed in by then.
 // Owner-changing mutations first take a transaction-scoped advisory lock keyed

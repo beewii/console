@@ -68,7 +68,7 @@ func TestPlatformTeamPageNamesMembersAndSources(t *testing.T) {
 	}
 	// The browser must submit any stored address as typed.
 	confirm := regexp.MustCompile(`<input[^>]*name="confirm"[^>]*>`).FindString(body)
-	if confirm == "" || !strings.Contains(confirm, `type="text"`) {
+	if confirm == "" || !strings.Contains(confirm, `type="text"`) || strings.Contains(confirm, "maxlength") {
 		t.Fatalf("confirm input=%q", confirm)
 	}
 }

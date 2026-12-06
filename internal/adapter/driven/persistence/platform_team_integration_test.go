@@ -64,6 +64,15 @@ func platformNotice(t *testing.T, f platformStoreFixture, principalID string) (s
 	return status, attempts, rows
 }
 
+func platformNoticeID(t *testing.T, f platformStoreFixture, principalID string) string {
+	t.Helper()
+	var id string
+	if err := f.owner.QueryRow(`SELECT id FROM access_email_outbox WHERE message_type = 'platform_access.send.v1' AND principal_id = $1`, principalID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 func TestAddMemberCommitsGrantAuditAndNoticeTogether(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
@@ -126,8 +135,13 @@ func TestAddMemberCommitsGrantAuditAndNoticeTogether(t *testing.T) {
 	if _, err := f.owner.Exec(`UPDATE access_email_outbox SET attempts = 3 WHERE principal_id = $1`, member); err != nil {
 		t.Fatal(err)
 	}
+	delivered := platformNoticeID(t, f, member)
 	if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleOperator); err != nil {
 		t.Fatal(err)
+	}
+	// The new notice needs its own Message-ID, which the sender takes from the id.
+	if platformNoticeID(t, f, member) == delivered {
+		t.Fatal("the re-grant notice reuses the delivered notice's id")
 	}
 	if status, attempts, rows := platformNotice(t, f, member); rows != 1 || status != "pending" || attempts != 0 {
 		t.Fatalf("re-grant notice status=%q attempts=%d rows=%d", status, attempts, rows)

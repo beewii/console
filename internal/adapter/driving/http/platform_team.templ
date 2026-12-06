@@ -129,8 +129,8 @@ templ platformTeamMain(state teamPageState) {
 }
 
 // revokeMemberDialog asks for the member's address before revoking; the store
-// compares it again. The field is plain text: a stored address may be one
-// the browser's email validation would refuse to submit.
+// compares it again. The field is plain text with no length cap: a stored
+// address may be one the browser's validation would refuse to submit.
 templ revokeMemberDialog(member platformdomain.Member, index int) {
 	@alertdialog.AlertDialog(alertdialog.Props{ID: "revoke-member-" + strconv.Itoa(index)}) {
 		@button.Button(button.Props{Variant: button.VariantDestructive, Size: button.SizeSm, Attributes: alertdialog.Trigger(ctx)}) {
@@ -148,7 +148,7 @@ templ revokeMemberDialog(member platformdomain.Member, index int) {
 				}
 				<label class="my-4 grid gap-1 text-sm">
 					<span>{ t(ctx, "platform.team.revoke_confirm") }</span>
-					@input.Input(input.Props{Type: "text", Name: "confirm", Required: true, Attributes: templ.Attributes{"autocomplete": "off", "autocapitalize": "off", "spellcheck": "false", "maxlength": "320"}})
+					@input.Input(input.Props{Type: "text", Name: "confirm", Required: true, Attributes: templ.Attributes{"autocomplete": "off", "autocapitalize": "off", "spellcheck": "false"}})
 				</label>
 				@alertdialog.Footer() {
 					@alertdialog.Cancel() {

@@ -20,3 +20,46 @@ ALTER TABLE access_email_outbox ADD CONSTRAINT access_email_outbox_shape_check C
 -- One notice per principal, which a new first console grant queues again.
 CREATE UNIQUE INDEX access_email_outbox_principal_idx
     ON access_email_outbox (message_type, principal_id) WHERE principal_id IS NOT NULL;
+
+-- A fold deletes the pending principal, and with it its notice: the survivor
+-- is queued one in its place.
+CREATE OR REPLACE FUNCTION fold_pending_principal(pending uuid, survivor uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+BEGIN
+    IF pending = survivor THEN
+        RAISE EXCEPTION 'a principal cannot fold into itself';
+    END IF;
+    PERFORM 1 FROM public.principals WHERE id IN (pending, survivor) ORDER BY id FOR UPDATE;
+    IF EXISTS (SELECT 1 FROM public.external_identities WHERE principal_id = pending)
+       OR EXISTS (SELECT 1 FROM public.users WHERE principal_id = pending) THEN
+        RAISE EXCEPTION 'principal % is not pending', pending USING ERRCODE = 'P0002';
+    END IF;
+    IF EXISTS (SELECT 1 FROM public.platform_role_assignments WHERE principal_id = pending AND source = 'console')
+       AND EXISTS (SELECT 1 FROM public.platform_role_assignments WHERE principal_id = survivor AND source = 'console') THEN
+        RAISE EXCEPTION 'both principals hold a console grant' USING ERRCODE = 'P0002';
+    END IF;
+    INSERT INTO public.platform_role_assignments (principal_id, source, builtin_role, granted_by, granted_at)
+    SELECT survivor, source, builtin_role, granted_by, granted_at
+    FROM public.platform_role_assignments WHERE principal_id = pending
+    ON CONFLICT (principal_id, source) DO NOTHING;
+    -- The notice the pending principal is still owed goes to the survivor, which
+    -- takes its console grant at the same verified address: the sign-in that
+    -- folds may still be refused, on a tenant host without an account.
+    IF EXISTS (SELECT 1 FROM public.access_email_outbox
+               WHERE message_type = 'platform_access.send.v1' AND principal_id = pending
+                 AND status IN ('pending', 'processing'))
+       AND EXISTS (SELECT 1 FROM public.platform_role_assignments WHERE principal_id = pending AND source = 'console') THEN
+        INSERT INTO public.access_email_outbox (message_type, principal_id)
+        VALUES ('platform_access.send.v1', survivor)
+        ON CONFLICT (message_type, principal_id) WHERE principal_id IS NOT NULL DO UPDATE SET
+            id = gen_random_uuid(), status = 'pending', attempts = 0, available_at = now(),
+            lease_expires_at = NULL, last_error_code = NULL, sent_at = NULL, updated_at = now()
+        WHERE public.access_email_outbox.status NOT IN ('pending', 'processing');
+    END IF;
+    DELETE FROM public.principals WHERE id = pending;
+END
+$$;

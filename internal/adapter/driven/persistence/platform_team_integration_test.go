@@ -669,14 +669,20 @@ func TestTeamActSeesARevocationCommittedWhileItWaits(t *testing.T) {
 }
 
 // A fold, at the first sign-in of the person, moves the console grant to the
-// survivor and drops the undelivered notice with the pending principal.
-func TestFoldMovesTheGrantAndDropsTheNotice(t *testing.T) {
+// survivor and queues it the notice the pending principal was owed: the
+// sign-in may still be refused, on a tenant host without an account.
+func TestFoldMovesTheGrantAndItsNotice(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
 	known, _, err := f.userStore.ResolvePrincipal(ctx, memberClaims("known", "old@example.com"), authdomain.PlatformSources{IdP: platformdomain.RoleOperator}, true, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The survivor's own notice of an earlier grant was delivered.
+	if _, err := f.owner.Exec(`INSERT INTO access_email_outbox (message_type, principal_id, status, sent_at) VALUES ('platform_access.send.v1', $1, 'sent', now())`, known.ID); err != nil {
+		t.Fatal(err)
+	}
+	delivered := platformNoticeID(t, f, known.ID)
 	if err := f.store.AddMember(ctx, platformTeamActor(f), "new-address@example.com", platformdomain.RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
@@ -691,8 +697,20 @@ func TestFoldMovesTheGrantAndDropsTheNotice(t *testing.T) {
 		t.Fatalf("survivor grants=%v", got)
 	}
 	var notices int
-	if err := f.owner.QueryRow(`SELECT count(*) FROM access_email_outbox WHERE message_type = 'platform_access.send.v1'`).Scan(&notices); err != nil || notices != 0 {
+	if err := f.owner.QueryRow(`SELECT count(*) FROM access_email_outbox WHERE message_type = 'platform_access.send.v1'`).Scan(&notices); err != nil || notices != 1 {
 		t.Fatalf("notices=%d err=%v", notices, err)
+	}
+	if status, attempts, _ := platformNotice(t, f, known.ID); status != "pending" || attempts != 0 || platformNoticeID(t, f, known.ID) == delivered {
+		t.Fatalf("survivor notice status=%q attempts=%d", status, attempts)
+	}
+	appPool, err := Open(ctx, roleDatabaseURL(t, f.databaseURL, "console_app", "console_app"), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(appPool.Close)
+	claimed, err := NewAccessEmailStore(appPool).Claim(ctx, time.Now(), time.Minute, 5)
+	if err != nil || claimed.PrincipalID != known.ID || claimed.Recipient != "new-address@example.com" {
+		t.Fatalf("claimed=%+v err=%v", claimed, err)
 	}
 }
 

@@ -38,8 +38,9 @@
 // whose address Claim reads outside tenant row security while a console grant
 // remains, under the same team lock so that a re-grant is never lost. A
 // re-grant requeues the notice under a new id, hence a new Message-ID. A fold
-// deletes a pending principal and with it an undelivered notice: the person
-// has signed in by then.
+// deletes a pending principal and with it an undelivered notice, so
+// fold_pending_principal queues the survivor one in its place: the sign-in
+// that folds may still be refused, on a tenant host without an account.
 // Owner-changing mutations first take a transaction-scoped advisory lock keyed
 // by tenant or organization, before reading or locking individual owners.
 // Provisioning and console writes share these locks across connections and

@@ -6,5 +6,7 @@
 // notice telling a principal that the platform team gave it a console grant. The
 // first two carry a tenant and an account and name the tenant; the platform
 // notice carries a principal only, names no tenant, and is delivered only while
-// that console grant still exists.
+// that console grant still exists when the worker claims it. A grant revoked
+// between that claim and the send does not stop the mail: it grants nothing,
+// and the person's next sign-in finds no platform role.
 package accessmail

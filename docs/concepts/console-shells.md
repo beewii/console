@@ -77,6 +77,7 @@ hostname. Both shells are sidebar layouts collapsible with Ctrl B; Ctrl K opens 
 | `owners.add` | add an owner to a tenant, and correct the address of an owner who never signed in |
 | `applications.read` | Applications and an application page |
 | `plugins.use` | the platform plugin console and platform plugin pages; on the principal pages of platform plugins, which stay open to any signed-in principal, the `admin:platform` plugin role |
+| `plugins.offer` | offer each tenant plugin to no tenant, every tenant or listed tenants on the plugin console; implies `plugins.use` and `tenants.read` |
 | `team.read` | Team: the staff, their pending state, the source, role, grantor and last sign-in of each grant, and the access journal of the last 100 `platform_member.*` events; Roles, read-only |
 | `team.manage` | add a person by email, change the role of a console grant, and revoke it by typing the address again |
 | `roles.manage` | create, rename and delete custom roles on Roles, and set their permissions, within the permissions the viewer holds |

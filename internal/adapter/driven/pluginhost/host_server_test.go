@@ -297,3 +297,74 @@ func TestHostServerAnswersUnservedCallsUnimplemented(t *testing.T) {
 		t.Fatalf("the store was reached: %v", settings.plugins)
 	}
 }
+
+// fakeActivations enables the tenants it lists, for every plugin.
+type fakeActivations struct {
+	enabled map[string]bool
+	err     error
+}
+
+func (f fakeActivations) IsEnabled(_ context.Context, tenantID, _ string) (bool, error) {
+	return f.enabled[tenantID], f.err
+}
+
+func TestHostServerServesATenantPluginTheTenantsThatEnabledItOnly(t *testing.T) {
+	const otherTenant = "a1b2c3d4-0000-4000-8000-0000000000aa"
+	settings := &fakeSettings{values: map[string]string{"token": "s3cret"}}
+	activations := fakeActivations{enabled: map[string]bool{testTenant: true}}
+	client := dialHost(t, &hostServer{plugin: "example", settings: settings, secrets: true, activations: activations, tenantScope: true, logger: slog.New(slog.DiscardHandler)})
+	ctx := t.Context()
+	calls := func(tenantID string) map[string]func() error {
+		return map[string]func() error{
+			"GetConfig": func() error {
+				_, err := client.GetConfig(ctx, &pluginv1.GetConfigRequest{TenantId: tenantID})
+				return err
+			},
+			"SaveConfig": func() error {
+				_, err := client.SaveConfig(ctx, &pluginv1.SaveConfigRequest{TenantId: tenantID, ConfigJson: `{}`})
+				return err
+			},
+			"GetSecret": func() error {
+				_, err := client.GetSecret(ctx, &pluginv1.GetSecretRequest{TenantId: tenantID, Key: "token"})
+				return err
+			},
+			"SetSecret": func() error {
+				_, err := client.SetSecret(ctx, &pluginv1.SetSecretRequest{TenantId: tenantID, Key: "token", Value: "v"})
+				return err
+			},
+			"DeleteSecret": func() error {
+				_, err := client.DeleteSecret(ctx, &pluginv1.DeleteSecretRequest{TenantId: tenantID, Key: "token"})
+				return err
+			},
+		}
+	}
+	for name, call := range calls(otherTenant) {
+		if err := call(); status.Code(err) != codes.FailedPrecondition {
+			t.Errorf("%s for a tenant that did not enable the plugin: error = %v, want FailedPrecondition", name, err)
+		}
+	}
+	if len(settings.plugins) != 0 {
+		t.Fatalf("a call for a tenant without the plugin reached the store: %v", settings.plugins)
+	}
+	for name, call := range calls(testTenant) {
+		if err := call(); err != nil {
+			t.Errorf("%s for a tenant that enabled the plugin: %v", name, err)
+		}
+	}
+	if _, err := client.GetInstanceConfig(ctx, &pluginv1.GetInstanceConfigRequest{}); err != nil {
+		t.Fatalf("instance calls depend on no tenant: %v", err)
+	}
+
+	withoutActivations := dialHost(t, &hostServer{plugin: "example", settings: settings, tenantScope: true, logger: slog.New(slog.DiscardHandler)})
+	if _, err := withoutActivations.GetConfig(ctx, &pluginv1.GetConfigRequest{TenantId: testTenant}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("a tenant plugin without activations: error = %v, want FailedPrecondition", err)
+	}
+	failing := dialHost(t, &hostServer{plugin: "example", settings: settings, activations: fakeActivations{err: errors.New("postgres://user:password@db down")}, tenantScope: true, logger: slog.New(slog.DiscardHandler)})
+	if _, err := failing.GetConfig(ctx, &pluginv1.GetConfigRequest{TenantId: testTenant}); status.Code(err) != codes.Internal || strings.Contains(err.Error(), "password") {
+		t.Fatalf("a failed activation read: error = %v, want Internal without details", err)
+	}
+	platform := dialHost(t, &hostServer{plugin: "example", settings: settings, logger: slog.New(slog.DiscardHandler)})
+	if _, err := platform.GetConfig(ctx, &pluginv1.GetConfigRequest{TenantId: otherTenant}); err != nil {
+		t.Fatalf("a platform plugin reaches every tenant: %v", err)
+	}
+}

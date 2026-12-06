@@ -1,21 +1,30 @@
 package httpadapter
 
 import (
+	"strconv"
 	"strings"
 
+	"github.com/axadrn/shadcn-templ/v2/components/button"
 	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	pluginsdomain "github.com/beewii/console/internal/core/plugins/domain"
 	"github.com/beewii/console/pkg/pluginsdk"
 )
 
 // platformPluginsMain lists every plugin with what its manifest declares.
-// Only a platform plugin opens here: a tenant plugin serves tenant owners.
-templ platformPluginsMain(plugins []PluginInfo, links map[string]ui.PluginLink) {
+// Only a platform plugin opens here: a tenant plugin serves the tenants it is
+// offered to that enable it, and its offer is set here.
+templ platformPluginsMain(state platformPluginsState) {
 	@pageHeader(t(ctx, "platform.plugins.title"), t(ctx, "platform.plugins.intro"))
-	if len(plugins) == 0 {
+	if state.Notice == "offer-saved" {
+		@ui.Notice("success") {
+			{ t(ctx, "platform.plugins.offer.saved") }
+		}
+	}
+	if len(state.Plugins) == 0 {
 		@ui.EmptyState(t(ctx, "plugins.empty.title"), t(ctx, "plugins.empty.description"))
 	} else {
 		<ul class="divide-y rounded-xl border bg-card shadow-xs">
-			for _, plugin := range plugins {
+			for _, plugin := range state.Plugins {
 				<li class="grid gap-3 p-4">
 					<div class="flex flex-wrap items-start justify-between gap-4">
 						<div class="flex min-w-0 items-start gap-3">
@@ -36,7 +45,7 @@ templ platformPluginsMain(plugins []PluginInfo, links map[string]ui.PluginLink) 
 								</p>
 							</div>
 						</div>
-						if link := links[plugin.Name]; link.Href != "" {
+						if link := state.Links[plugin.Name]; link.Href != "" {
 							<a href={ templ.SafeURL(link.Href) } { pluginLinkBoost(link)... } class="text-sm font-medium underline underline-offset-4 focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{ t(ctx, "plugins.open", pluginTitle(plugin)) }</a>
 						} else if !plugin.HasUI {
 							<span class="text-sm text-muted-foreground">{ t(ctx, "plugins.no_ui") }</span>
@@ -68,8 +77,50 @@ templ platformPluginsMain(plugins []PluginInfo, links map[string]ui.PluginLink) 
 							<p class="mt-1 font-mono text-xs text-muted-foreground">{ strings.Join(plugin.Manifest.EventTypes, ", ") }</p>
 						</div>
 					}
+					if state.Offer && plugin.Manifest.Scope == pluginsdk.ScopeTenant {
+						@pluginOfferForm(state, plugin)
+					}
 				</li>
 			}
 		</ul>
 	}
+}
+
+// pluginOfferForm sets who a tenant plugin is offered to, based on the
+// revision it shows: a change made meanwhile is refused.
+templ pluginOfferForm(state platformPluginsState, plugin PluginInfo) {
+	{{ offer := offerOrNone(state.Offers, plugin.Name) }}
+	{{ listed := listedTenants(offer) }}
+	<form method="post" action="/platform/plugins" class="grid gap-3 rounded-lg border p-3 text-sm">
+		<input type="hidden" name="plugin" value={ plugin.Name }/>
+		<input type="hidden" name="revision" value={ strconv.FormatInt(offer.Revision, 10) }/>
+		if state.ErrorPlugin == plugin.Name && state.Error != "" {
+			<p role="alert" class="text-destructive">{ state.Error }</p>
+		}
+		<fieldset class="grid gap-2">
+			<legend class="mb-1 font-medium">{ t(ctx, "platform.plugins.offer.legend", pluginTitle(plugin)) }</legend>
+			for _, audience := range []pluginsdomain.Audience{pluginsdomain.AudienceNone, pluginsdomain.AudienceAll, pluginsdomain.AudienceListed} {
+				<label class="flex items-center gap-2">
+					<input type="radio" name="audience" value={ string(audience) } checked?={ offer.Audience == audience } class="accent-brand"/>
+					{ t(ctx, audienceKey(audience)) }
+				</label>
+			}
+			if len(state.Tenants) > 0 {
+				<div class="ml-6 grid max-h-48 gap-1 overflow-y-auto">
+					for _, tenant := range state.Tenants {
+						<label class="flex items-center gap-2">
+							<input type="checkbox" name="tenant" value={ tenant.ID } checked?={ listed[tenant.ID] } class="size-4 accent-brand"/>
+							{ tenant.Name }
+							<span class="font-mono text-xs text-muted-foreground">{ tenant.Slug }</span>
+						</label>
+					}
+				</div>
+			}
+		</fieldset>
+		<div>
+			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+				{ t(ctx, "platform.plugins.offer.save") }
+			}
+		</div>
+	</form>
 }

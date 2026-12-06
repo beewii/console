@@ -127,7 +127,9 @@ it already has. On restart the console catches up from its own change feed.
 - A tenant plugin is off for a tenant until that tenant enables it. Its pages,
   settings, events and views reach the tenants that enabled it only.
 - Plugin processes are started by the server, which also delivers their events,
-  and by the purge worker to notify a tenant purge. No other job starts a plugin.
+  by the purge worker to notify a tenant purge, by `console plugins offer` to
+  tell withdrawn tenants, and by `console plugins uninstall` to call the
+  plugin's uninstall hook. No other job starts a plugin.
 
 ## Foundations
 

@@ -282,4 +282,23 @@
 // PluginRoleGrants.Seed adds the manifest defaults of a plugin and removes
 // nothing, so replicas on different manifests never undo each other; the
 // rollback drops the rows, since the next load writes them again.
+// Migration 000036 adds plugin_offers and plugin_offer_tenants, the offer of
+// each tenant plugin, without tenant or RLS and read-only to the application
+// role, plugin_activations and plugin_activation_events under forced RLS, and
+// the definer functions that change them across tenants. replace_plugin_offer
+// replaces an offer when its revision still matches (P7530 otherwise, mapped to
+// ErrStale) and, in the same transaction, deletes the activations it no longer
+// covers, a tenant pending deletion included, with a withdrawn event each.
+// PluginActivationStore.Enable takes the shared lifecycle lock, holds the offer
+// row through hold_plugin_offer, so an offer change waits for its commit, and
+// inserts the activation and its event; Disable deletes and records the same
+// way. ReplaceOffer and the purge notice begin read committed, whatever the
+// connection default, so each sees what it waited for. The audit stays out of
+// tenancy_events. tenant_purge_plugins, for the worker role, names the plugins a
+// tenant ever enabled once its deletion is confirmed and due, and NULL
+// otherwise: PurgeDue of a noticing LifecycleStore takes the exclusive lifecycle
+// lock, checks it, calls the notice and purges the tenant in one transaction.
+// forget_plugin, for the owner only, deletes everything the host keeps for a
+// plugin. plugin_activated_tenants serves a plugin role its activated tenants,
+// granted to none yet.
 package persistence

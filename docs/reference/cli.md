@@ -38,3 +38,10 @@ ensure use cases as the JSON API, and never prints email or display name.
 | `provision confirm-export --tenant <id> --export <file>` | attest a tenant's export, which lets its purge run once its deletion is due |
 | `provision purges` | print the purge receipts still retained, as NDJSON |
 | `provision detach` | discard webhook secrets and delivery state after stopping all writers |
+
+## Plugin maintenance
+
+| Command | Purpose |
+|---|---|
+| `plugins offer <name> (--none \| --all \| --tenant <id>...)` | replace the offer of a tenant plugin from its current revision, in either mode; tenants it no longer covers lose the plugin, which the command starts alone to tell them with `OnDisable`. Uses `CONSOLE_DATABASE_URL` |
+| `plugins uninstall <name>` | start the plugin of `CONSOLE_PLUGINS_DIR` alone and call its `OnUninstall`; once it succeeds, delete its offer, activations and their audit, role grants, configurations and secrets as the database owner (`CONSOLE_DATABASE_MIGRATION_URL`). Its schema and role stay. Stop every server and worker first, and remove the binary before restarting them; see [Plugins](../development/plugins.md#lifecycle-hooks) |

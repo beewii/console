@@ -226,4 +226,79 @@ func TestServeRunsPluginsWithoutTheHostEnvironment(t *testing.T) {
 		}
 		waitGone(t, child, logs)
 	})
+
+	// The serves above migrated the database. Offer starts the plugin alone
+	// and replaces its offer from the current revision; uninstall starts it
+	// alone, whose OnUninstall the example leaves to the SDK, then deletes
+	// what the console keeps for it.
+	commandEnv := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"CONSOLE_ENVIRONMENT=development",
+		"CONSOLE_DATABASE_URL=" + databaseURL,
+		"CONSOLE_DATABASE_MIGRATION_URL=" + databaseURL,
+		"CONSOLE_PROVISIONING_DATABASE_URL=" + databaseURL,
+		"CONSOLE_WEBHOOK_DATABASE_URL=" + databaseURL,
+		"CONSOLE_PLUGINS_DIR=" + pluginsDir,
+	}
+	t.Run("offer and uninstall", func(t *testing.T) {
+		conn, err := pgx.Connect(t.Context(), databaseURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close(context.Background())
+		for revision, audience := range []string{"all", "none"} {
+			offer := exec.Command(binary, "plugins", "offer", "example", "--"+audience)
+			offer.Env = commandEnv
+			if out, err := offer.CombinedOutput(); err != nil || !strings.Contains(string(out), "Offer of plugin example saved") {
+				t.Fatalf("offer --%s: %v\n%s", audience, err, out)
+			}
+			var stored string
+			var storedRevision int
+			if err := conn.QueryRow(t.Context(), `SELECT audience, revision FROM plugin_offers WHERE plugin_name = 'example'`).Scan(&stored, &storedRevision); err != nil || stored != audience || storedRevision != revision+1 {
+				t.Fatalf("offer after --%s = %s %d, %v", audience, stored, storedRevision, err)
+			}
+		}
+		unknown := exec.Command(binary, "plugins", "offer", "missing", "--all")
+		unknown.Env = commandEnv
+		if out, err := unknown.CombinedOutput(); err == nil {
+			t.Fatalf("offer of an unknown plugin succeeded:\n%s", out)
+		}
+		// An unknown name is refused, with no offer stored; an offered plugin
+		// that no longer starts can still be withdrawn from every tenant,
+		// untold.
+		withdraw := exec.Command(binary, "plugins", "offer", "missing", "--none")
+		withdraw.Env = commandEnv
+		if out, err := withdraw.CombinedOutput(); err == nil {
+			t.Fatalf("withdrawal of an unknown plugin succeeded:\n%s", out)
+		}
+		var stray int
+		if err := conn.QueryRow(t.Context(), `SELECT count(*) FROM plugin_offers WHERE plugin_name = 'missing'`).Scan(&stray); err != nil || stray != 0 {
+			t.Fatalf("stray offers = %d, %v", stray, err)
+		}
+		if _, err := conn.Exec(t.Context(), `INSERT INTO plugin_offers (plugin_name, audience, revision) VALUES ('missing', 'all', 1)`); err != nil {
+			t.Fatal(err)
+		}
+		withdraw = exec.Command(binary, "plugins", "offer", "missing", "--none")
+		withdraw.Env = commandEnv
+		if out, err := withdraw.CombinedOutput(); err != nil || !strings.Contains(string(out), "plugin not started") {
+			t.Fatalf("withdrawal of an offered plugin that does not start: %v\n%s", err, out)
+		}
+		if _, err := conn.Exec(t.Context(), `DELETE FROM plugin_offers WHERE plugin_name = 'missing'`); err != nil {
+			t.Fatal(err)
+		}
+		uninstall := exec.Command(binary, "plugins", "uninstall", "example")
+		uninstall.Env = commandEnv
+		if out, err := uninstall.CombinedOutput(); err != nil || !strings.Contains(string(out), "Plugin example uninstalled") {
+			t.Fatalf("uninstall: %v\n%s", err, out)
+		}
+		var offers int
+		if err := conn.QueryRow(t.Context(), `SELECT count(*) FROM plugin_offers WHERE plugin_name = 'example'`).Scan(&offers); err != nil || offers != 0 {
+			t.Fatalf("offers after uninstall = %d, %v", offers, err)
+		}
+		missing := exec.Command(binary, "plugins", "uninstall", "missing")
+		missing.Env = uninstall.Env
+		if out, err := missing.CombinedOutput(); err == nil {
+			t.Fatalf("uninstall of an unknown plugin succeeded:\n%s", out)
+		}
+	})
 }

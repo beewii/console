@@ -37,7 +37,7 @@ func (a roleAccess) PlatformPermissions(roles []string, _ map[string][]string) [
 }
 
 func newStaffHandler(auth *fakeAuth, tenancy *fakeTenancy, access platformAccess, plugins PluginHost) http.Handler {
-	return NewHandler(Options{PlatformAccess: access, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: fakePlatform{}, Plugins: plugins, PluginGrants: defaultGrants(), BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: true, PlatformPlugins: true, Development: true, DeletionRetention: 720 * time.Hour})
+	return NewHandler(Options{PlatformAccess: access, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Readiness: fakeReadiness{}, Auth: auth, Tenancy: tenancy, Platform: fakePlatform{}, Plugins: plugins, PluginGrants: defaultGrants(), PluginActivation: enableAll(plugins), BaseURL: "http://app.localhost:8080", SessionTTL: time.Hour, AuthRequestTTL: 10 * time.Minute, AuthHandoffTTL: time.Minute, AuthRateLimitPerClient: 30, AuthRateLimitGlobal: 100, TenantConsoleWrites: true, Standalone: true, PlatformPlugins: true, Development: true, DeletionRetention: 720 * time.Hour})
 }
 
 func staffFakes(role string) (*fakeAuth, *fakeTenancy) {
@@ -93,6 +93,7 @@ var platformRoutes = map[string]platformRoute{
 	"GET /platform/audit":                                              {permission: platformdomain.PermissionAuditRead, status: http.StatusOK},
 	"GET /platform/audit.csv":                                          {permission: platformdomain.PermissionAuditRead, status: http.StatusOK},
 	"GET /platform/plugins":                                            {permission: platformdomain.PermissionPluginsUse, status: http.StatusOK},
+	"POST /platform/plugins":                                           {permission: platformdomain.PermissionPluginsOffer, body: "plugin=billing&revision=0&audience=all", status: http.StatusNotFound},
 	"/platform/plugins/{plugin}/{path...}":                             {permission: platformdomain.PermissionPluginsUse, status: http.StatusOK},
 }
 

@@ -16,10 +16,13 @@ const (
 	PermissionOwnersAdd        Permission = "owners.add"
 	PermissionApplicationsRead Permission = "applications.read"
 	PermissionPluginsUse       Permission = "plugins.use"
-	PermissionTeamRead         Permission = "team.read"
-	PermissionTeamManage       Permission = "team.manage"
-	PermissionRolesManage      Permission = "roles.manage"
-	PermissionAuditRead        Permission = "audit.read"
+	// PermissionPluginsOffer offers tenant plugins to tenants and withdraws
+	// them.
+	PermissionPluginsOffer Permission = "plugins.offer"
+	PermissionTeamRead     Permission = "team.read"
+	PermissionTeamManage   Permission = "team.manage"
+	PermissionRolesManage  Permission = "roles.manage"
+	PermissionAuditRead    Permission = "audit.read"
 )
 
 // Built-in platform roles. They are defined here, never stored as rows, so a
@@ -35,7 +38,7 @@ func Permissions() []Permission {
 		PermissionTenantsRead, PermissionTenantsCreate, PermissionTenantsEdit, PermissionTenantsSuspend, PermissionTenantsDelete,
 		PermissionDomainsManage,
 		PermissionContactsRead, PermissionContactsManage, PermissionOwnersAdd,
-		PermissionApplicationsRead, PermissionPluginsUse,
+		PermissionApplicationsRead, PermissionPluginsUse, PermissionPluginsOffer,
 		PermissionTeamRead, PermissionTeamManage, PermissionRolesManage,
 		PermissionAuditRead,
 	}
@@ -55,6 +58,8 @@ func Implications() map[Permission][]Permission {
 		PermissionOwnersAdd:      {PermissionContactsRead},
 		PermissionTeamManage:     {PermissionTeamRead},
 		PermissionRolesManage:    {PermissionTeamRead},
+		// The offer lives on the plugins page and names tenants.
+		PermissionPluginsOffer: {PermissionPluginsUse, PermissionTenantsRead},
 	}
 }
 
@@ -75,7 +80,7 @@ func BuiltinRoles() []Role {
 			PermissionTenantsRead, PermissionTenantsCreate, PermissionTenantsEdit, PermissionTenantsSuspend, PermissionTenantsDelete,
 			PermissionDomainsManage,
 			PermissionContactsRead, PermissionContactsManage, PermissionOwnersAdd,
-			PermissionApplicationsRead, PermissionPluginsUse,
+			PermissionApplicationsRead, PermissionPluginsUse, PermissionPluginsOffer,
 			PermissionAuditRead,
 		}},
 	}

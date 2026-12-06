@@ -30,6 +30,12 @@ type Settings interface {
 	DeleteInstanceSecret(ctx context.Context, plugin, key string) error
 }
 
+// Activations reports whether a tenant enabled a tenant plugin, as
+// committed.
+type Activations interface {
+	IsEnabled(ctx context.Context, tenantID, plugin string) (bool, error)
+}
+
 var (
 	tenantIDPattern  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	secretKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,62}$`)
@@ -37,17 +43,21 @@ var (
 
 // hostServer serves the Host service on the broker connection of one plugin.
 // plugin is the verified name of that plugin, never a value the plugin sends,
-// so a plugin reaches its own settings only.
+// so a plugin reaches its own settings only. A tenant plugin reaches those of
+// the tenants that enabled it only: tenantScope is set from its validated
+// manifest before the service is served.
 type hostServer struct {
 	pluginv1.UnimplementedHostServer
-	plugin   string
-	settings Settings
-	secrets  bool
-	logger   *slog.Logger
+	plugin      string
+	settings    Settings
+	secrets     bool
+	activations Activations
+	tenantScope bool
+	logger      *slog.Logger
 }
 
 func (s *hostServer) GetConfig(ctx context.Context, request *pluginv1.GetConfigRequest) (*pluginv1.GetConfigResponse, error) {
-	if err := s.check(request.GetTenantId(), "", false); err != nil {
+	if err := s.check(ctx, request.GetTenantId(), "", false); err != nil {
 		return nil, err
 	}
 	config, err := s.settings.Config(ctx, request.GetTenantId(), s.plugin)
@@ -58,7 +68,7 @@ func (s *hostServer) GetConfig(ctx context.Context, request *pluginv1.GetConfigR
 }
 
 func (s *hostServer) SaveConfig(ctx context.Context, request *pluginv1.SaveConfigRequest) (*pluginv1.SaveConfigResponse, error) {
-	if err := s.check(request.GetTenantId(), "", false); err != nil {
+	if err := s.check(ctx, request.GetTenantId(), "", false); err != nil {
 		return nil, err
 	}
 	config := request.GetConfigJson()
@@ -72,7 +82,7 @@ func (s *hostServer) SaveConfig(ctx context.Context, request *pluginv1.SaveConfi
 }
 
 func (s *hostServer) GetSecret(ctx context.Context, request *pluginv1.GetSecretRequest) (*pluginv1.GetSecretResponse, error) {
-	if err := s.check(request.GetTenantId(), request.GetKey(), true); err != nil {
+	if err := s.check(ctx, request.GetTenantId(), request.GetKey(), true); err != nil {
 		return nil, err
 	}
 	value, found, err := s.settings.Secret(ctx, request.GetTenantId(), s.plugin, request.GetKey())
@@ -83,7 +93,7 @@ func (s *hostServer) GetSecret(ctx context.Context, request *pluginv1.GetSecretR
 }
 
 func (s *hostServer) SetSecret(ctx context.Context, request *pluginv1.SetSecretRequest) (*pluginv1.SetSecretResponse, error) {
-	if err := s.check(request.GetTenantId(), request.GetKey(), true); err != nil {
+	if err := s.check(ctx, request.GetTenantId(), request.GetKey(), true); err != nil {
 		return nil, err
 	}
 	if len(request.GetValue()) > pluginsdk.MaxPayloadSize {
@@ -96,7 +106,7 @@ func (s *hostServer) SetSecret(ctx context.Context, request *pluginv1.SetSecretR
 }
 
 func (s *hostServer) DeleteSecret(ctx context.Context, request *pluginv1.DeleteSecretRequest) (*pluginv1.DeleteSecretResponse, error) {
-	if err := s.check(request.GetTenantId(), request.GetKey(), true); err != nil {
+	if err := s.check(ctx, request.GetTenantId(), request.GetKey(), true); err != nil {
 		return nil, err
 	}
 	if err := s.settings.DeleteSecret(ctx, request.GetTenantId(), s.plugin, request.GetKey()); err != nil {
@@ -190,8 +200,32 @@ func (s *hostServer) checkInstance(key string, secret bool) error {
 }
 
 // check validates the request before any store call. The tenant ID must be a
-// canonical UUID because it is part of a secret's additional data.
-func (s *hostServer) check(tenantID, key string, secret bool) error {
+// canonical UUID because it is part of a secret's additional data. A tenant
+// plugin reaches the tenants that enabled it only, as committed: any other,
+// unknown ones included, is FailedPrecondition, also while OnEnable runs. A
+// write checked here and committed after a concurrent disable lands as if it
+// came first, since a disable keeps the settings.
+func (s *hostServer) check(ctx context.Context, tenantID, key string, secret bool) error {
+	if err := s.checkRequest(tenantID, key, secret); err != nil {
+		return err
+	}
+	if !s.tenantScope {
+		return nil
+	}
+	if s.activations == nil {
+		return status.Error(codes.FailedPrecondition, "the plugin is not enabled for this tenant")
+	}
+	enabled, err := s.activations.IsEnabled(ctx, tenantID, s.plugin)
+	if err != nil {
+		return s.failure(ctx, "read plugin activation", err)
+	}
+	if !enabled {
+		return status.Error(codes.FailedPrecondition, "the plugin is not enabled for this tenant")
+	}
+	return nil
+}
+
+func (s *hostServer) checkRequest(tenantID, key string, secret bool) error {
 	switch {
 	case s.settings == nil:
 		return status.Error(codes.FailedPrecondition, "plugin settings are not configured")

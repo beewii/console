@@ -22,6 +22,7 @@ import (
 	"github.com/a-h/templ"
 
 	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	pluginsdomain "github.com/beewii/console/internal/core/plugins/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 	"github.com/beewii/console/pkg/pluginsdk"
 )
@@ -65,6 +66,18 @@ type PluginInfo struct {
 type PluginHost interface {
 	List() []PluginInfo
 	UITarget(ctx context.Context, name string, scope pluginsdk.Scope) (PluginTarget, error)
+}
+
+// PluginActivation offers tenant plugins and turns them on and off for a
+// tenant, with the errors of the plugins core: Enable fails with
+// ErrNotOffered, ErrDeleted or ErrHookFailed, Offer with ErrStale.
+type PluginActivation interface {
+	Enabled(ctx context.Context, tenantID string) ([]string, error)
+	OfferedTo(ctx context.Context, tenantID string) ([]string, error)
+	Enable(ctx context.Context, tenantID, plugin, userID string) error
+	Disable(ctx context.Context, tenantID, plugin, userID string) error
+	Offers(ctx context.Context) ([]pluginsdomain.Offer, error)
+	Offer(ctx context.Context, offer pluginsdomain.Offer) error
 }
 
 // PluginGrants returns, by permission key of a plugin, which of roles, such
@@ -312,6 +325,21 @@ func (h *handler) proxyPlugin(w http.ResponseWriter, r *http.Request, mount plug
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
+	// A tenant plugin serves the tenants that enabled it only: any other is
+	// the 404 of an unknown plugin, before its process is reached or started.
+	if mount.scope == pluginsdk.ScopeTenant {
+		enabled, err := h.pluginEnabled(r.Context(), tenantFromRequest(r).ID, name)
+		if err != nil {
+			h.logger.ErrorContext(r.Context(), "read plugin activation", "plugin", name, "error", err)
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
+		if !enabled {
+			h.pluginNotice(w, r, http.StatusNotFound, notFoundPage(), notFoundMain())
+			return
+		}
+	}
 	target, err := h.plugins.UITarget(r.Context(), name, mount.scope)
 	switch {
 	case errors.Is(err, ErrPluginNotFound):
@@ -512,11 +540,12 @@ func (h *handler) proxyPlugin(w http.ResponseWriter, r *http.Request, mount plug
 	proxy.ServeHTTP(w, r)
 }
 
-// pluginRow is one plugin on the Plugins page, with its texts resolved and
-// the link to its console, empty when the viewer is granted none.
+// pluginRow is one plugin on the Plugins page, with its texts resolved,
+// whether the tenant enabled it, and the link to its console, empty when it
+// is off or the viewer is granted none.
 type pluginRow struct {
 	Name, Version, Title, Description string
-	HasUI                             bool
+	HasUI, Enabled                    bool
 	Link                              ui.PluginLink
 }
 
@@ -546,45 +575,6 @@ func (h *handler) pluginNotice(w http.ResponseWriter, r *http.Request, status in
 		w.Header().Set("HX-Redirect", r.URL.RequestURI())
 	}
 	h.renderPageOrFragment(w, r, status, page, fragment)
-}
-
-// adminPlugins lists the tenant plugins: a platform plugin stays invisible
-// to every tenant role.
-func (h *handler) adminPlugins(w http.ResponseWriter, r *http.Request) {
-	var tenant []PluginInfo
-	if h.plugins != nil {
-		for _, plugin := range h.plugins.List() {
-			if plugin.Manifest.Scope == pluginsdk.ScopeTenant {
-				tenant = append(tenant, plugin)
-			}
-		}
-	}
-	links := h.pluginConsoleLinks(r, tenant, "/plugins/", pluginsdk.RouteHostTenant, tenantRoles(r))
-	var rows []pluginRow
-	for _, plugin := range tenant {
-		rows = append(rows, pluginRow{Name: plugin.Name, Version: plugin.Version, Title: pluginTitle(plugin), Description: plugin.Description, HasUI: plugin.HasUI, Link: links[plugin.Name]})
-	}
-	title := t(r.Context(), "nav.plugins")
-	shell := h.userShell(r, "plugins", title, ui.Crumb{Label: t(r.Context(), "nav.group.workspace")}, ui.Crumb{Label: title})
-	h.renderUser(w, r, http.StatusOK, shell, adminPluginsMain(rows))
-}
-
-// platformPlugins lists every plugin with its manifest for the platform
-// administrator.
-func (h *handler) platformPlugins(w http.ResponseWriter, r *http.Request) {
-	var plugins []PluginInfo
-	var platform []PluginInfo
-	if h.plugins != nil {
-		plugins = h.plugins.List()
-		for _, plugin := range plugins {
-			if plugin.Manifest.Scope == pluginsdk.ScopePlatform {
-				platform = append(platform, plugin)
-			}
-		}
-	}
-	links := h.pluginConsoleLinks(r, platform, "/platform/plugins/", pluginsdk.RouteHostBase, []string{pluginsdk.RolePlatformAdmin})
-	title := t(r.Context(), "platform.plugins.title")
-	h.renderPlatform(w, r, http.StatusOK, h.platformShell(r, "plugins", title, ui.Crumb{Label: title}), platformPluginsMain(plugins, links))
 }
 
 // pluginConsoleLinks maps each plugin with a console page the visitor is

@@ -18,7 +18,6 @@ import (
 	githubadapter "github.com/beewii/console/internal/adapter/driven/github"
 	"github.com/beewii/console/internal/adapter/driven/oidc"
 	"github.com/beewii/console/internal/adapter/driven/persistence"
-	"github.com/beewii/console/internal/adapter/driven/pluginhost"
 	httpadapter "github.com/beewii/console/internal/adapter/driving/http"
 	provisioningadapter "github.com/beewii/console/internal/adapter/driving/provisioning"
 	"github.com/beewii/console/internal/config"
@@ -121,25 +120,24 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 	}
 	var pluginPages pluginUI
 	var pluginGrants httpadapter.PluginGrants
+	var pluginActivation httpadapter.PluginActivation
 	if cfg.PluginsDir != "" {
-		secretKey := cfg.PluginsSecretKeyBytes()
-		settings, err := persistence.NewPluginSettingsStore(publicPool, secretKey)
-		if err != nil {
-			return err
-		}
 		grants := persistence.NewPluginRoleGrants(publicPool)
 		pluginGrants = grants
-		plugins := pluginhost.New(pluginhost.Options{Dir: cfg.PluginsDir, Env: cfg.PluginEnv, StartTimeout: cfg.PluginsStartTimeout, RestartCooldown: cfg.PluginsRestartCooldown, MemLimit: cfg.PluginsMemLimit, LogLevel: cfg.LogLevel, Logger: logger, Settings: settings, SecretsEnabled: len(secretKey) > 0, Grants: grants})
-		if err := plugins.Start(ctx); err != nil {
+		plugins, activation, err := startPlugins(ctx, cfg, logger, publicPool, grants)
+		if err != nil {
 			return err
 		}
 		// Registered after the public pool defer, which the settings store
 		// uses: plugins stop once runServers has drained the requests, before
 		// that pool closes.
 		defer plugins.Shutdown()
-		pluginPages.manager = plugins
+		// Withdrawal notices still running are delivered before the plugins
+		// stop.
+		defer activation.Wait()
+		pluginPages.manager, pluginActivation = plugins, activation
 	}
-	handlerOptions := httpadapter.Options{Locales: locales, DefaultLocale: cfg.DefaultLocale, Ownership: cfg.Ownership(), Logger: logger, Readiness: publicPool, Auth: auth, Tenancy: tenancy, Teams: tenantservice.NewTeams(persistence.NewTeamStore(publicPool)), Platform: platform, PlatformAccess: platformRoles, Plugins: pluginPages.host(), PluginGrants: pluginGrants, BaseURL: cfg.BaseURL, PrivacyNoticeURL: cfg.PrivacyNoticeURL, SourceURL: cfg.SourceURL, DeletionRetention: cfg.DeletionRetention, FormActionOrigins: auth.FormActionOrigins(), SessionTTL: cfg.SessionTTL, AuthRequestTTL: cfg.AuthRequestTTL, AuthHandoffTTL: cfg.AuthHandoffTTL, AuthRateLimitPerClient: cfg.AuthRateLimitPerClient, AuthRateLimitGlobal: cfg.AuthRateLimitGlobal, TrustedProxies: trustedProxies, TenantCacheTTL: cfg.TenantCacheTTL, Development: cfg.Environment == config.Development}
+	handlerOptions := httpadapter.Options{Locales: locales, DefaultLocale: cfg.DefaultLocale, Ownership: cfg.Ownership(), Logger: logger, Readiness: publicPool, Auth: auth, Tenancy: tenancy, Teams: tenantservice.NewTeams(persistence.NewTeamStore(publicPool)), Platform: platform, PlatformAccess: platformRoles, Plugins: pluginPages.host(), PluginGrants: pluginGrants, PluginActivation: pluginActivation, BaseURL: cfg.BaseURL, PrivacyNoticeURL: cfg.PrivacyNoticeURL, SourceURL: cfg.SourceURL, DeletionRetention: cfg.DeletionRetention, FormActionOrigins: auth.FormActionOrigins(), SessionTTL: cfg.SessionTTL, AuthRequestTTL: cfg.AuthRequestTTL, AuthHandoffTTL: cfg.AuthHandoffTTL, AuthRateLimitPerClient: cfg.AuthRateLimitPerClient, AuthRateLimitGlobal: cfg.AuthRateLimitGlobal, TrustedProxies: trustedProxies, TenantCacheTTL: cfg.TenantCacheTTL, Development: cfg.Environment == config.Development}
 	handlerOptions.Standalone, handlerOptions.PlatformPlugins = consoleModes(cfg)
 	// A typed nil *Directory would make the interface non-nil.
 	if directory != nil {

@@ -1008,7 +1008,7 @@ func countUsersForTenant(ctx context.Context, db *sql.DB, tenantID string, count
 }
 
 func cleanupTenantData(db *sql.DB) {
-	for _, statement := range []string{`DELETE FROM plugin_role_grants`, `DELETE FROM platform_role_assignments`, `DELETE FROM access_roles`, `DELETE FROM plugin_instance_secrets`, `DELETE FROM plugin_instance_configs`, `DELETE FROM plugin_secrets`, `DELETE FROM plugin_configs`, `DELETE FROM team_memberships`, `DELETE FROM teams`, `DELETE FROM resource_deletions`, `DELETE FROM resource_purge_events`, `DELETE FROM tenancy_events`, `DELETE FROM session_handoffs`, `DELETE FROM auth_requests`, `DELETE FROM sessions`, `DELETE FROM organization_memberships`, `DELETE FROM organizations`, `DELETE FROM users`, `DELETE FROM external_identities`, `DELETE FROM principals`, `DELETE FROM tenant_domains`, `DELETE FROM tenants`} {
+	for _, statement := range []string{`DELETE FROM plugin_activation_events`, `DELETE FROM plugin_activations`, `DELETE FROM plugin_offer_tenants`, `DELETE FROM plugin_offers`, `DELETE FROM plugin_role_grants`, `DELETE FROM platform_role_assignments`, `DELETE FROM access_roles`, `DELETE FROM plugin_instance_secrets`, `DELETE FROM plugin_instance_configs`, `DELETE FROM plugin_secrets`, `DELETE FROM plugin_configs`, `DELETE FROM team_memberships`, `DELETE FROM teams`, `DELETE FROM resource_deletions`, `DELETE FROM resource_purge_events`, `DELETE FROM tenancy_events`, `DELETE FROM session_handoffs`, `DELETE FROM auth_requests`, `DELETE FROM sessions`, `DELETE FROM organization_memberships`, `DELETE FROM organizations`, `DELETE FROM users`, `DELETE FROM external_identities`, `DELETE FROM principals`, `DELETE FROM tenant_domains`, `DELETE FROM tenants`} {
 		_, _ = db.Exec(statement)
 	}
 }

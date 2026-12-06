@@ -119,7 +119,11 @@ provisioner's database credentials and the file can make it irreversible.
    too late. It refuses when the tenant is not owned locally.
 4. **Purge.** The worker purges once the date has passed, the export is confirmed and
    every application holds the suspension. The tenant's page says which of these still
-   holds the purge back.
+   holds the purge back. With `CONSOLE_PLUGINS_DIR` set, the worker first tells every
+   plugin the tenant ever enabled, and every platform plugin, through `OnTenantPurge`,
+   in the purge transaction; a plugin that fails is logged and the purge goes on. The
+   plugin owns the erasure of its own data
+   ([Plugins](../development/plugins.md#lifecycle-hooks)).
 5. **Keep the proof.** `console provision purges` prints the retained receipts as
    NDJSON: resource key, generated reference, export digest and purge time, with no
    contact data. They leave with `CONSOLE_CHANGE_AUDIT_RETENTION`, so save the output

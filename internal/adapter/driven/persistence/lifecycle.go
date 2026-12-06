@@ -13,9 +13,22 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type LifecycleStore struct{ pool *pgxpool.Pool }
+type LifecycleStore struct {
+	pool   *pgxpool.Pool
+	notice TenantPurgeNotice
+}
+
+// TenantPurgeNotice tells plugins that a tenant is about to be purged, with
+// the plugins it enabled once. It reports nothing: the purge goes on.
+type TenantPurgeNotice func(ctx context.Context, tenantID string, enabledOnce []string)
 
 func NewLifecycleStore(pool *pgxpool.Pool) *LifecycleStore { return &LifecycleStore{pool: pool} }
+
+// NewNoticingLifecycleStore is NewLifecycleStore whose PurgeDue calls notice
+// before each tenant purge.
+func NewNoticingLifecycleStore(pool *pgxpool.Pool, notice TenantPurgeNotice) *LifecycleStore {
+	return &LifecycleStore{pool: pool, notice: notice}
+}
 
 // LockLifecycleWrites must precede row locks in every product mutation. Purge
 // and deletion use the exclusive counterpart to freeze a complete export scope.
@@ -105,7 +118,11 @@ func (s *LifecycleStore) transition(ctx context.Context, kind, tenant, id string
 // PurgeDue processes a bounded batch with one transaction per resource. A failed
 // product hook rolls back that scope and leaves it eligible for a later retry.
 // Purges still waiting for the applications to receive their suspension are
-// left out of the batch and counted as deferred, not as failures.
+// left out of the batch and counted as deferred, not as failures. With a
+// notice, a tenant purge takes the exclusive lifecycle lock first, checks the
+// purge is still due, calls the notice and purges in the same transaction:
+// a deletion cancelled meanwhile is neither announced nor purged, and every
+// tenant write of the instance waits for the notice.
 func (s *LifecycleStore) PurgeDue(ctx context.Context) (purged, deferred int, err error) {
 	rows, err := s.pool.Query(ctx, `SELECT resource_type,tenant_id,resource_id FROM pending_resource_purges()`)
 	if err != nil {
@@ -129,7 +146,12 @@ func (s *LifecycleStore) PurgeDue(ctx context.Context) (purged, deferred int, er
 	var failures []error
 	for _, k := range keys {
 		var removed bool
-		err := s.pool.QueryRow(ctx, `SELECT purge_resource($1,$2,$3)`, k.kind, k.tenant, k.id).Scan(&removed)
+		var err error
+		if s.notice != nil && k.kind == "tenant" {
+			removed, err = s.purgeNoticedTenant(ctx, k.tenant)
+		} else {
+			err = s.pool.QueryRow(ctx, `SELECT purge_resource($1,$2,$3)`, k.kind, k.tenant, k.id).Scan(&removed)
+		}
 		switch {
 		// purge_awaits_app_sync now holds: a sync began, or recorded an
 		// error, after the batch was selected.
@@ -144,6 +166,35 @@ func (s *LifecycleStore) PurgeDue(ctx context.Context) (purged, deferred int, er
 		failures = append(failures, fmt.Errorf("count deferred purges: %w", err))
 	}
 	return purged, deferred, errors.Join(failures...)
+}
+
+// purgeNoticedTenant announces and purges one tenant under the exclusive
+// lifecycle lock, which purge_resource takes again. A tenant no longer due
+// is left for a later batch.
+func (s *LifecycleStore) purgeNoticedTenant(ctx context.Context, tenantID string) (bool, error) {
+	// Read committed, whatever the connection default: the check after the
+	// lock must see a cancellation committed while this waited for it.
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(1935761755,2)`); err != nil {
+		return false, err
+	}
+	var plugins []string
+	if err := tx.QueryRow(ctx, `SELECT tenant_purge_plugins($1)`, tenantID).Scan(&plugins); err != nil {
+		return false, err
+	}
+	if plugins == nil {
+		return false, nil
+	}
+	s.notice(ctx, tenantID, plugins)
+	var removed bool
+	if err := tx.QueryRow(ctx, `SELECT purge_resource('tenant',$1,$1)`, tenantID).Scan(&removed); err != nil {
+		return false, err
+	}
+	return removed, tx.Commit(ctx)
 }
 
 // PurgeReceipt is what stays of a purged resource: identifiers, the digest of the

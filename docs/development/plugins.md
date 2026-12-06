@@ -166,6 +166,95 @@ so the key names its plugin whatever the directory holds. The plural
 `pluginsdk.Serve` points `slog.Default` at stderr in the format go-plugin
 forwards, so plugin log records reach the host log at their level.
 
+## Offers and activation
+
+A tenant plugin is off for every tenant until the platform offers it and the
+tenant enables it. Platform staff holding `plugins.offer` (which implies
+`plugins.use` and `tenants.read`; admin holds it, operator is granted it) set
+the offer of each loaded tenant plugin on `/platform/plugins`: to no tenant,
+to every tenant, or to listed tenants. Each save carries the revision the
+form showed: a change made meanwhile is refused with 409 and the current
+offer, so two editors never overwrite each other. In either mode, managed
+included, where that page is absent, `console plugins offer <name>` with
+`--none`, `--all` or `--tenant <id>` (repeated) replaces the offer from its
+current revision; it starts the plugin alone to check it is a tenant plugin
+and to send the withdrawal notices. `--none` withdraws an offered plugin that
+does not start too, without the notices, which it logs; an unknown name is
+refused. The offer is not recorded in the
+platform journal.
+
+The tenant owner (`manage_plugins`) lists the plugins offered to the tenant on
+`/admin/plugins` and enables or disables each. Until it is enabled, a tenant
+plugin is absent from every tenant surface: its console, member and public
+pages answer the 404 of an unknown plugin before its process is reached, the
+shells and `/admin/plugins` link none of its pages, its Host calls for that
+tenant answer `FailedPrecondition`.
+A failure to read the activation is a `no-store` 500, never an open page.
+Every enable, disable and withdrawal is recorded in
+`plugin_activation_events`, with the acting user when there is one, and never
+in `tenancy_events`. Disabling keeps the settings of the plugin.
+
+Narrowing an offer withdraws the plugin from every tenant it no longer covers,
+a tenant pending deletion included: the activation is removed in the same
+transaction, a `withdrawn` event is recorded, and the plugin gets `OnDisable`
+for each such tenant after the response, one tenant after another; a server
+that stops delivers the notices still running first. A tenant pending
+deletion refuses enable and disable (409).
+
+### Lifecycle hooks
+
+The host calls the hooks a plugin implements (`pluginsdk.Enabler`,
+`Disabler`, `TenantPurger`, `Uninstaller`), each idempotent, under
+`CONSOLE_PLUGINS_START_TIMEOUT`, restarting a dead plugin first as for a page;
+a plugin that does not implement one succeeds (`Unimplemented`).
+
+| Hook | When | On failure |
+| --- | --- | --- |
+| `OnEnable` | a tenant enables a tenant plugin, before the activation is written | nothing is written and the owner sees a 502 page; the plugin stays off |
+| `OnDisable` | after a disable or a withdrawal is committed, and after an `OnEnable` whose activation was then refused | logged; the plugin stays off |
+| `OnTenantPurge` | before a tenant purge, for every plugin the tenant ever enabled and every platform plugin | logged; the purge goes on |
+| `OnUninstall` | `console plugins uninstall <name>` | nothing is deleted |
+
+`OnEnable` and `OnDisable` never run while the host holds a database
+connection, so their Host calls and a restart of their plugin always find
+one. `OnTenantPurge` runs inside the purge transaction, under the exclusive
+lifecycle lock: a tenant settings write from it waits for that lock until
+the hook times out, so the hook must not rely on one. While `OnEnable` runs,
+the tenant has not enabled the plugin yet: its Host calls for that tenant
+answer `FailedPrecondition`, so a plugin checks a remote account there, not
+its own settings. The activation is then written in a short transaction
+that holds the offer, so an offer change waits for it and withdraws what it
+no longer covers; an activation refused there (offer withdrawn, deletion
+scheduled meanwhile) is followed by `OnDisable`.
+
+Within one process, the hooks of one tenant and plugin run one at a time,
+each with the change it follows, and an `OnDisable` reads the state again
+first and is skipped once the plugin is on again, so the last hook matches
+the committed state. Across replicas, a re-enable that commits between that
+read and the notice can still be followed by a stale `OnDisable`, and two
+enables of the same plugin can both call `OnEnable`, the second possibly
+after the first committed, when its Host calls succeed: the plugin's hooks
+are idempotent, and the owner disables and enables again to recover.
+
+The purge worker starts its own plugin processes, as `serve` does, when
+`CONSOLE_PLUGINS_DIR` is set. It takes the exclusive lifecycle lock, checks
+again that the deletion is confirmed and due, calls `OnTenantPurge`, then
+purges, all in one transaction, so a deletion cancelled meanwhile gets no
+notice. Tenant writes, enables included, wait for the hooks of that purge:
+one start timeout bounds each, the wait for a restart of the plugin
+included; a restart that outlives it goes on in the background, and the
+hook fails.
+
+To uninstall a plugin, stop every server and worker first: a running plugin
+keeps its Host connection and could write its settings back after they are
+deleted. Keep the binary, run `console plugins uninstall <name>`, then remove
+the binary from `CONSOLE_PLUGINS_DIR` before restarting them. The command
+starts the plugin alone, with `PLUGIN_LIFECYCLE=uninstall` and its own
+variables, as the database owner (`CONSOLE_DATABASE_MIGRATION_URL`), and
+calls `OnUninstall`. Once it succeeds, it deletes the offer, the activations
+and their audit, the role grants and every configuration and secret of the
+plugin; its schema and role stay. Any other start sets `PLUGIN_LIFECYCLE` empty.
+
 ## Settings
 
 The Host service stores, per tenant, one configuration JSON object and named
@@ -195,7 +284,10 @@ instance. The calls of `TenancyCommands`, such as `CreateTenant`, answer
   secret calls fail with `FailedPrecondition`; configuration still works.
 - Key rotation is not supported: changing the key makes every stored secret
   unreadable.
-- Every call for an unknown tenant is `NotFound`. A tenant pending deletion
+- Every call of a tenant plugin for a tenant that has not enabled it, an
+  unknown tenant included, is `FailedPrecondition`. Otherwise every call for
+  an unknown tenant is `NotFound`. The check reads committed state, so a write
+  racing a disable lands as if made just before it, and the disable keeps it. A tenant pending deletion
   keeps its settings readable and refuses every write, deleting a missing
   secret included (`FailedPrecondition`). Other failures are `Internal`
   without details. The tenant purge removes the settings.
@@ -365,7 +457,8 @@ request with `HX-Redirect`. The host cannot replay a boosted `POST` as a
 navigation, so the plugin answers one, once its write is done, with an
 `HX-Redirect` to the `GET` page that holds the provider form.
 
-An unknown plugin, or one without pages, is a 404; a plugin that is not
+An unknown plugin, one without pages, or a tenant plugin the tenant has not
+enabled, is a 404; a plugin that is not
 running and cannot restart yet is a 503; a plugin that fails to answer is a
 502, and a viewer without `manage_plugins` gets a 403. Each is rendered as a
 host page or fragment with `Cache-Control: no-store`. A boosted GET is also
@@ -388,7 +481,9 @@ Plugins extend the console only. The console stays off every application's
 data path, and so do its plugins: the host never hands a plugin application
 data, only what the console itself holds about tenants: the IDs, the locale
 and the theme of the request it serves, and its own settings. The worker
-starts no plugin.
+starts plugins only to notify a tenant purge, `console plugins offer` only to
+send withdrawal notices, and `console plugins uninstall` only to call
+`OnUninstall`.
 
 ## Permissions
 
@@ -428,7 +523,8 @@ each in the shell of the access level of the route covering its path:
 | base principal | the tenant selector (`/tenants`) and the Plugins group of the user shell on the base host |
 | base admin | the Plugins group of the platform shell, standalone only |
 
-An entry shows when the visitor is granted the permission of its route and
+A tenant entry shows only for a plugin the tenant enabled. An entry shows
+when the visitor is granted the permission of its route and
 the entry permission, when it names one, as the proxy counts them; its label
 is the one of the page language, else of its base language, else English.
 A link is a convenience: the proxy checks every request again on the live
@@ -443,7 +539,7 @@ them when it starts:
 | Plugin | Route host | Public path |
 | --- | --- | --- |
 | platform | base | `/` (the root exactly) and `/<segment>` (with what lies below) directly, any deeper prefix at `/p/<plugin><prefix>` |
-| tenant | tenant | `/p/<plugin><prefix>` on every active tenant host |
+| tenant | tenant | `/p/<plugin><prefix>` on the host of every active tenant that enabled it |
 
 A platform plugin never serves a tenant host, and a tenant plugin never the
 base host. The plugin receives the path with its declared prefix, such as
@@ -468,7 +564,9 @@ base host. The plugin receives the path with its declared prefix, such as
   `Cookie`, `Authorization` and every client `X-Plugin-*` header are removed,
   as for the consoles.
 - The response keeps the plugin's `Cache-Control` (`no-store` when it sends
-  none) and gains `Vary: HX-Request`; console pages stay `no-store`.
+  none) and gains `Vary: HX-Request`; console pages stay `no-store`. A shared
+  cache may serve a public page of a tenant plugin until it expires after the
+  tenant disables it.
 - Every host protection applies: the security headers and CSP, the 1 MiB body
   limit, the cross-origin check (a browser POST from another site is refused;
   a provider callback without `Origin` passes, with its signature headers and

@@ -53,6 +53,9 @@ mail included, until it is replaced. Replace every `worker` before anyone adds a
 member on the Team page. The down migration deletes the platform
 access notices and keeps every tenant message.
 
+Migration 000033 indexes the team journal among the platform events. Writes to
+`platform_events`, such as a tenant change, wait while it builds.
+
 ## Source URL requirement
 
 `CONSOLE_SOURCE_URL` is required outside development. Every command that loads

@@ -559,8 +559,19 @@ func TestPlatformAccessNoticeMigration(t *testing.T) {
 	if tenantRows != 2 || column != 0 || journalIndex(t, f) != 0 {
 		t.Fatalf("down: tenant rows=%d principal column=%d", tenantRows, column)
 	}
+	// The outbox change and the journal index commit apart, so that neither
+	// transaction locks the outbox and platform_events together.
 	if err := engine.Steps(1); err != nil {
 		t.Fatal(err)
+	}
+	if journalIndex(t, f) != 0 {
+		t.Fatal("000032 builds the journal index")
+	}
+	if err := engine.Steps(1); err != nil {
+		t.Fatal(err)
+	}
+	if journalIndex(t, f) != 1 {
+		t.Fatal("000033 does not build the journal index")
 	}
 	if err := f.store.AddMember(ctx, platformTeamActor(f), "after@example.com", platformdomain.RoleOperator); err != nil {
 		t.Fatalf("up again: %v", err)

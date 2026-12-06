@@ -20,8 +20,3 @@ ALTER TABLE access_email_outbox ADD CONSTRAINT access_email_outbox_shape_check C
 -- One notice per principal, which a new first console grant queues again.
 CREATE UNIQUE INDEX access_email_outbox_principal_idx
     ON access_email_outbox (message_type, principal_id) WHERE principal_id IS NOT NULL;
-
--- The Team page journal reads the latest team events among every platform
--- record: without this index, few of them means a walk of the whole history.
-CREATE INDEX platform_events_member_idx
-    ON platform_events (occurred_at DESC, id DESC) WHERE subject_type = 'platform_member';

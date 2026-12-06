@@ -1,0 +1,1 @@
+DROP INDEX platform_events_member_idx;

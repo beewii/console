@@ -18,8 +18,8 @@
 // advisory lock, the config rows of the configured list. Both audit real
 // changes only as platform_member.* events. platform_role_assignments is the
 // only store of platform roles: migration 000035 dropped the
-// principals.platform_role copy older replicas read. fold_pending_principal, owned
-// by the owner and reading accounts past forced row security, merges a
+// principals.platform_role copy older replicas read. fold_pending_principal,
+// owned by the owner and reading accounts past forced row security, merges a
 // pending principal into the identity that now carries its verified address,
 // audited as platform_member.folded. Every writer of an assignment locks the
 // principal first and stamps principals.updated_at with the database clock;

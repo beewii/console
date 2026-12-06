@@ -77,7 +77,7 @@ func (h *handler) platformCan(r *http.Request, permission platformdomain.Permiss
 func (h *handler) platformActor(r *http.Request) platformdomain.Actor {
 	identity := identityFromRequest(r)
 	requestID, _ := r.Context().Value(requestIDKey).(string)
-	return platformdomain.Actor{RequestID: requestID, PrincipalID: identity.PrincipalID, Permissions: h.platformPermissions(r)}
+	return platformdomain.Actor{RequestID: requestID, PrincipalID: identity.PrincipalID, Roles: identity.PlatformRoles, Permissions: h.platformPermissions(r)}
 }
 
 // requirePlatformPermission serves next to a signed-in principal holding

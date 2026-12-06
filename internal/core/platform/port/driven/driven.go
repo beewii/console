@@ -72,9 +72,12 @@ type Store interface {
 	// identity provider, which stay read-only. Removing the last admin:platform
 	// of the instance, counted over every source, returns ErrLastAdmin.
 	//
+	// Every act returns ErrForbidden when the actor no longer holds every
+	// role in domain.Actor.Roles.
+	//
 	// AddMember gives the principal of email, created pending when nobody
-	// holds the address, a console grant of role. The same grant again
-	// changes nothing; another console role returns ErrConflict.
+	// holds the address, a console grant of role. A principal that already
+	// holds a console grant returns ErrConflict.
 	AddMember(ctx context.Context, actor domain.Actor, email, role string) error
 	ChangeMemberRole(ctx context.Context, actor domain.Actor, principalID, role string, assignable []string) error
 	// RevokeMember removes the console grant only when email is the member's

@@ -39,7 +39,7 @@ templ platformTeamMain(state teamPageState) {
 					for index, member := range state.Members {
 						<li class="grid gap-2 py-3 first:pt-0 last:pb-0">
 							<div class="flex flex-wrap items-center gap-2">
-								<span class="font-medium">{ member.Email }</span>
+								<span class="font-medium">{ displayOr(member.Email, t(ctx, "platform.team.no_address")) }</span>
 								if member.Pending {
 									@ui.StatusBadge("pending")
 								}
@@ -139,7 +139,7 @@ templ revokeMemberDialog(member platformdomain.Member, index int) {
 			<form method="post" action={ templ.SafeURL("/platform/team/" + member.PrincipalID + "/revoke") } hx-boost="false">
 				@alertdialog.Header() {
 					@alertdialog.Title() {
-						{ t(ctx, "platform.team.revoke_title", member.Email) }
+						{ t(ctx, "platform.team.revoke_title", displayOr(member.Email, t(ctx, "platform.team.no_address"))) }
 					}
 					@alertdialog.Description() {
 						{ t(ctx, "platform.team.revoke_description") }

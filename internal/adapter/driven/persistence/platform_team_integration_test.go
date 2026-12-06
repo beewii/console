@@ -18,7 +18,11 @@ import (
 var bothRoles = []string{platformdomain.RoleAdmin, platformdomain.RoleOperator}
 
 func platformTeamActor(f platformStoreFixture) platformdomain.Actor {
-	return platformdomain.Actor{PrincipalID: f.actor.ID, Permissions: platformdomain.Permissions()}
+	return adminActor(f.actor.ID)
+}
+
+func adminActor(principalID string) platformdomain.Actor {
+	return platformdomain.Actor{PrincipalID: principalID, Roles: []string{platformdomain.RoleAdmin}, Permissions: platformdomain.Permissions()}
 }
 
 func principalByEmail(t *testing.T, f platformStoreFixture, email string) string {
@@ -69,12 +73,11 @@ func TestAddMemberCommitsGrantAuditAndNoticeTogether(t *testing.T) {
 		t.Fatal("an operator was copied as an administrator")
 	}
 
-	// The same grant again changes nothing; another role is a change.
-	if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleOperator); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleAdmin); !errors.Is(err, platformdomain.ErrConflict) {
-		t.Fatalf("another console role: %v", err)
+	// A principal holds one console grant: adding it again is refused.
+	for _, role := range bothRoles {
+		if err := f.store.AddMember(ctx, actor, "new@example.com", role); !errors.Is(err, platformdomain.ErrConflict) {
+			t.Fatalf("add %s again: %v", role, err)
+		}
 	}
 	if memberEvents(t, f, member, platformdomain.ActionMemberGranted) != 1 {
 		t.Fatal("a repeated grant was audited")
@@ -212,7 +215,7 @@ func TestLastAdminSurvivesConcurrentTeamActs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Only the two console admins remain.
+	// Only the two console admins remain, and each revokes their own grant.
 	if _, err := f.owner.Exec(`DELETE FROM platform_role_assignments WHERE principal_id = $1`, f.actor.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +230,9 @@ func TestLastAdminSurvivesConcurrentTeamActs(t *testing.T) {
 	results := make([]error, 2)
 	var wg sync.WaitGroup
 	for i, target := range []struct{ id, email string }{{a, "a@example.com"}, {b, "b@example.com"}} {
-		wg.Go(func() { results[i] = f.store.RevokeMember(ctx, actor, target.id, target.email, bothRoles) })
+		wg.Go(func() {
+			results[i] = f.store.RevokeMember(ctx, adminActor(target.id), target.id, target.email, bothRoles)
+		})
 	}
 	// Both acts wait on the team lock, each having read nothing yet.
 	time.Sleep(200 * time.Millisecond)
@@ -253,16 +258,72 @@ func TestLastAdminSurvivesConcurrentTeamActs(t *testing.T) {
 	if err := f.owner.QueryRow(`SELECT count(*) FROM platform_role_assignments WHERE builtin_role = 'admin:platform'`).Scan(&admins); err != nil || admins != 1 {
 		t.Fatalf("admins=%d err=%v", admins, err)
 	}
-	// Downgrading the last one is refused as well.
-	last, email := a, "a@example.com"
+	// The last one cannot demote themselves either.
+	last := a
 	if grantsOf(t, f, a)["console"] == "" {
-		last, email = b, "b@example.com"
+		last = b
 	}
-	if err := f.store.ChangeMemberRole(ctx, actor, last, platformdomain.RoleOperator, bothRoles); !errors.Is(err, platformdomain.ErrLastAdmin) {
+	if err := f.store.ChangeMemberRole(ctx, adminActor(last), last, platformdomain.RoleOperator, bothRoles); !errors.Is(err, platformdomain.ErrLastAdmin) {
 		t.Fatalf("downgrade the last admin: %v", err)
 	}
-	if err := f.store.RevokeMember(ctx, actor, last, email, bothRoles); !errors.Is(err, platformdomain.ErrLastAdmin) {
-		t.Fatalf("revoke the last admin: %v", err)
+}
+
+// Under the team lock the actor must still hold the roles its permissions
+// came from, so an act queued behind its own demotion is refused.
+func TestTeamActsRecheckTheActorUnderTheLock(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	if err := f.store.AddMember(ctx, platformTeamActor(f), "manager@example.com", platformdomain.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	manager := principalByEmail(t, f, "manager@example.com")
+	stale := adminActor(manager)
+	if err := f.store.ChangeMemberRole(ctx, platformTeamActor(f), manager, platformdomain.RoleOperator, bothRoles); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AddMember(ctx, stale, "escalated@example.com", platformdomain.RoleAdmin); !errors.Is(err, platformdomain.ErrForbidden) {
+		t.Fatalf("an act of a demoted actor: %v", err)
+	}
+	var principals int
+	if err := f.owner.QueryRow(`SELECT count(*) FROM principals WHERE email = 'escalated@example.com'`).Scan(&principals); err != nil || principals != 0 {
+		t.Fatalf("a refused act left principals=%d err=%v", principals, err)
+	}
+	for _, actor := range []platformdomain.Actor{{PrincipalID: manager, Permissions: platformdomain.Permissions()}, adminActor("00000000-0000-0000-0000-000000000999")} {
+		if err := f.store.AddMember(ctx, actor, "escalated@example.com", platformdomain.RoleOperator); !errors.Is(err, platformdomain.ErrForbidden) {
+			t.Fatalf("actor %+v: %v", actor, err)
+		}
+	}
+	// An actor whose roles only grew keeps its permissions.
+	grown := platformdomain.Actor{PrincipalID: f.actor.ID, Roles: []string{platformdomain.RoleAdmin}, Permissions: platformdomain.Permissions()}
+	if err := f.store.AddMember(ctx, platformTeamActor(f), f.actor.Email, platformdomain.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AddMember(ctx, grown, "later@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatalf("an actor with more roles: %v", err)
+	}
+}
+
+// A provisioned principal without an address may hold an identity provider
+// grant: the team still reads, and its grant stays read-only.
+func TestTeamListsAMemberWithoutAnAddress(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	var anonymous string
+	if err := f.owner.QueryRow(`INSERT INTO principals (email) VALUES (NULL) RETURNING id`).Scan(&anonymous); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(`INSERT INTO platform_role_assignments (principal_id, source, builtin_role, granted_at) VALUES ($1, 'idp', 'operator:platform', now())`, anonymous); err != nil {
+		t.Fatal(err)
+	}
+	members, err := f.store.Team(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(members); n != 2 || members[n-1].PrincipalID != anonymous || members[n-1].Email != "" {
+		t.Fatalf("members=%+v", members)
+	}
+	if err := f.store.ChangeMemberRole(ctx, platformTeamActor(f), anonymous, platformdomain.RoleAdmin, bothRoles); !errors.Is(err, platformdomain.ErrRefused) {
+		t.Fatalf("change: %v", err)
 	}
 }
 
@@ -457,5 +518,60 @@ func TestPlatformAccessNoticeMigration(t *testing.T) {
 	}
 	if err := f.store.AddMember(ctx, platformTeamActor(f), "after@example.com", platformdomain.RoleOperator); err != nil {
 		t.Fatalf("up again: %v", err)
+	}
+}
+
+// A re-grant racing the claim of a revoked notice is never lost: either the
+// claim sees the new grant and delivers, or it finishes the row first and the
+// grant queues it again.
+func TestClaimOfARevokedNoticeRacingARegrant(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	actor := platformTeamActor(f)
+	if err := f.store.AddMember(ctx, actor, "again@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	member := principalByEmail(t, f, "again@example.com")
+	if err := f.store.RevokeMember(ctx, actor, member, "again@example.com", bothRoles); err != nil {
+		t.Fatal(err)
+	}
+	appPool, err := Open(ctx, roleDatabaseURL(t, f.databaseURL, "console_app", "console_app"), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(appPool.Close)
+	mail := NewAccessEmailStore(appPool)
+	hold, err := f.owner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hold.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('platform-team', 0))`); err != nil {
+		t.Fatal(err)
+	}
+	var claimed accessmaildomain.Message
+	var claimErr, addErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { claimed, claimErr = mail.Claim(ctx, time.Now(), time.Minute, 5) })
+	wg.Go(func() { addErr = f.store.AddMember(ctx, actor, "again@example.com", platformdomain.RoleOperator) })
+	time.Sleep(200 * time.Millisecond)
+	if err := hold.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if addErr != nil {
+		t.Fatal(addErr)
+	}
+	status, _, _ := platformNotice(t, f, member)
+	switch {
+	case claimErr == nil:
+		if claimed.Recipient != "again@example.com" || status != "processing" {
+			t.Fatalf("delivered to %q with status %q", claimed.Recipient, status)
+		}
+	case errors.Is(claimErr, accessmaildomain.ErrNotFound):
+		if status != "pending" {
+			t.Fatalf("the re-grant lost its notice: status %q", status)
+		}
+	default:
+		t.Fatal(claimErr)
 	}
 }

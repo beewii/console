@@ -76,9 +76,15 @@ func teamRefusal(ctx context.Context, err error) (int, string) {
 }
 
 // finishTeamAct answers one team act: back to the page with a notice, or the
-// page again with the refusal and what was typed.
+// page again with the refusal and what was typed. An act on the actor's own
+// grant may take the team page away from them, so it lands on /platform,
+// which follows the access they hold now.
 func (h *handler) finishTeamAct(w http.ResponseWriter, r *http.Request, err error, notice string, form teamForm) {
 	if err == nil {
+		if target := r.PathValue("principalID"); target != "" && target == identityFromRequest(r).PrincipalID {
+			http.Redirect(w, r, "/platform", http.StatusSeeOther)
+			return
+		}
 		http.Redirect(w, r, "/platform/team?notice="+url.QueryEscape(notice), http.StatusSeeOther)
 		return
 	}
@@ -182,11 +188,14 @@ func teamEventSentence(ctx context.Context, event platformdomain.TeamEvent) stri
 	return event.Action
 }
 
-// teamEventActor names who acted, or the system for configuration and
-// sign-in, which nobody performs from the console.
+// teamEventActor names who acted. Only the configuration acts without an
+// actor; any other record without one lost it with the actor's principal.
 func teamEventActor(ctx context.Context, event platformdomain.TeamEvent) string {
-	if event.Actor == "" {
+	switch {
+	case event.Unattributed && (event.Action == "platform_member.configured" || event.Action == "platform_member.unconfigured"):
 		return t(ctx, "platform.team.by_system")
+	case event.Unattributed:
+		return t(ctx, "platform.team.by", t(ctx, "platform.team.former_member"))
 	}
-	return t(ctx, "platform.team.by", event.Actor)
+	return t(ctx, "platform.team.by", displayOr(event.Actor, t(ctx, "platform.team.no_address")))
 }

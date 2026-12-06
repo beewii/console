@@ -13,16 +13,18 @@ import (
 )
 
 // Team reads every principal holding a platform grant. A principal without
-// an identity is pending: nobody has signed in with its address yet.
+// an identity is pending: nobody has signed in with its address yet. A
+// provisioned principal may hold an identity provider grant without any
+// address; its Email is then empty.
 func (s *PlatformStore) Team(ctx context.Context) ([]platformdomain.Member, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT p.id, p.email, a.source, a.builtin_role, COALESCE(g.email, ''), a.granted_at,
+		SELECT p.id, COALESCE(p.email, ''), a.source, a.builtin_role, COALESCE(g.email, ''), a.granted_at,
 			NOT EXISTS (SELECT 1 FROM external_identities i WHERE i.principal_id = p.id),
 			(SELECT max(i.last_login_at) FROM external_identities i WHERE i.principal_id = p.id)
 		FROM platform_role_assignments a
 		JOIN principals p ON p.id = a.principal_id
 		LEFT JOIN principals g ON g.id = a.granted_by
-		ORDER BY p.email, p.id, CASE a.source WHEN 'config' THEN 0 WHEN 'idp' THEN 1 ELSE 2 END`)
+		ORDER BY p.email NULLS LAST, p.id, CASE a.source WHEN 'config' THEN 0 WHEN 'idp' THEN 1 ELSE 2 END`)
 	if err != nil {
 		return nil, fmt.Errorf("query platform team: %w", err)
 	}
@@ -52,7 +54,7 @@ func (s *PlatformStore) Team(ctx context.Context) ([]platformdomain.Member, erro
 // addresses of their actor and subject; the records themselves hold IDs only.
 func (s *PlatformStore) TeamEvents(ctx context.Context, limit int) ([]platformdomain.TeamEvent, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT e.action, COALESCE(actor.email, ''), COALESCE(subject.email, ''), e.occurred_at
+		SELECT e.action, COALESCE(actor.email, ''), COALESCE(subject.email, ''), e.actor_principal_id IS NULL, e.occurred_at
 		FROM platform_events e
 		LEFT JOIN principals actor ON actor.id = e.actor_principal_id
 		LEFT JOIN principals subject ON subject.id::text = e.subject_id
@@ -63,7 +65,7 @@ func (s *PlatformStore) TeamEvents(ctx context.Context, limit int) ([]platformdo
 	}
 	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (platformdomain.TeamEvent, error) {
 		var event platformdomain.TeamEvent
-		err := row.Scan(&event.Action, &event.Actor, &event.Subject, &event.OccurredAt)
+		err := row.Scan(&event.Action, &event.Actor, &event.Subject, &event.Unattributed, &event.OccurredAt)
 		return event, err
 	})
 	if err != nil {
@@ -74,8 +76,10 @@ func (s *PlatformStore) TeamEvents(ctx context.Context, limit int) ([]platformdo
 
 // teamAct runs one team act in a transaction that first takes the team lock,
 // so that two acts, each leaving an admin:platform behind by itself, cannot
-// together remove the last one.
-func (s *PlatformStore) teamAct(ctx context.Context, act func(pgx.Tx, time.Time) error) error {
+// together remove the last one. Under that lock the actor must still hold
+// every role its permissions were resolved from: an act queued behind the
+// demotion of its own actor is refused.
+func (s *PlatformStore) teamAct(ctx context.Context, actor platformdomain.Actor, act func(pgx.Tx, time.Time) error) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin platform team act: %w", err)
@@ -83,6 +87,9 @@ func (s *PlatformStore) teamAct(ctx context.Context, act func(pgx.Tx, time.Time)
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('platform-team', 0))`); err != nil {
 		return fmt.Errorf("lock platform team: %w", err)
+	}
+	if err := requireActorRoles(ctx, tx, actor); err != nil {
+		return err
 	}
 	if err := act(tx, time.Now().UTC()); err != nil {
 		return err
@@ -94,20 +101,18 @@ func (s *PlatformStore) teamAct(ctx context.Context, act func(pgx.Tx, time.Time)
 }
 
 func (s *PlatformStore) AddMember(ctx context.Context, actor platformdomain.Actor, email, role string) error {
-	return s.teamAct(ctx, func(tx pgx.Tx, at time.Time) error {
+	return s.teamAct(ctx, actor, func(tx pgx.Tx, at time.Time) error {
 		principalID, _, err := lockPrincipalByEmail(ctx, tx, email, at)
 		if err != nil {
 			return fmt.Errorf("resolve platform team member: %w", err)
 		}
-		var current string
-		err = tx.QueryRow(ctx, `SELECT builtin_role FROM platform_role_assignments WHERE principal_id = $1 AND source = 'console'`, principalID).Scan(&current)
-		switch {
-		case err == nil && current == role:
-			return nil
-		case err == nil:
-			return platformdomain.ErrConflict
-		case !errors.Is(err, pgx.ErrNoRows):
+		// A principal holds one console grant: changing its role is its own act.
+		var held bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM platform_role_assignments WHERE principal_id = $1 AND source = 'console')`, principalID).Scan(&held); err != nil {
 			return fmt.Errorf("query console platform grant: %w", err)
+		}
+		if held {
+			return platformdomain.ErrConflict
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO platform_role_assignments (principal_id, source, builtin_role, granted_by, granted_at) VALUES ($1, 'console', $2, $3, $4)`, principalID, role, actor.PrincipalID, at); err != nil {
 			return fmt.Errorf("write console platform grant: %w", err)
@@ -137,7 +142,7 @@ func (s *PlatformStore) AddMember(ctx context.Context, actor platformdomain.Acto
 }
 
 func (s *PlatformStore) ChangeMemberRole(ctx context.Context, actor platformdomain.Actor, principalID, role string, assignable []string) error {
-	return s.teamAct(ctx, func(tx pgx.Tx, at time.Time) error {
+	return s.teamAct(ctx, actor, func(tx pgx.Tx, at time.Time) error {
 		_, current, err := lockConsoleGrant(ctx, tx, principalID, assignable)
 		if err != nil || current == role {
 			return err
@@ -158,7 +163,7 @@ func (s *PlatformStore) ChangeMemberRole(ctx context.Context, actor platformdoma
 }
 
 func (s *PlatformStore) RevokeMember(ctx context.Context, actor platformdomain.Actor, principalID, email string, assignable []string) error {
-	return s.teamAct(ctx, func(tx pgx.Tx, at time.Time) error {
+	return s.teamAct(ctx, actor, func(tx pgx.Tx, at time.Time) error {
 		address, current, err := lockConsoleGrant(ctx, tx, principalID, assignable)
 		if err != nil {
 			return err
@@ -185,7 +190,7 @@ func (s *PlatformStore) RevokeMember(ctx context.Context, actor platformdomain.A
 // console role. A member holding other grants only is read-only, and a
 // console role outside assignable is beyond the actor.
 func lockConsoleGrant(ctx context.Context, tx pgx.Tx, principalID string, assignable []string) (email, role string, err error) {
-	if err := tx.QueryRow(ctx, `SELECT email FROM principals WHERE id = $1 FOR UPDATE`, principalID).Scan(&email); errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(email, '') FROM principals WHERE id = $1 FOR UPDATE`, principalID).Scan(&email); errors.Is(err, pgx.ErrNoRows) {
 		return "", "", platformdomain.ErrNotFound
 	} else if err != nil {
 		return "", "", fmt.Errorf("lock platform team member: %w", err)
@@ -205,6 +210,32 @@ func lockConsoleGrant(ctx context.Context, tx pgx.Tx, principalID string, assign
 		return "", "", platformdomain.ErrForbidden
 	}
 	return email, role, nil
+}
+
+// requireActorRoles refuses an actor who no longer holds every role its
+// permissions came from. Every assignment writer locks the principal first,
+// so the share lock waits for a sign-in rewriting the actor's grants and
+// reads what it committed. An actor whose roles only grew keeps its
+// permissions, since a role set grants the union of its roles.
+func requireActorRoles(ctx context.Context, tx pgx.Tx, actor platformdomain.Actor) error {
+	var current []string
+	err := tx.QueryRow(ctx, `
+		SELECT `+platformRolesColumn+` FROM principals p WHERE p.id = $1 FOR SHARE`, actor.PrincipalID).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return platformdomain.ErrForbidden
+	}
+	if err != nil {
+		return fmt.Errorf("read platform team actor: %w", err)
+	}
+	if len(actor.Roles) == 0 {
+		return platformdomain.ErrForbidden
+	}
+	for _, role := range actor.Roles {
+		if !slices.Contains(current, role) {
+			return platformdomain.ErrForbidden
+		}
+	}
+	return nil
 }
 
 // keepAnAdmin refuses to take a console admin:platform from principalID when

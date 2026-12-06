@@ -94,7 +94,9 @@ The Team page holds one console grant per principal. Grants declared in
 configuration or managed by the identity provider are listed as such and offer no
 control. A manager assigns, changes and revokes only the roles whose permissions,
 implications included, they hold themselves (`access.Assignable`); anything else is
-refused with 403, and the store checks the stored role again under the team lock. An
+refused with 403, and the store checks again under the team lock both the stored role
+and that the actor still holds the roles its permissions came from. Adding a person who
+already holds a console grant is refused with 409: changing its role is its own act. An
 act that would leave the instance without an `admin:platform` of any source is
 refused with 409, checked under a transaction-scoped advisory lock that every team act
 takes. A grant to an address nobody has signed in with creates a pending principal,

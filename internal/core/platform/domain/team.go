@@ -2,7 +2,10 @@ package domain
 
 import (
 	"errors"
+	"net/mail"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // ErrLastAdmin protects the instance's last admin:platform holder, whatever
@@ -55,15 +58,27 @@ func (m Member) ConsoleGrant() (Grant, bool) {
 
 // TeamEvent is one platform_member record of the access journal. Actor and
 // Subject are the current addresses of the principals, read when the journal
-// is: the audit itself keeps identifiers only. Either is empty for nobody, or
-// a principal since deleted.
+// is: the audit itself keeps identifiers only. Either is empty for a principal
+// without an address or since deleted. Unattributed means the record names no
+// actor: the configuration acted, or the actor's principal is gone.
 type TeamEvent struct {
 	Action, Actor, Subject string
+	Unattributed           bool
 	OccurredAt             time.Time
 }
 
 // NormalizeMemberEmail returns the address a team member is added by, as
-// principals store it.
+// principals store it: a bare mailbox, as CONSOLE_PLATFORM_ADMIN_EMAILS
+// requires, so that a verified sign-in can match it and a notice reach it.
 func NormalizeMemberEmail(email string) (string, error) {
-	return normalizeEmail("email", email)
+	email, err := normalizeEmail("email", email)
+	if err != nil {
+		return "", err
+	}
+	parsed, parseErr := mail.ParseAddress(email)
+	if parseErr != nil || parsed.Name != "" || parsed.Address != email || strings.Contains(email, `"`) ||
+		strings.ContainsFunc(email, func(r rune) bool { return unicode.IsSpace(r) }) {
+		return "", &ValidationError{Field: "email", Message: "must be a bare email address"}
+	}
+	return email, nil
 }

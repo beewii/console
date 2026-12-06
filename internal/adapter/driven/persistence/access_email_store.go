@@ -80,23 +80,16 @@ func (s *AccessEmailStore) Claim(ctx context.Context, now time.Time, lease time.
 		return domain.Message{}, fmt.Errorf("commit outbox claim: %w", err)
 	}
 	if message.Type == domain.PlatformAccessType {
-		// Principals are global, outside tenant row security. The notice is for a
-		// principal the team still grants: one revoked since it was queued gets
-		// nothing.
-		err = s.pool.QueryRow(ctx, `
-			SELECT p.email FROM principals p
-			WHERE p.id=$1 AND EXISTS (SELECT 1 FROM platform_role_assignments a WHERE a.principal_id=p.id AND a.source='console')`,
-			message.PrincipalID).Scan(&message.Recipient)
-	} else {
-		err = withTenantReadOnly(ctx, s.pool, message.TenantID, func(tx pgx.Tx) error {
-			// A notice is for current owners, so one who left since it was queued gets
-			// nothing. An access email goes wherever the address now points.
-			return tx.QueryRow(ctx, `
-				SELECT u.email, t.name FROM users u JOIN tenants t ON t.id=u.tenant_id
-				WHERE u.tenant_id=$1 AND u.id=$2 AND ($3 <> $4 OR (u.tenant_role='owner' AND u.disabled_at IS NULL AND u.deleted_at IS NULL))`,
-				message.TenantID, message.UserID, message.Type, domain.NoticeType).Scan(&message.Recipient, &message.TenantName)
-		})
+		return s.resolvePlatformNotice(ctx, message, now)
 	}
+	err = withTenantReadOnly(ctx, s.pool, message.TenantID, func(tx pgx.Tx) error {
+		// A notice is for current owners, so one who left since it was queued gets
+		// nothing. An access email goes wherever the address now points.
+		return tx.QueryRow(ctx, `
+			SELECT u.email, t.name FROM users u JOIN tenants t ON t.id=u.tenant_id
+			WHERE u.tenant_id=$1 AND u.id=$2 AND ($3 <> $4 OR (u.tenant_role='owner' AND u.disabled_at IS NULL AND u.deleted_at IS NULL))`,
+			message.TenantID, message.UserID, message.Type, domain.NoticeType).Scan(&message.Recipient, &message.TenantName)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		_ = s.Retry(ctx, message.ID, "account_missing", now, true)
 		return domain.Message{}, domain.ErrNotFound
@@ -131,4 +124,42 @@ func (s *AccessEmailStore) Retry(ctx context.Context, id, code string, available
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+// resolvePlatformNotice reads the recipient of a platform access notice, a
+// principal the team still grants: one revoked since the notice was queued
+// gets nothing, and the row is finished. Principals are global, outside
+// tenant row security. The read and the finish take the platform-team lock,
+// so a grant made meanwhile is either seen here or finds the row finished and
+// queues it again.
+func (s *AccessEmailStore) resolvePlatformNotice(ctx context.Context, message domain.Message, now time.Time) (domain.Message, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.Message{}, fmt.Errorf("begin platform notice recipient: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('platform-team', 0))`); err != nil {
+		return domain.Message{}, fmt.Errorf("lock platform team: %w", err)
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT p.email FROM principals p
+		WHERE p.id=$1 AND p.email IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM platform_role_assignments a WHERE a.principal_id=p.id AND a.source='console')`,
+		message.PrincipalID).Scan(&message.Recipient)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, err := tx.Exec(ctx, `UPDATE access_email_outbox SET status='failed', available_at=$2, lease_expires_at=NULL, last_error_code='account_missing', updated_at=now() WHERE id=$1 AND status='processing'`, message.ID, now); err != nil {
+			return domain.Message{}, fmt.Errorf("finish platform notice without grant: %w", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return domain.Message{}, fmt.Errorf("commit platform notice without grant: %w", err)
+		}
+		return domain.Message{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Message{}, fmt.Errorf("resolve platform notice recipient: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Message{}, fmt.Errorf("commit platform notice recipient: %w", err)
+	}
+	return message, nil
 }

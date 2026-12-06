@@ -27,13 +27,16 @@
 // The console rows are the platform team's: AddMember, ChangeMemberRole and
 // RevokeMember each take the platform-team advisory lock first, then write the
 // grant, its platform_member audit record and, for a first console grant, the
-// platform access notice in one transaction. Under that lock they recheck the
+// platform access notice in one transaction. Under that lock they check that
+// the actor, share-locked, still holds every role of the request, recheck the
 // stored role against the roles the actor may touch, keep config and idp rows
 // read-only, and refuse to take the last admin:platform of any source. Sign-in
 // and startup do not take that lock: their sources stay authoritative. The
 // outbox addresses a tenant account or, for the platform notice, a principal,
 // whose address Claim reads outside tenant row security while a console grant
-// remains.
+// remains, under the same team lock so that a re-grant is never lost. A fold
+// deletes a pending principal and with it an undelivered notice: the person
+// has signed in by then.
 // Owner-changing mutations first take a transaction-scoped advisory lock keyed
 // by tenant or organization, before reading or locking individual owners.
 // Provisioning and console writes share these locks across connections and

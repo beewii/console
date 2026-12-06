@@ -159,7 +159,7 @@ func TestPlatformTeamRefusalsExplainThemselves(t *testing.T) {
 		{&platformdomain.ValidationError{Field: "confirm"}, http.StatusBadRequest, "Nothing was revoked."},
 		{platformdomain.ErrForbidden, http.StatusForbidden, "whose permissions you hold yourself"},
 		{platformdomain.ErrLastAdmin, http.StatusConflict, "last administrator"},
-		{platformdomain.ErrConflict, http.StatusConflict, "already holds another role"},
+		{platformdomain.ErrConflict, http.StatusConflict, "already holds a role granted in the console"},
 		{platformdomain.ErrRefused, http.StatusConflict, "Change it there."},
 	} {
 		platform.actErr = test.err
@@ -206,4 +206,47 @@ func TestPlatformTeamIsNotServedOnATenantHost(t *testing.T) {
 	if rec := request(t, handler, http.MethodPost, "http://demo.localhost/platform/team", strings.NewReader("email=new%40example.com&role=operator%3Aplatform"), session()); rec.Code == http.StatusSeeOther || len(platform.acts) != 0 {
 		t.Fatalf("tenant host act status=%d acts=%v", rec.Code, platform.acts)
 	}
+}
+
+// An act on one's own grant may close the team page: it lands on /platform.
+func TestPlatformTeamActOnOwnGrantLandsOnThePlatform(t *testing.T) {
+	auth, tenancy := platformFakes()
+	platform := &teamPlatform{}
+	handler := newStandaloneTestHandler(auth, tenancy, platform)
+	self := auth.identity.PrincipalID
+	for _, path := range []string{"/platform/team/" + self + "/role", "/platform/team/" + self + "/revoke"} {
+		if rec := postTeam(t, handler, path, "role=operator%3Aplatform&confirm=me%40example.com", false); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/platform" {
+			t.Fatalf("%s: status=%d location=%q", path, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+}
+
+func TestTeamEventActorNamesWhoActed(t *testing.T) {
+	ctx := englishContext(t)
+	for _, test := range []struct {
+		event platformdomain.TeamEvent
+		want  string
+	}{
+		{platformdomain.TeamEvent{Action: "platform_member.configured", Unattributed: true}, "by the console"},
+		{platformdomain.TeamEvent{Action: platformdomain.ActionMemberGranted, Unattributed: true}, "by a former member"},
+		{platformdomain.TeamEvent{Action: platformdomain.ActionMemberGranted, Actor: "root@example.com"}, "by root@example.com"},
+		{platformdomain.TeamEvent{Action: "platform_member.idp_granted"}, "by a member without an address"},
+	} {
+		if got := teamEventActor(ctx, test.event); got != test.want {
+			t.Fatalf("%+v: got %q", test.event, got)
+		}
+	}
+}
+
+// addresslessPlatform lists a provisioned member without an address.
+type addresslessPlatform struct{ teamPlatform }
+
+func (*addresslessPlatform) Team(context.Context, platformdomain.Actor) ([]platformdomain.Member, error) {
+	return []platformdomain.Member{{PrincipalID: httpIdPAdmin, Grants: []platformdomain.Grant{{Source: platformdomain.SourceIdP, Role: platformdomain.RoleOperator}}}}, nil
+}
+
+func TestPlatformTeamShowsAMemberWithoutAnAddress(t *testing.T) {
+	auth, tenancy := platformFakes()
+	handler := newStandaloneTestHandler(auth, tenancy, &addresslessPlatform{})
+	expectPage(t, handler, "http://app.localhost:8080/platform/team", http.StatusOK, "a member without an address", "Managed by the identity provider")
 }

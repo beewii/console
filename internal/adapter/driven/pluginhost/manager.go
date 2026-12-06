@@ -53,6 +53,10 @@ type Options struct {
 	Settings        Settings
 	SecretsEnabled  bool
 	Grants          Grants
+	// Activations, when set, tells which tenants enabled a tenant plugin; a
+	// tenant plugin reaches the tenant settings of those only, none without
+	// it.
+	Activations Activations
 }
 
 // Plugin describes a loaded plugin.
@@ -87,6 +91,8 @@ type Target struct {
 // Manager runs the plugins of one directory.
 type Manager struct {
 	options Options
+	// lifecycle is the operation every child starts for, empty to serve.
+	lifecycle string
 
 	mu      sync.Mutex
 	root    string
@@ -103,8 +109,15 @@ type entry struct {
 	mu       sync.Mutex
 	plugin   Plugin
 	client   *goplugin.Client
+	rpc      pluginv1.PluginClient
 	target   Target
 	launched time.Time
+}
+
+func (e *entry) rpcClient() pluginv1.PluginClient {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.rpc
 }
 
 func (e *entry) state() (Plugin, *goplugin.Client, Target) {
@@ -209,42 +222,58 @@ func (m *Manager) Plugins() []Plugin {
 // ErrNotFound, like an unknown one; the scope is checked on the process that
 // owns the target, before and after a restart.
 func (m *Manager) UITarget(ctx context.Context, name string, scope pluginsdk.Scope) (Target, error) {
+	plugin, _, target, err := m.acquire(ctx, name, func(plugin Plugin) bool { return plugin.HasUI }, func(plugin Plugin) bool {
+		return plugin.HasUI && plugin.Manifest.Scope == scope
+	})
+	if err != nil {
+		return Target{}, err
+	}
+	return liveTarget(plugin, target), nil
+}
+
+// acquire returns the live process of a plugin that eligible accepts, on the
+// description last accepted, and serves accepts, on the live one. A plugin
+// whose process has exited is restarted first when the restart cooldown,
+// counted from its previous start attempt, has elapsed. A plugin accepts
+// refuses is ErrNotFound, like an unknown one, checked on the process that
+// answers, before and after a restart; without a live process of its own, a
+// request accepts would refuse learns nothing, never ErrUnavailable.
+func (m *Manager) acquire(ctx context.Context, name string, eligible, accepts func(Plugin) bool) (Plugin, pluginv1.PluginClient, Target, error) {
 	m.mu.Lock()
 	loaded, root := m.entries[name], m.root
 	m.mu.Unlock()
 	if loaded == nil {
-		return Target{}, ErrNotFound
+		return Plugin{}, nil, Target{}, ErrNotFound
 	}
 	loaded.restart.Lock()
 	defer loaded.restart.Unlock()
 	plugin, client, target := loaded.state()
-	if !plugin.HasUI {
-		return Target{}, ErrNotFound
+	rpc := loaded.rpcClient()
+	if !eligible(plugin) {
+		return Plugin{}, nil, Target{}, ErrNotFound
 	}
-	// Without a live process of its own, a request of another scope learns
-	// nothing: it gets ErrNotFound, never ErrUnavailable.
 	unavailable := func() error {
-		if plugin.Manifest.Scope != scope {
+		if !accepts(plugin) {
 			return ErrNotFound
 		}
 		return ErrUnavailable
 	}
-	// A request cancelled while it waited gets no target and must not use up
-	// the cooldown.
+	// A request cancelled while it waited gets no process and must not use
+	// up the cooldown.
 	if ctx.Err() != nil {
-		return Target{}, unavailable()
+		return Plugin{}, nil, Target{}, unavailable()
 	}
 	// The scope of an exited process says nothing of its replacement, which
 	// a request from either mount may start: a live process, or the
 	// restarted one, decides.
 	if !client.Exited() {
-		if plugin.Manifest.Scope != scope {
-			return Target{}, ErrNotFound
+		if !accepts(plugin) {
+			return Plugin{}, nil, Target{}, ErrNotFound
 		}
-		return liveTarget(plugin, target), nil
+		return plugin, rpc, target, nil
 	}
 	if m.isClosed() || time.Since(loaded.launched) < m.options.RestartCooldown {
-		return Target{}, unavailable()
+		return Plugin{}, nil, Target{}, unavailable()
 	}
 	loaded.launched = time.Now()
 	logger := m.options.Logger
@@ -256,7 +285,7 @@ func (m *Manager) UITarget(ctx context.Context, name string, scope pluginsdk.Sco
 	}
 	if err != nil {
 		logger.WarnContext(ctx, "plugin not restarted", "plugin", name, "error", err)
-		return Target{}, unavailable()
+		return Plugin{}, nil, Target{}, unavailable()
 	}
 	// The restart serves every request waiting on loaded.restart and has used
 	// up the cooldown, so the request that started it must not cancel it; the
@@ -264,7 +293,7 @@ func (m *Manager) UITarget(ctx context.Context, name string, scope pluginsdk.Sco
 	restarted, err := m.launch(context.WithoutCancel(ctx), found)
 	if err != nil {
 		logger.WarnContext(ctx, "plugin not restarted", "plugin", name, "error", err)
-		return Target{}, unavailable()
+		return Plugin{}, nil, Target{}, unavailable()
 	}
 	client.Kill()
 	// Shutdown sets closed before it takes mu, so a client published here
@@ -274,18 +303,18 @@ func (m *Manager) UITarget(ctx context.Context, name string, scope pluginsdk.Sco
 	closed := m.closed
 	m.mu.Unlock()
 	if !closed {
-		loaded.plugin, loaded.client, loaded.target = restarted.plugin, restarted.client, restarted.target
+		loaded.plugin, loaded.client, loaded.target, loaded.rpc = restarted.plugin, restarted.client, restarted.target, restarted.rpc
 	}
 	loaded.mu.Unlock()
 	if closed {
 		restarted.client.Kill()
-		return Target{}, unavailable()
+		return Plugin{}, nil, Target{}, unavailable()
 	}
 	logger.InfoContext(ctx, "plugin restarted", "plugin", name)
-	if !restarted.plugin.HasUI || restarted.plugin.Manifest.Scope != scope {
-		return Target{}, ErrNotFound
+	if !accepts(restarted.plugin) {
+		return Plugin{}, nil, Target{}, ErrNotFound
 	}
-	return liveTarget(restarted.plugin, restarted.target), nil
+	return restarted.plugin, restarted.rpc, restarted.target, nil
 }
 
 // liveTarget completes target with what plugin, the process serving it,
@@ -348,7 +377,7 @@ func (m *Manager) warnUnusedEnv(ctx context.Context, candidates []candidate) {
 // these calls: the child outlives it.
 func (m *Manager) launch(ctx context.Context, found candidate) (*entry, error) {
 	cmd := exec.Command(found.path)
-	cmd.Env = pluginEnv(m.options.LogLevel, m.options.MemLimit, m.options.Env[found.name])
+	cmd.Env = pluginEnv(m.options.LogLevel, m.options.MemLimit, m.lifecycle, m.options.Env[found.name])
 	bindToHost(cmd)
 	client := goplugin.NewClient(&goplugin.ClientConfig{
 		HandshakeConfig: pluginsdk.Handshake(),
@@ -362,7 +391,7 @@ func (m *Manager) launch(ctx context.Context, found candidate) (*entry, error) {
 		StartTimeout:     m.options.StartTimeout,
 		Logger:           pluginLogger(m.options.Logger, found.name, m.options.LogLevel),
 	})
-	host := &hostServer{plugin: found.name, settings: m.options.Settings, secrets: m.options.SecretsEnabled, logger: m.options.Logger}
+	host := &hostServer{plugin: found.name, settings: m.options.Settings, secrets: m.options.SecretsEnabled, activations: m.options.Activations, logger: m.options.Logger}
 	loaded, err := handshake(ctx, client, host, m.options.StartTimeout)
 	if err != nil {
 		client.Kill()
@@ -417,6 +446,7 @@ func handshake(ctx context.Context, client *goplugin.Client, host *hostServer, t
 	if err := refuseUnserved(descriptor); err != nil {
 		return nil, fmt.Errorf("manifest: %w", err)
 	}
+	host.tenantScope = descriptor.GetScope() != pluginv1.Scope_SCOPE_PLATFORM
 	brokerID := plugin.Broker.NextId()
 	go plugin.Broker.AcceptAndServe(brokerID, func(options []grpc.ServerOption) *grpc.Server {
 		server := grpc.NewServer(options...)
@@ -444,6 +474,7 @@ func handshake(ctx context.Context, client *goplugin.Client, host *hostServer, t
 			Manifest:    pluginsdk.ManifestFromProto(descriptor),
 		},
 		client: client,
+		rpc:    plugin.Plugin,
 		target: Target{Port: response.GetUiPort(), Token: token},
 	}, nil
 }

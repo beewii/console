@@ -50,7 +50,10 @@
 // its broker ID with a random UI token, regenerated on every start, to
 // Initialize. The Host service validates each request (canonical tenant UUID,
 // secret key format, 64 KiB payloads) before Settings sees it, and refuses
-// secret calls with FailedPrecondition when no key is configured. Store errors
+// secret calls with FailedPrecondition when no key is configured. A tenant
+// plugin reaches only the tenants that enabled it, as Options.Activations
+// reports from committed state: any other tenant, an unknown one included, is
+// FailedPrecondition, and so is every tenant call without Activations. Store errors
 // map to NotFound for an unknown tenant, FailedPrecondition for a tenant
 // pending deletion and Internal, logged without values, otherwise. Every
 // plugin is trusted with the data of every tenant; the operator controls the
@@ -77,4 +80,11 @@
 // when it fails after launching plugins, it stops them first.
 // Shutdown stops every plugin concurrently, without waiting for a restart in
 // progress, and refuses later starts and restarts.
+//
+// OnEnable, OnDisable and OnTenantPurge call a lifecycle hook of the live
+// process, restarted first like a UI request, under the start timeout; the
+// first two reach tenant plugins only. Unimplemented is success, and a
+// plugin's own error keeps its message. Uninstall starts one plugin alone,
+// with the checks of Start, PLUGIN_LIFECYCLE=uninstall and no grants, calls
+// OnUninstall and kills it; every other start sets PLUGIN_LIFECYCLE empty.
 package pluginhost

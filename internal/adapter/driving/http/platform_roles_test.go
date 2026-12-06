@@ -43,10 +43,10 @@ func TestPlatformRolesPageShowsTheMatrix(t *testing.T) {
 	auth, tenancy := platformFakes()
 	handler := newStandaloneTestHandler(auth, tenancy, &rolesPlatform{})
 	expectPage(t, handler, "http://app.localhost:8080/platform/roles", http.StatusOK,
-		"Permission matrix", "Administrator", "Operator", "Support desk", "Built-in", "Edits tenant records.", "1 member",
-		"Read tenants", "<code", "tenants.read", "Included through Edit tenant records", `href="/platform/roles"`,
+		"Permission matrix", "Administrator", "Operator", "Support desk", "Built-in", `title="Edits tenant records."`, "1 member",
+		"Read tenants", `title="tenants.read"`, `title="Included through Edit tenant records"`, `href="/platform/roles"`,
 		`action="/platform/roles/`+httpCustomRole+`/permissions"`, `action="/platform/roles/`+httpCustomRole+`/update"`,
-		`name="version" value="2"`, `action="/platform/roles"`)
+		`name="version" value="2"`, `action="/platform/roles"`, "New role", `aria-label="Edit Support desk"`, `aria-label="Delete Support desk"`)
 	body := get(t, handler, "http://app.localhost:8080/platform/roles", false).Body.String()
 	// Built-in columns are read-only, and a role a member holds offers no
 	// deletion.
@@ -62,8 +62,26 @@ func TestPlatformRolesPageShowsTheMatrix(t *testing.T) {
 	if !cell("tenants.edit", "false").MatchString(body) {
 		t.Fatal("an explicit cell does not offer to revoke")
 	}
-	if !cell("tenants.read", "true").MatchString(body) {
-		t.Fatal("an implied cell does not offer to grant explicitly")
+	if !cell("team.read", "true").MatchString(body) {
+		t.Fatal("an empty cell does not offer to grant")
+	}
+	// A permission held only through another one is shown, not offered.
+	if strings.Contains(body, `name="permission" value="tenants.read"`) {
+		t.Fatal("an included cell offers a button")
+	}
+	// Cells read as checkboxes: the explicit one checked, the included one
+	// checked and locked.
+	if !strings.Contains(body, `id="cell-`+httpCustomRole+`-tenants-edit" role="checkbox" aria-checked="true"`) {
+		t.Fatal("an explicit cell is not a checked checkbox")
+	}
+	if !regexp.MustCompile(`role="checkbox" aria-checked="true" aria-disabled="true" aria-label="Read tenants for Support desk \(custom\)"`).MatchString(body) {
+		t.Fatal("an included cell is not a locked checked checkbox")
+	}
+	// No explanatory text is left on the page.
+	for _, text := range []string{">Granted</span>\n", ">Grant<", "Not granted", "<code"} {
+		if strings.Contains(body, text) {
+			t.Fatalf("the page still shows %q", text)
+		}
 	}
 	// A permission the viewer may not set offers no button.
 	if strings.Contains(body, `name="permission" value="tenants.delete"`) {
@@ -71,7 +89,7 @@ func TestPlatformRolesPageShowsTheMatrix(t *testing.T) {
 	}
 	// Each cell posts through HTMX and swaps the matrix.
 	form := regexp.MustCompile(`<form[^>]*action="/platform/roles/` + httpCustomRole + `/permissions"[^>]*>`).FindString(body)
-	if !strings.Contains(form, `hx-post="/platform/roles/`+httpCustomRole+`/permissions"`) || !strings.Contains(form, `hx-target="#roles-body"`) || !strings.Contains(form, `hx-swap="outerHTML"`) {
+	if !strings.Contains(form, `hx-post="/platform/roles/`+httpCustomRole+`/permissions"`) || !strings.Contains(form, `hx-target="#role-matrix"`) || !strings.Contains(form, `hx-swap="outerHTML"`) {
 		t.Fatalf("cell form=%q", form)
 	}
 	if !strings.Contains(body, `id="cell-`+httpCustomRole+`-tenants-edit"`) {
@@ -96,7 +114,7 @@ func TestPlatformRolesFiltersStayInTheURL(t *testing.T) {
 		if !strings.Contains(body, `<option value="team" selected`) || !strings.Contains(body, `<option value="custom:`+httpCustomRole+`" selected`) {
 			t.Fatalf("fragment=%v: the filters are not selected", fragment)
 		}
-		if strings.Contains(body, `<th scope="col" class="px-4 py-2 font-medium">Administrator`) {
+		if strings.Contains(body, ` for Administrator"`) || !strings.Contains(body, ` for Support desk (custom)"`) {
 			t.Fatalf("fragment=%v: the role filter is not applied", fragment)
 		}
 	}
@@ -219,7 +237,7 @@ func postCell(t *testing.T, handler http.Handler, form string) *httptest.Respons
 	req := httptest.NewRequest(http.MethodPost, "http://app.localhost:8080/platform/roles/"+httpCustomRole+"/permissions", strings.NewReader(form))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
-	req.Header.Set("HX-Target", "roles-body")
+	req.Header.Set("HX-Target", "role-matrix")
 	req.AddCookie(session())
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -232,16 +250,17 @@ func TestPlatformRoleCellAnswersTheMatrix(t *testing.T) {
 	handler := newStandaloneTestHandler(auth, tenancy, platform)
 	response := postCell(t, handler, "permission=tenants.read&granted=true&resource=tenants")
 	body := response.Body.String()
-	if response.Code != http.StatusOK || !strings.HasPrefix(strings.TrimSpace(body), `<div id="roles-body"`) || strings.Contains(body, `id="main-content"`) {
+	if response.Code != http.StatusOK || !strings.HasPrefix(strings.TrimSpace(body), `<section id="role-matrix"`) || strings.Contains(body, `id="main-content"`) {
 		t.Fatalf("cell: %d %.200s", response.Code, body)
 	}
-	// The role list comes back too, its edit form carrying the role's version
-	// as the cell act left it.
-	if !strings.Contains(body, `id="role-matrix"`) || !strings.Contains(body, `action="/platform/roles/`+httpCustomRole+`/update"`) || !strings.Contains(body, `name="version" value="2"`) {
-		t.Fatal("the cell answer lacks the role list")
+	// The edit forms in the headers come back with the role's version as the
+	// cell act left it.
+	if !strings.Contains(body, `action="/platform/roles/`+httpCustomRole+`/update"`) || !strings.Contains(body, `name="version" value="2"`) {
+		t.Fatal("the cell answer lacks the edit form")
 	}
-	if !strings.Contains(body, `role="status"`) || !strings.Contains(body, "The permission is changed") || strings.Contains(body, "Read the platform team") {
-		t.Fatal("the matrix lacks its notice or its filter")
+	// The new state of the cell is its own confirmation.
+	if strings.Contains(body, `role="status"`) || strings.Contains(body, "Read the platform team") {
+		t.Fatal("the matrix carries a notice or lost its filter")
 	}
 	if !platform.granted || platform.permission != platformdomain.PermissionTenantsRead {
 		t.Fatalf("act %+v", platform)

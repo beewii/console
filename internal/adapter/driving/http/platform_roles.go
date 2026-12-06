@@ -3,21 +3,26 @@ package httpadapter
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/axadrn/shadcn-templ/v2/components/button"
+	"github.com/a-h/templ"
 
 	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 )
 
-// roleForm holds what was typed in a role form after a refusal. Ref is the
+// roleForm holds what was typed in a role form after a refusal. Open marks a
+// create or edit form, whose dialog opens again with the refusal; Ref is the
 // role an edit form was for, empty for the create form.
-type roleForm struct{ Ref, Name, Description string }
+type roleForm struct {
+	Open                   bool
+	Ref, Name, Description string
+}
 
 type rolesPageState struct {
 	// Columns are every role of the matrix: Shown those the role filter
@@ -33,7 +38,7 @@ type rolesPageState struct {
 	Notice, Error string
 	Form          roleForm
 	// Cell marks the matrix answered alone to a cell posted through HTMX,
-	// which then carries the notice or the refusal itself.
+	// which then carries the refusal itself.
 	Cell bool
 }
 
@@ -135,12 +140,12 @@ func roleRefusal(ctx context.Context, err error) (int, string) {
 // finishRoleAct answers one role act: back to the matrix, its filters kept,
 // with a notice, or the page again with the refusal and what was typed. A
 // refused permission or a role since deleted shows the plain refusal. A cell
-// posted through HTMX gets the matrix and the role list, whose edit forms
-// carry the role's new version, with its refusal named inside and 200: HTMX
-// swaps a successful answer only.
+// posted through HTMX gets the matrix, whose edit forms carry the role's new
+// version, with its refusal named inside and 200: HTMX swaps a successful
+// answer only. Its new state is its own confirmation.
 func (h *handler) finishRoleAct(w http.ResponseWriter, r *http.Request, err error, notice string, form roleForm) {
 	resource, role := r.PostFormValue("resource"), r.PostFormValue("role")
-	if cell := isHTMX(r) && r.Header.Get("HX-Target") == "roles-body"; cell {
+	if cell := isHTMX(r) && r.Header.Get("HX-Target") == "role-matrix"; cell {
 		_, message := roleRefusal(r.Context(), err)
 		switch {
 		case message != "":
@@ -161,10 +166,7 @@ func (h *handler) finishRoleAct(w http.ResponseWriter, r *http.Request, err erro
 			return
 		}
 		state.Cell, state.Error = true, message
-		if message == "" {
-			state.Notice = notice
-		}
-		h.render(w, r, http.StatusOK, rolesBody(state))
+		h.render(w, r, http.StatusOK, roleMatrix(state))
 		return
 	}
 	if err == nil {
@@ -208,7 +210,7 @@ func (h *handler) platformCreateRole(w http.ResponseWriter, r *http.Request) {
 	if !h.parsePlatformRoleForm(w, r) {
 		return
 	}
-	form := roleForm{Name: r.PostFormValue("name"), Description: r.PostFormValue("description")}
+	form := roleForm{Open: true, Name: r.PostFormValue("name"), Description: r.PostFormValue("description")}
 	_, err := h.platform.CreateRole(r.Context(), h.platformActor(r), form.Name, form.Description)
 	h.finishRoleAct(w, r, err, "role-created", form)
 }
@@ -219,7 +221,7 @@ func (h *handler) platformUpdateRole(w http.ResponseWriter, r *http.Request) {
 	if !h.parsePlatformRoleForm(w, r) {
 		return
 	}
-	form := roleForm{Ref: roleRef(r), Name: r.PostFormValue("name"), Description: r.PostFormValue("description")}
+	form := roleForm{Open: true, Ref: roleRef(r), Name: r.PostFormValue("name"), Description: r.PostFormValue("description")}
 	version, err := strconv.ParseInt(r.PostFormValue("version"), 10, 64)
 	if err != nil {
 		h.platformFailure(w, r, "parse platform role form", &platformdomain.ValidationError{Field: "version", Message: "must be an integer"})
@@ -256,12 +258,68 @@ func (h *handler) platformSetRolePermission(w http.ResponseWriter, r *http.Reque
 	h.finishRoleAct(w, r, err, "permission-changed", roleForm{})
 }
 
-// cellVariant marks a permission the role grants itself.
-func cellVariant(explicit bool) button.Variant {
-	if explicit {
-		return button.VariantSecondary
+// cellKind is what a matrix cell shows.
+type cellKind int
+
+const (
+	cellNone cellKind = iota
+	// cellGranted is a permission the role grants itself, whether or not
+	// another one implies it too.
+	cellGranted
+	// cellIncluded is a permission the role holds only through another one.
+	cellIncluded
+)
+
+func cellKindOf(column platformdomain.RoleColumn, permission platformdomain.Permission) cellKind {
+	switch {
+	case column.Explicit[permission]:
+		return cellGranted
+	case len(column.Through[permission]) > 0:
+		return cellIncluded
 	}
-	return button.VariantGhost
+	return cellNone
+}
+
+// cellClass draws a cell as a checkbox: filled when granted, dashed when
+// included, faded when locked for a viewer who may change other cells.
+func cellClass(kind cellKind, locked bool) string {
+	class := "relative inline-flex size-4 items-center justify-center rounded-[4px] border align-middle transition-colors after:absolute after:-inset-2 "
+	switch kind {
+	case cellGranted:
+		class += "border-primary bg-primary text-primary-foreground"
+	case cellIncluded:
+		class += "border-dashed border-muted-foreground/60 text-muted-foreground"
+	default:
+		class += "border-input bg-background"
+	}
+	if locked {
+		class += " opacity-50"
+	}
+	return class
+}
+
+// cellHint says through which permissions a cell is held, empty when none.
+func cellHint(ctx context.Context, column platformdomain.RoleColumn, permission platformdomain.Permission) string {
+	if through := column.Through[permission]; len(through) > 0 {
+		return impliedLabel(ctx, through)
+	}
+	return ""
+}
+
+// titleAttribute is a title attribute, or none for an empty value.
+func titleAttribute(value string) templ.Attributes {
+	if value == "" {
+		return nil
+	}
+	return templ.Attributes{"title": value}
+}
+
+// withAttributes adds attributes to a component's own, such as a trigger's.
+func withAttributes(base, extra templ.Attributes) templ.Attributes {
+	merged := make(templ.Attributes, len(base)+len(extra))
+	maps.Copy(merged, base)
+	maps.Copy(merged, extra)
+	return merged
 }
 
 // cellID identifies a cell's button, so HTMX gives it the focus back after
@@ -304,7 +362,7 @@ func roleColumnLabel(ctx context.Context, column platformdomain.RoleColumn) stri
 // formFor returns what was typed in the form of ref after a refusal, or the
 // role's current definition.
 func (s rolesPageState) formFor(column platformdomain.RoleColumn) roleForm {
-	if s.Error != "" && s.Form.Ref == column.Ref {
+	if s.Error != "" && s.Form.Open && s.Form.Ref == column.Ref {
 		return s.Form
 	}
 	return roleForm{Ref: column.Ref, Name: column.Role.Name, Description: column.Role.Description}
@@ -312,7 +370,7 @@ func (s rolesPageState) formFor(column platformdomain.RoleColumn) roleForm {
 
 // createForm returns what was typed in the create form after a refusal.
 func (s rolesPageState) createForm() roleForm {
-	if s.Form.Ref == "" {
+	if s.Form.Open && s.Form.Ref == "" {
 		return s.Form
 	}
 	return roleForm{}

@@ -108,18 +108,22 @@ ownership.
 
 The Roles page (`/platform/roles`) shows every permission, grouped by resource,
 against every role, with filters by resource and by role kept in the URL. The
-built-in roles are read-only. A custom role grants exactly the permissions ticked
-for it, and each brings the ones it implies; a cell held through an implication
-names the permissions it comes through. A new role grants nothing until its
+built-in roles are read-only, marked with a lock. Each cell is a checkbox: filled
+for a permission the role grants itself, dashed for one it holds only through
+another, whose title names the permissions it comes through. A custom role grants
+exactly the permissions ticked for it, and each brings the ones it implies. A
+custom role's column header shows its member count and opens its edit and delete
+dialogs; the New role button opens the create dialog, and a refused form opens
+again with its reason. A new role grants nothing until its
 permissions are set, and the Team page offers it like a built-in role, its name
 marked as custom so that it cannot pass for a built-in role. A grant
 names a custom role by its ID, as `custom:<id>`, so a rename changes no grant;
 a role a grant holds cannot be deleted (409). A viewer changes, renames or
 deletes a role only when they hold every permission it grants, before and after
 the change, implications included; anything else is refused with 403, and a cell
-they may not set shows no button. Each cell posts through HTMX and gets the
-matrix and the role list back, a refusal named inside, or posts as a plain form
-without HTMX. A cell
+they may not set is locked. Each cell is a submit button posted through HTMX,
+which gets the matrix back, a refusal named inside, or a plain form without
+HTMX. A cell
 form asks for a state, granted or not, so sending it twice changes nothing more,
 and a cell decided while another act changed the role is decided again once;
 the edit form carries the role's version, and a role changed since the page was

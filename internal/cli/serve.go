@@ -132,6 +132,9 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 		// uses: plugins stop once runServers has drained the requests, before
 		// that pool closes.
 		defer plugins.Shutdown()
+		// Withdrawal notices still running are delivered before the plugins
+		// stop.
+		defer activation.Wait()
 		pluginPages.manager, pluginActivation = plugins, activation
 	}
 	handlerOptions := httpadapter.Options{Locales: locales, DefaultLocale: cfg.DefaultLocale, Ownership: cfg.Ownership(), Logger: logger, Readiness: publicPool, Auth: auth, Tenancy: tenancy, Teams: tenantservice.NewTeams(persistence.NewTeamStore(publicPool)), Platform: platform, PlatformAccess: platformRoles, Plugins: pluginPages.host(), PluginGrants: pluginGrants, PluginActivation: pluginActivation, BaseURL: cfg.BaseURL, PrivacyNoticeURL: cfg.PrivacyNoticeURL, SourceURL: cfg.SourceURL, DeletionRetention: cfg.DeletionRetention, FormActionOrigins: auth.FormActionOrigins(), SessionTTL: cfg.SessionTTL, AuthRequestTTL: cfg.AuthRequestTTL, AuthHandoffTTL: cfg.AuthHandoffTTL, AuthRateLimitPerClient: cfg.AuthRateLimitPerClient, AuthRateLimitGlobal: cfg.AuthRateLimitGlobal, TrustedProxies: trustedProxies, TenantCacheTTL: cfg.TenantCacheTTL, Development: cfg.Environment == config.Development}

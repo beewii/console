@@ -6,7 +6,9 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/beewii/console/internal/core/plugins/domain"
 )
@@ -18,8 +20,9 @@ const (
 )
 
 // fakeStore keeps offers and activations in memory, with the semantics of
-// the driven port; prepare runs before the activation is kept.
+// the driven port. Its methods take mu, which guards trace too.
 type fakeStore struct {
+	mu      *sync.Mutex
 	offers  map[string]domain.Offer
 	active  map[string][]string
 	ever    map[string][]string
@@ -29,11 +32,13 @@ type fakeStore struct {
 	trace   *[]string
 }
 
-func newFakeStore(trace *[]string) *fakeStore {
-	return &fakeStore{offers: map[string]domain.Offer{}, active: map[string][]string{}, ever: map[string][]string{}, deleted: map[string]bool{}, trace: trace}
+func newFakeStore(mu *sync.Mutex, trace *[]string) *fakeStore {
+	return &fakeStore{mu: mu, offers: map[string]domain.Offer{}, active: map[string][]string{}, ever: map[string][]string{}, deleted: map[string]bool{}, trace: trace}
 }
 
 func (s *fakeStore) Offers(context.Context) ([]domain.Offer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var offers []domain.Offer
 	for _, offer := range s.offers {
 		offers = append(offers, offer)
@@ -42,6 +47,8 @@ func (s *fakeStore) Offers(context.Context) ([]domain.Offer, error) {
 }
 
 func (s *fakeStore) ReplaceOffer(_ context.Context, offer domain.Offer) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.offers[offer.Plugin].Revision != offer.Revision {
 		return nil, domain.ErrStale
 	}
@@ -61,6 +68,8 @@ func (s *fakeStore) ReplaceOffer(_ context.Context, offer domain.Offer) ([]strin
 }
 
 func (s *fakeStore) OfferedTo(_ context.Context, tenantID string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var plugins []string
 	for name, offer := range s.offers {
 		if offer.Covers(tenantID) {
@@ -71,10 +80,14 @@ func (s *fakeStore) OfferedTo(_ context.Context, tenantID string) ([]string, err
 }
 
 func (s *fakeStore) Enabled(_ context.Context, tenantID string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return slices.Clone(s.active[tenantID]), nil
 }
 
-func (s *fakeStore) Enable(ctx context.Context, tenantID, plugin, user string, prepare func(context.Context) error) (bool, error) {
+func (s *fakeStore) Enable(_ context.Context, tenantID, plugin, user string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.deleted[tenantID] {
 		return false, domain.ErrDeleted
 	}
@@ -84,9 +97,6 @@ func (s *fakeStore) Enable(ctx context.Context, tenantID, plugin, user string, p
 	if slices.Contains(s.active[tenantID], plugin) {
 		return false, nil
 	}
-	if err := prepare(ctx); err != nil {
-		return false, err
-	}
 	s.active[tenantID] = append(s.active[tenantID], plugin)
 	s.ever[tenantID] = append(s.ever[tenantID], plugin)
 	s.audit = append(s.audit, "enabled "+plugin+" "+tenantID+" by "+user)
@@ -95,6 +105,8 @@ func (s *fakeStore) Enable(ctx context.Context, tenantID, plugin, user string, p
 }
 
 func (s *fakeStore) Disable(_ context.Context, tenantID, plugin, user string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.deleted[tenantID] {
 		return false, domain.ErrDeleted
 	}
@@ -108,21 +120,31 @@ func (s *fakeStore) Disable(_ context.Context, tenantID, plugin, user string) (b
 }
 
 func (s *fakeStore) Forget(_ context.Context, plugin string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.forgot = append(s.forgot, plugin)
 	delete(s.offers, plugin)
 	return nil
 }
 
 // fakeRuntime records every hook in trace and fails those listed in fail.
+// during, when set, runs inside each hook, outside mu.
 type fakeRuntime struct {
+	mu       *sync.Mutex
 	platform []string
 	fail     map[string]bool
 	trace    *[]string
+	during   func(name, plugin, tenantID string)
 }
 
 func (r *fakeRuntime) PlatformPlugins() []string { return r.platform }
 
 func (r *fakeRuntime) hook(name, plugin, tenantID string) error {
+	if r.during != nil {
+		r.during(name, plugin, tenantID)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	*r.trace = append(*r.trace, name+" "+plugin+" "+tenantID)
 	if r.fail[name+" "+plugin] {
 		return errors.New("plugin refused")
@@ -147,9 +169,9 @@ func (r *fakeRuntime) OnUninstall(_ context.Context, plugin string) error {
 }
 
 func newTestService() (*Service, *fakeStore, *fakeRuntime, *[]string) {
-	trace := &[]string{}
-	store := newFakeStore(trace)
-	runtime := &fakeRuntime{fail: map[string]bool{}, trace: trace}
+	trace, mu := &[]string{}, &sync.Mutex{}
+	store := newFakeStore(mu, trace)
+	runtime := &fakeRuntime{mu: mu, fail: map[string]bool{}, trace: trace}
 	return New(store, runtime, slog.New(slog.NewTextHandler(io.Discard, nil))), store, runtime, trace
 }
 
@@ -171,7 +193,7 @@ func TestOfferIsBasedOnARevision(t *testing.T) {
 	}
 }
 
-func TestEnableRunsTheHookBeforeTheCommitAndRollsBackOnFailure(t *testing.T) {
+func TestEnableRunsTheHookBeforeTheCommitAndKeepsThePluginOffOnFailure(t *testing.T) {
 	service, store, runtime, trace := newTestService()
 	ctx := context.Background()
 	if err := service.Enable(ctx, tenantA, "billing", userID); !errors.Is(err, domain.ErrNotOffered) {
@@ -207,7 +229,9 @@ func TestEnableRunsTheHookBeforeTheCommitAndRollsBackOnFailure(t *testing.T) {
 	}
 }
 
-func TestEnableRefusesATenantPendingDeletion(t *testing.T) {
+// An activation refused after OnEnable, here for a tenant pending deletion,
+// is followed by OnDisable, so the plugin undoes what it prepared.
+func TestEnableRefusedAfterItsHookIsUndone(t *testing.T) {
 	service, store, _, trace := newTestService()
 	ctx := context.Background()
 	if err := service.Offer(ctx, domain.Offer{Plugin: "billing", Audience: domain.AudienceAll}); err != nil {
@@ -215,8 +239,11 @@ func TestEnableRefusesATenantPendingDeletion(t *testing.T) {
 	}
 	store.deleted[tenantA] = true
 	*trace = nil
-	if err := service.Enable(ctx, tenantA, "billing", userID); !errors.Is(err, domain.ErrDeleted) || len(*trace) != 0 {
-		t.Fatalf("enable on a deleted tenant: error = %v, trace %v", err, *trace)
+	if err := service.Enable(ctx, tenantA, "billing", userID); !errors.Is(err, domain.ErrDeleted) {
+		t.Fatalf("enable on a deleted tenant: error = %v", err)
+	}
+	if want := []string{"OnEnable billing " + tenantA, "OnDisable billing " + tenantA}; !slices.Equal(*trace, want) {
+		t.Fatalf("trace = %v, want %v", *trace, want)
 	}
 	if err := service.Disable(ctx, tenantA, "billing", userID); !errors.Is(err, domain.ErrDeleted) {
 		t.Fatalf("disable on a deleted tenant: error = %v", err)
@@ -257,6 +284,7 @@ func TestNarrowingAnOfferWithdrawsAndNotifiesUncoveredTenantsOnly(t *testing.T) 
 	if err := service.Offer(ctx, domain.Offer{Plugin: "billing", Audience: domain.AudienceListed, Tenants: []string{tenantA}, Revision: 1}); err != nil {
 		t.Fatal(err)
 	}
+	service.Wait()
 	if want := []string{"commit offer", "OnDisable billing " + tenantB}; !slices.Equal(*trace, want) {
 		t.Fatalf("trace = %v, want %v", *trace, want)
 	}
@@ -292,5 +320,94 @@ func TestUninstallForgetsThePluginOnlyAfterItsHook(t *testing.T) {
 	runtime.fail["OnUninstall billing"] = false
 	if err := service.Uninstall(ctx, "billing"); err != nil || !slices.Equal(store.forgot, []string{"billing"}) {
 		t.Fatalf("uninstall: error = %v, forgot %v", err, store.forgot)
+	}
+}
+
+// A withdrawal committed while OnEnable runs refuses the activation, and the
+// plugin is told to undo it.
+func TestEnableUndoesItsHookWhenTheOfferIsWithdrawnMeanwhile(t *testing.T) {
+	service, store, runtime, trace := newTestService()
+	ctx := context.Background()
+	_ = service.Offer(ctx, domain.Offer{Plugin: "billing", Audience: domain.AudienceAll})
+	runtime.during = func(name, _, _ string) {
+		if name == "OnEnable" {
+			store.mu.Lock()
+			store.offers["billing"] = domain.Offer{Plugin: "billing", Audience: domain.AudienceNone, Revision: 2}
+			store.mu.Unlock()
+		}
+	}
+	*trace = nil
+	if err := service.Enable(ctx, tenantA, "billing", userID); !errors.Is(err, domain.ErrNotOffered) {
+		t.Fatalf("enable across a withdrawal: error = %v", err)
+	}
+	if want := []string{"OnEnable billing " + tenantA, "OnDisable billing " + tenantA}; !slices.Equal(*trace, want) {
+		t.Fatalf("trace = %v, want %v", *trace, want)
+	}
+}
+
+// A withdrawal notice that finds the plugin on again, enabled meanwhile by
+// another replica, is skipped: the plugin's last hook stays OnEnable.
+func TestWithdrawalNoticeSkipsAPluginEnabledAgain(t *testing.T) {
+	service, store, _, trace := newTestService()
+	ctx := context.Background()
+	_ = service.Offer(ctx, domain.Offer{Plugin: "billing", Audience: domain.AudienceAll})
+	if err := service.Enable(ctx, tenantB, "billing", userID); err != nil {
+		t.Fatal(err)
+	}
+	// Hold the hooks of the pair so the notice waits behind the re-enable.
+	unlock := service.hooks.lock(tenantB + "|billing")
+	*trace = nil
+	if err := service.Offer(ctx, domain.Offer{Plugin: "billing", Audience: domain.AudienceListed, Tenants: []string{tenantA}, Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	store.mu.Lock()
+	store.offers["billing"] = domain.Offer{Plugin: "billing", Audience: domain.AudienceAll, Revision: 3}
+	store.active[tenantB] = []string{"billing"}
+	store.mu.Unlock()
+	unlock()
+	service.Wait()
+	if want := []string{"commit offer"}; !slices.Equal(*trace, want) {
+		t.Fatalf("trace = %v, want %v", *trace, want)
+	}
+}
+
+// An enable that follows a disable waits for its OnDisable, so the plugin
+// gets the hooks in the order of the changes.
+func TestHooksOfOnePairFollowTheOrderOfTheirChanges(t *testing.T) {
+	service, _, runtime, trace := newTestService()
+	ctx := context.Background()
+	_ = service.Offer(ctx, domain.Offer{Plugin: "billing", Audience: domain.AudienceAll})
+	if err := service.Enable(ctx, tenantA, "billing", userID); err != nil {
+		t.Fatal(err)
+	}
+	inDisable, release := make(chan struct{}), make(chan struct{})
+	runtime.during = func(name, _, _ string) {
+		if name == "OnDisable" {
+			close(inDisable)
+			<-release
+		}
+	}
+	*trace = nil
+	disabled := make(chan error, 1)
+	go func() { disabled <- service.Disable(ctx, tenantA, "billing", userID) }()
+	<-inDisable
+	enabled := make(chan error, 1)
+	go func() { enabled <- service.Enable(ctx, tenantA, "billing", userID) }()
+	select {
+	case err := <-enabled:
+		t.Fatalf("the enable overtook OnDisable: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	runtime.during = nil
+	close(release)
+	if err := <-disabled; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-enabled; err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"commit disable", "OnDisable billing " + tenantA, "OnEnable billing " + tenantA, "commit enable"}
+	if !slices.Equal(*trace, want) {
+		t.Fatalf("trace = %v, want %v", *trace, want)
 	}
 }

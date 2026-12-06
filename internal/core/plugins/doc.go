@@ -7,12 +7,15 @@
 // (domain.ErrDeleted). Enabling twice, or disabling a plugin that is off,
 // changes nothing and calls no hook.
 //
-// The hooks follow the plugin SDK contract. OnEnable runs inside the
-// activation transaction, before the commit, while the plugin still sees the
-// tenant as off: its failure rolls the activation back (domain.ErrHookFailed).
-// OnDisable runs once a disable, or a withdrawal by a narrower offer, has
-// committed; a withdrawal reaches a tenant pending deletion too, and the
-// change holds even if the notice fails. NoticeTenantPurge tells every plugin
+// The hooks follow the plugin SDK contract, and none runs while a database
+// connection is held. OnEnable runs before the activation is written, while
+// the plugin still sees the tenant as off: its failure leaves the plugin off
+// (domain.ErrHookFailed), and an activation refused after it is followed by
+// OnDisable. OnDisable runs once a disable, or a withdrawal by a narrower
+// offer, has committed, the withdrawal notices in the background; a
+// withdrawal reaches a tenant pending deletion too, and the change holds even
+// if the notice fails. Within one process the hooks of a tenant and plugin
+// run one at a time, and an OnDisable is skipped once the plugin is on again. NoticeTenantPurge tells every plugin
 // a tenant enabled once, and every platform plugin, before the purge, which
 // goes on whatever they answer. Uninstall runs OnUninstall, then forgets the
 // offer, activations, audit, grants and settings of the plugin, only once the

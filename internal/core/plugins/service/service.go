@@ -7,20 +7,33 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 
 	"github.com/beewii/console/internal/core/plugins/domain"
 	"github.com/beewii/console/internal/core/plugins/port/driven"
 )
 
+// Service runs no hook while it holds a database connection, so a hook's own
+// Host calls and a restart of its plugin always find one. Within this
+// process it runs the hooks of one tenant and plugin one at a time, each with
+// the change it follows, and a disable notice reads the state again first
+// and is skipped once the plugin is on again: the last hook a plugin gets
+// matches the committed state, except across replicas when a re-enable
+// commits between that read and the notice.
 type Service struct {
 	store   driven.Store
 	runtime driven.Runtime
 	logger  *slog.Logger
+	hooks   keyedMutex
+	notices sync.WaitGroup
 }
 
 func New(store driven.Store, runtime driven.Runtime, logger *slog.Logger) *Service {
-	return &Service{store: store, runtime: runtime, logger: logger}
+	return &Service{store: store, runtime: runtime, logger: logger, hooks: keyedMutex{held: map[string]*keyLock{}}}
 }
+
+// Wait returns once the withdrawal notices sent after Offer are delivered.
+func (s *Service) Wait() { s.notices.Wait() }
 
 // Offers returns every stored offer.
 func (s *Service) Offers(ctx context.Context) ([]domain.Offer, error) {
@@ -33,8 +46,9 @@ func (s *Service) Offers(ctx context.Context) ([]domain.Offer, error) {
 
 // Offer replaces the offer of a plugin, based on the revision offer.Revision
 // names: another one is domain.ErrStale. Each tenant the new offer no longer
-// covers loses its activation, then its plugin is told with OnDisable; a
-// failed notice is logged and the withdrawal holds.
+// covers loses its activation; Offer returns once that commits, and its
+// plugin is told with OnDisable in the background, one tenant after another
+// (see Wait). A failed notice is logged and the withdrawal holds.
 func (s *Service) Offer(ctx context.Context, offer domain.Offer) error {
 	offer, err := domain.NormalizeOffer(offer)
 	if err != nil {
@@ -44,8 +58,15 @@ func (s *Service) Offer(ctx context.Context, offer domain.Offer) error {
 	if err != nil {
 		return fmt.Errorf("replace plugin offer: %w", err)
 	}
-	for _, tenantID := range revoked {
-		s.disabled(ctx, offer.Plugin, tenantID)
+	if len(revoked) > 0 {
+		ctx := context.WithoutCancel(ctx)
+		s.notices.Go(func() {
+			for _, tenantID := range revoked {
+				unlock := s.hooks.lock(tenantID + "|" + offer.Plugin)
+				s.disabled(ctx, offer.Plugin, tenantID)
+				unlock()
+			}
+		})
 	}
 	return nil
 }
@@ -90,22 +111,37 @@ func (s *Service) IsEnabled(ctx context.Context, tenantID, plugin string) (bool,
 }
 
 // Enable turns a plugin offered to a tenant on, for the tenant user userID.
-// OnEnable runs before the activation commits, while the plugin still sees
-// the tenant as off; its failure cancels the activation and is returned
-// wrapped in domain.ErrHookFailed. A plugin already enabled is left as it is,
-// without calling the hook.
+// OnEnable runs first, outside any transaction, while the plugin still sees
+// the tenant as off; its failure leaves the plugin off and is returned
+// wrapped in domain.ErrHookFailed. When the activation is then refused, an
+// offer withdrawn or a deletion scheduled meanwhile, the plugin is told with
+// OnDisable. A plugin already enabled is left as it is, without a hook.
 func (s *Service) Enable(ctx context.Context, tenantID, plugin, userID string) error {
 	tenantID, plugin, err := normalizeTarget(tenantID, plugin)
 	if err != nil {
 		return err
 	}
-	_, err = s.store.Enable(ctx, tenantID, plugin, userID, func(ctx context.Context) error {
-		if err := s.runtime.OnEnable(ctx, plugin, tenantID); err != nil {
-			return fmt.Errorf("%w: %w", domain.ErrHookFailed, err)
-		}
-		return nil
-	})
+	unlock := s.hooks.lock(tenantID + "|" + plugin)
+	defer unlock()
+	enabled, err := s.store.Enabled(ctx, tenantID)
 	if err != nil {
+		return fmt.Errorf("enable plugin: %w", err)
+	}
+	if slices.Contains(enabled, plugin) {
+		return nil
+	}
+	offered, err := s.store.OfferedTo(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("enable plugin: %w", err)
+	}
+	if !slices.Contains(offered, plugin) {
+		return fmt.Errorf("enable plugin: %w", domain.ErrNotOffered)
+	}
+	if err := s.runtime.OnEnable(ctx, plugin, tenantID); err != nil {
+		return fmt.Errorf("enable plugin: %w: %w", domain.ErrHookFailed, err)
+	}
+	if _, err := s.store.Enable(ctx, tenantID, plugin, userID); err != nil {
+		s.disabled(context.WithoutCancel(ctx), plugin, tenantID)
 		return fmt.Errorf("enable plugin: %w", err)
 	}
 	return nil
@@ -119,12 +155,14 @@ func (s *Service) Disable(ctx context.Context, tenantID, plugin, userID string) 
 	if err != nil {
 		return err
 	}
+	unlock := s.hooks.lock(tenantID + "|" + plugin)
+	defer unlock()
 	changed, err := s.store.Disable(ctx, tenantID, plugin, userID)
 	if err != nil {
 		return fmt.Errorf("disable plugin: %w", err)
 	}
 	if changed {
-		s.disabled(ctx, plugin, tenantID)
+		s.disabled(context.WithoutCancel(ctx), plugin, tenantID)
 	}
 	return nil
 }
@@ -160,7 +198,17 @@ func (s *Service) Uninstall(ctx context.Context, plugin string) error {
 	return nil
 }
 
+// disabled tells the plugin it is off for the tenant, unless it is on again:
+// the caller holds the hook lock of the pair.
 func (s *Service) disabled(ctx context.Context, plugin, tenantID string) {
+	enabled, err := s.store.Enabled(ctx, tenantID)
+	if err != nil {
+		s.logger.WarnContext(ctx, "plugin disable notice skipped", "plugin", plugin, "tenant_id", tenantID, "error", err)
+		return
+	}
+	if slices.Contains(enabled, plugin) {
+		return
+	}
 	if err := s.runtime.OnDisable(ctx, plugin, tenantID); err != nil {
 		s.logger.WarnContext(ctx, "plugin disable notice failed", "plugin", plugin, "tenant_id", tenantID, "error", err)
 	}
@@ -176,4 +224,35 @@ func normalizeTarget(tenantID, plugin string) (string, string, error) {
 		return "", "", err
 	}
 	return tenantID, plugin, nil
+}
+
+// keyedMutex serializes callers by key and forgets a key nobody holds.
+type keyedMutex struct {
+	mu   sync.Mutex
+	held map[string]*keyLock
+}
+
+type keyLock struct {
+	sync.Mutex
+	users int
+}
+
+func (k *keyedMutex) lock(key string) (unlock func()) {
+	k.mu.Lock()
+	entry := k.held[key]
+	if entry == nil {
+		entry = &keyLock{}
+		k.held[key] = entry
+	}
+	entry.users++
+	k.mu.Unlock()
+	entry.Lock()
+	return func() {
+		entry.Unlock()
+		k.mu.Lock()
+		if entry.users--; entry.users == 0 {
+			delete(k.held, key)
+		}
+		k.mu.Unlock()
+	}
 }

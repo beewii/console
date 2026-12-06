@@ -84,7 +84,9 @@
 // OnEnable, OnDisable and OnTenantPurge call a lifecycle hook of the live
 // process, restarted first like a UI request, under the start timeout; the
 // first two reach tenant plugins only. Unimplemented is success, and a
-// plugin's own error keeps its message. Uninstall starts one plugin alone,
-// with the checks of Start, PLUGIN_LIFECYCLE=uninstall and no grants, calls
-// OnUninstall and kills it; every other start sets PLUGIN_LIFECYCLE empty.
+// plugin's own error keeps its message. StartAlone starts one plugin alone,
+// with the checks of Start, the given PLUGIN_LIFECYCLE and no grants, for a
+// command that sends it OnDisable or OnUninstall; Uninstall starts it with
+// PLUGIN_LIFECYCLE=uninstall, calls OnUninstall and kills it. A Manager sets
+// PLUGIN_LIFECYCLE empty.
 package pluginhost

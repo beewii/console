@@ -174,8 +174,12 @@ tenant enables it. Platform staff holding `plugins.offer` (which implies
 the offer of each loaded tenant plugin on `/platform/plugins`: to no tenant,
 to every tenant, or to listed tenants. Each save carries the revision the
 form showed: a change made meanwhile is refused with 409 and the current
-offer, so two editors never overwrite each other. The offer is not recorded
-in the platform journal.
+offer, so two editors never overwrite each other. In either mode, managed
+included, where that page is absent, `console plugins offer <name>` with
+`--none`, `--all` or `--tenant <id>` (repeated) replaces the offer from its
+current revision; it starts the plugin alone to check it is a tenant plugin
+and to send the withdrawal notices. The offer is not recorded in the
+platform journal.
 
 The tenant owner (`manage_plugins`) lists the plugins offered to the tenant on
 `/admin/plugins` and enables or disables each. Until it is enabled, a tenant
@@ -191,8 +195,9 @@ in `tenancy_events`. Disabling keeps the settings of the plugin.
 Narrowing an offer withdraws the plugin from every tenant it no longer covers,
 a tenant pending deletion included: the activation is removed in the same
 transaction, a `withdrawn` event is recorded, and the plugin gets `OnDisable`
-for each such tenant once the offer is saved. A tenant pending deletion
-refuses enable and disable (409).
+for each such tenant after the response, one tenant after another; a server
+that stops delivers the notices still running first. A tenant pending
+deletion refuses enable and disable (409).
 
 ### Lifecycle hooks
 
@@ -203,15 +208,27 @@ a plugin that does not implement one succeeds (`Unimplemented`).
 
 | Hook | When | On failure |
 | --- | --- | --- |
-| `OnEnable` | a tenant enables a tenant plugin, inside the transaction, before the commit | the enable is rolled back and the owner sees a 502 page; the plugin stays off |
-| `OnDisable` | after a disable or a withdrawal is committed | logged; the plugin stays off |
+| `OnEnable` | a tenant enables a tenant plugin, before the activation is written | nothing is written and the owner sees a 502 page; the plugin stays off |
+| `OnDisable` | after a disable or a withdrawal is committed, and after an `OnEnable` whose activation was then refused | logged; the plugin stays off |
 | `OnTenantPurge` | before a tenant purge, for every plugin the tenant ever enabled and every platform plugin | logged; the purge goes on |
 | `OnUninstall` | `console plugins uninstall <name>` | nothing is deleted |
 
-While `OnEnable` runs, the tenant has not enabled the plugin yet: its Host
-calls for that tenant answer `FailedPrecondition`, so a plugin checks a
-remote account there, not its own settings. A concurrent offer change waits
-for the commit, then withdraws what it no longer covers.
+No hook runs while the host holds a database connection, so a hook's Host
+calls and a restart of its plugin always find one. While `OnEnable` runs,
+the tenant has not enabled the plugin yet: its Host calls for that tenant
+answer `FailedPrecondition`, so a plugin checks a remote account there, not
+its own settings. The activation is then written in a short transaction
+that holds the offer, so an offer change waits for it and withdraws what it
+no longer covers; an activation refused there (offer withdrawn, deletion
+scheduled meanwhile) is followed by `OnDisable`.
+
+Within one process, the hooks of one tenant and plugin run one at a time,
+each with the change it follows, and an `OnDisable` reads the state again
+first and is skipped once the plugin is on again, so the last hook matches
+the committed state. Across replicas, a re-enable that commits between that
+read and the notice can still be followed by a stale `OnDisable`: the
+plugin's hooks are idempotent, and the owner disables and enables again to
+recover.
 
 The purge worker starts its own plugin processes, as `serve` does, when
 `CONSOLE_PLUGINS_DIR` is set. It takes the exclusive lifecycle lock, checks
@@ -455,8 +472,9 @@ Plugins extend the console only. The console stays off every application's
 data path, and so do its plugins: the host never hands a plugin application
 data, only what the console itself holds about tenants: the IDs, the locale
 and the theme of the request it serves, and its own settings. The worker
-starts plugins only to notify a tenant purge, and `console plugins uninstall`
-only to call `OnUninstall`.
+starts plugins only to notify a tenant purge, `console plugins offer` only to
+send withdrawal notices, and `console plugins uninstall` only to call
+`OnUninstall`.
 
 ## Permissions
 

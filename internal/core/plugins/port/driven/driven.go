@@ -23,13 +23,12 @@ type Store interface {
 	// Enabled lists the plugins tenantID enabled, by name, as committed.
 	Enabled(ctx context.Context, tenantID string) ([]string, error)
 	// Enable activates plugin for tenantID and audits it under userID, unless
-	// it is already active, then calls prepare before the commit: an error
-	// from prepare rolls everything back. It returns whether it activated,
+	// it is already active. It returns whether it activated,
 	// domain.ErrNotOffered when the plugin is not offered to the tenant,
 	// domain.ErrNotFound for an unknown tenant and domain.ErrDeleted for a
 	// tenant pending deletion. It holds the offer of plugin until the commit,
 	// so no withdrawal interleaves.
-	Enable(ctx context.Context, tenantID, plugin, userID string, prepare func(context.Context) error) (bool, error)
+	Enable(ctx context.Context, tenantID, plugin, userID string) (bool, error)
 	// Disable removes the activation and audits it under userID, and returns
 	// whether there was one; the errors are those of Enable but
 	// domain.ErrNotOffered.

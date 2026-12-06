@@ -290,9 +290,10 @@
 // ErrStale) and, in the same transaction, deletes the activations it no longer
 // covers, a tenant pending deletion included, with a withdrawn event each.
 // PluginActivationStore.Enable takes the shared lifecycle lock, holds the offer
-// row through hold_plugin_offer, so an offer change waits for its commit,
-// inserts the activation and its event, then runs the caller's hook before
-// committing; Disable deletes and records the same way. The audit stays out of
+// row through hold_plugin_offer, so an offer change waits for its commit, and
+// inserts the activation and its event; Disable deletes and records the same
+// way. ReplaceOffer and the purge notice begin read committed, whatever the
+// connection default, so each sees what it waited for. The audit stays out of
 // tenancy_events. tenant_purge_plugins, for the worker role, names the plugins a
 // tenant ever enabled once its deletion is confirmed and due, and NULL
 // otherwise: PurgeDue of a noticing LifecycleStore takes the exclusive lifecycle

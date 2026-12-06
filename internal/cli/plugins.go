@@ -13,6 +13,7 @@ import (
 	"github.com/beewii/console/internal/adapter/driven/pluginhost"
 	httpadapter "github.com/beewii/console/internal/adapter/driving/http"
 	"github.com/beewii/console/internal/config"
+	pluginsdomain "github.com/beewii/console/internal/core/plugins/domain"
 	pluginsservice "github.com/beewii/console/internal/core/plugins/service"
 	"github.com/beewii/console/pkg/pluginsdk"
 )
@@ -106,7 +107,108 @@ func newPluginsCommand(options Options) *cobra.Command {
 		_, err = fmt.Fprintf(options.Out, "Plugin %s uninstalled; remove its binary from CONSOLE_PLUGINS_DIR.\n", args[0])
 		return err
 	}})
+	command.AddCommand(newPluginsOfferCommand(options))
 	return command
+}
+
+func newPluginsOfferCommand(options Options) *cobra.Command {
+	var none, all bool
+	var tenants []string
+	command := &cobra.Command{Use: "offer <name> (--none | --all | --tenant <id>...)", Short: "Set which tenants may enable a tenant plugin", Long: "Set which tenants may enable a tenant plugin, replacing its offer.\nTenants it no longer covers lose the plugin, which is told with OnDisable.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		cfg, err := options.LoadConfig()
+		if err != nil {
+			return err
+		}
+		offer := pluginsdomain.Offer{Plugin: args[0], Audience: pluginsdomain.AudienceListed, Tenants: tenants}
+		switch {
+		case none:
+			offer.Audience = pluginsdomain.AudienceNone
+		case all:
+			offer.Audience = pluginsdomain.AudienceAll
+		}
+		if err := options.OfferPlugin(cmd.Context(), cfg, newLogger(cfg, options.Err), offer); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(options.Out, "Offer of plugin %s saved.\n", args[0])
+		return err
+	}}
+	command.Flags().BoolVar(&none, "none", false, "offer the plugin to no tenant")
+	command.Flags().BoolVar(&all, "all", false, "offer the plugin to every tenant")
+	command.Flags().StringSliceVar(&tenants, "tenant", nil, "offer the plugin to this tenant ID; repeat for several")
+	command.MarkFlagsMutuallyExclusive("none", "all", "tenant")
+	command.MarkFlagsOneRequired("none", "all", "tenant")
+	return command
+}
+
+// offerPlugin replaces the offer of a tenant plugin from its current
+// revision. It starts the plugin alone, to check it is a tenant plugin and to
+// tell the tenants the offer withdraws with OnDisable, then stops it once
+// they are told.
+func offerPlugin(ctx context.Context, cfg config.Config, logger *slog.Logger, offer pluginsdomain.Offer) error {
+	if cfg.PluginsDir == "" {
+		return errors.New("plugins offer requires CONSOLE_PLUGINS_DIR")
+	}
+	pool, err := persistence.Open(ctx, cfg.DatabaseURL, cfg.DatabaseMaxConns)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	settings, err := persistence.NewPluginSettingsStore(pool, cfg.PluginsSecretKeyBytes())
+	if err != nil {
+		return err
+	}
+	runtime := &lonePluginRuntime{}
+	service := pluginsservice.New(persistence.NewPluginActivationStore(pool), runtime, logger)
+	options := pluginOptions(cfg, logger)
+	options.Settings, options.Activations = settings, service
+	lone, err := pluginhost.StartAlone(ctx, options, offer.Plugin, "")
+	if err != nil {
+		return err
+	}
+	defer lone.Close()
+	if lone.Plugin().Manifest.Scope != pluginsdk.ScopeTenant {
+		return fmt.Errorf("plugin %s is not a tenant plugin", offer.Plugin)
+	}
+	runtime.lone = lone
+	offers, err := service.Offers(ctx)
+	if err != nil {
+		return err
+	}
+	for _, current := range offers {
+		if current.Plugin == offer.Plugin {
+			offer.Revision = current.Revision
+		}
+	}
+	err = service.Offer(ctx, offer)
+	service.Wait()
+	if errors.Is(err, pluginsdomain.ErrStale) {
+		return fmt.Errorf("the offer of plugin %s changed meanwhile; run the command again: %w", offer.Plugin, err)
+	}
+	return err
+}
+
+// lonePluginRuntime tells the one plugin a command started alone that it is
+// off for a tenant; the command calls no other hook.
+type lonePluginRuntime struct {
+	lone *pluginhost.Lone
+}
+
+func (r *lonePluginRuntime) PlatformPlugins() []string { return nil }
+
+func (r *lonePluginRuntime) OnDisable(ctx context.Context, _, tenantID string) error {
+	return r.lone.OnDisable(ctx, tenantID)
+}
+
+func (r *lonePluginRuntime) OnEnable(context.Context, string, string) error {
+	return errors.New("OnEnable is not available to this command")
+}
+
+func (r *lonePluginRuntime) OnTenantPurge(context.Context, string, string) error {
+	return errors.New("OnTenantPurge is not available to this command")
+}
+
+func (r *lonePluginRuntime) OnUninstall(context.Context, string) error {
+	return errors.New("OnUninstall is not available to this command")
 }
 
 // uninstallPlugin starts the plugin alone for OnUninstall and, once it

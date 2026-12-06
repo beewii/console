@@ -227,28 +227,44 @@ func TestServeRunsPluginsWithoutTheHostEnvironment(t *testing.T) {
 		waitGone(t, child, logs)
 	})
 
-	// The serves above migrated the database. Uninstall starts the plugin
+	// The serves above migrated the database. Offer starts the plugin alone
+	// and replaces its offer from the current revision; uninstall starts it
 	// alone, whose OnUninstall the example leaves to the SDK, then deletes
 	// what the console keeps for it.
-	t.Run("uninstall", func(t *testing.T) {
+	commandEnv := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"CONSOLE_ENVIRONMENT=development",
+		"CONSOLE_DATABASE_URL=" + databaseURL,
+		"CONSOLE_DATABASE_MIGRATION_URL=" + databaseURL,
+		"CONSOLE_PROVISIONING_DATABASE_URL=" + databaseURL,
+		"CONSOLE_WEBHOOK_DATABASE_URL=" + databaseURL,
+		"CONSOLE_PLUGINS_DIR=" + pluginsDir,
+	}
+	t.Run("offer and uninstall", func(t *testing.T) {
 		conn, err := pgx.Connect(t.Context(), databaseURL)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer conn.Close(context.Background())
-		if _, err := conn.Exec(t.Context(), `INSERT INTO plugin_offers (plugin_name, audience, revision) VALUES ('example', 'all', 1)`); err != nil {
-			t.Fatal(err)
+		for revision, audience := range []string{"all", "none"} {
+			offer := exec.Command(binary, "plugins", "offer", "example", "--"+audience)
+			offer.Env = commandEnv
+			if out, err := offer.CombinedOutput(); err != nil || !strings.Contains(string(out), "Offer of plugin example saved") {
+				t.Fatalf("offer --%s: %v\n%s", audience, err, out)
+			}
+			var stored string
+			var storedRevision int
+			if err := conn.QueryRow(t.Context(), `SELECT audience, revision FROM plugin_offers WHERE plugin_name = 'example'`).Scan(&stored, &storedRevision); err != nil || stored != audience || storedRevision != revision+1 {
+				t.Fatalf("offer after --%s = %s %d, %v", audience, stored, storedRevision, err)
+			}
+		}
+		unknown := exec.Command(binary, "plugins", "offer", "missing", "--all")
+		unknown.Env = commandEnv
+		if out, err := unknown.CombinedOutput(); err == nil {
+			t.Fatalf("offer of an unknown plugin succeeded:\n%s", out)
 		}
 		uninstall := exec.Command(binary, "plugins", "uninstall", "example")
-		uninstall.Env = []string{
-			"PATH=" + os.Getenv("PATH"),
-			"CONSOLE_ENVIRONMENT=development",
-			"CONSOLE_DATABASE_URL=" + databaseURL,
-			"CONSOLE_DATABASE_MIGRATION_URL=" + databaseURL,
-			"CONSOLE_PROVISIONING_DATABASE_URL=" + databaseURL,
-			"CONSOLE_WEBHOOK_DATABASE_URL=" + databaseURL,
-			"CONSOLE_PLUGINS_DIR=" + pluginsDir,
-		}
+		uninstall.Env = commandEnv
 		if out, err := uninstall.CombinedOutput(); err != nil || !strings.Contains(string(out), "Plugin example uninstalled") {
 			t.Fatalf("uninstall: %v\n%s", err, out)
 		}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/beewii/console/internal/adapter/driven/persistence"
 	"github.com/beewii/console/internal/config"
+	pluginsdomain "github.com/beewii/console/internal/core/plugins/domain"
 	tenantservice "github.com/beewii/console/internal/core/tenancy/service"
 )
 
@@ -39,6 +40,9 @@ type Options struct {
 	// UninstallPlugin runs a plugin's OnUninstall and deletes its data: the
 	// plugin name follows the logger.
 	UninstallPlugin func(context.Context, config.Config, *slog.Logger, string) error
+	// OfferPlugin replaces the offer of a tenant plugin, from its current
+	// revision.
+	OfferPlugin func(context.Context, config.Config, *slog.Logger, pluginsdomain.Offer) error
 }
 
 func New(options Options) *cobra.Command {
@@ -82,6 +86,9 @@ func New(options Options) *cobra.Command {
 	}
 	if options.UninstallPlugin == nil {
 		options.UninstallPlugin = uninstallPlugin
+	}
+	if options.OfferPlugin == nil {
+		options.OfferPlugin = offerPlugin
 	}
 	options.Serve = wrapWithAutoMigrate(options.Migrate, options.Serve)
 	options.Worker = wrapWithAutoMigrate(options.Migrate, options.Worker)

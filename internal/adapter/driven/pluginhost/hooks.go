@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -93,42 +94,87 @@ func hookFailure(err error) error {
 	return err
 }
 
-// Uninstall starts the plugin name of options.Dir alone, with
-// pluginsdk.LifecycleEnv set to pluginsdk.LifecycleUninstall and its own
-// variables only, calls OnUninstall under the start timeout and stops it. It
-// runs the checks of Start on the directory and the file, so a plugin Start
-// would skip is not run either; an unknown plugin is ErrNotFound. Its Host
-// service serves options.Settings, and options.Grants is not seeded.
-func Uninstall(ctx context.Context, options Options, name string) error {
+// Lone is one plugin started alone, outside the set of a Manager, for the
+// commands that run a single hook of a single plugin. Close kills it.
+type Lone struct {
+	plugin  Plugin
+	entry   *entry
+	timeout time.Duration
+}
+
+// StartAlone starts the plugin name of options.Dir alone, with
+// pluginsdk.LifecycleEnv set to lifecycle and its own variables only. It runs
+// the checks of Start on the directory and the file, so a plugin Start would
+// skip is not run either; an unknown plugin is ErrNotFound. Its Host service
+// serves options.Settings and options.Activations, and options.Grants is not
+// seeded.
+func StartAlone(ctx context.Context, options Options, name, lifecycle string) (*Lone, error) {
 	options.Grants = nil
 	m := New(options)
-	m.lifecycle = pluginsdk.LifecycleUninstall
+	m.lifecycle = lifecycle
 	root, err := resolveChecked(options.Dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("plugin %s: %w", name, ErrNotFound)
+		return nil, fmt.Errorf("plugin %s: %w", name, ErrNotFound)
 	}
 	if err == nil {
 		err = checkDirectory(root)
 	}
 	if err != nil {
-		return fmt.Errorf("plugins directory: %w", err)
+		return nil, fmt.Errorf("plugins directory: %w", err)
 	}
 	found, err := inspect(root, name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("plugin %s: %w", name, ErrNotFound)
+		return nil, fmt.Errorf("plugin %s: %w", name, ErrNotFound)
 	}
 	if err != nil {
-		return fmt.Errorf("plugin %s: %w", name, err)
+		return nil, fmt.Errorf("plugin %s: %w", name, err)
 	}
 	loaded, err := m.launch(ctx, found)
 	if err != nil {
-		return fmt.Errorf("plugin %s: %w", name, err)
+		return nil, fmt.Errorf("plugin %s: %w", name, err)
 	}
-	defer loaded.client.Kill()
-	ctx, cancel := context.WithTimeout(ctx, options.StartTimeout)
-	defer cancel()
-	return callHook(ctx, loaded.rpc, func(ctx context.Context, client pluginv1.PluginClient) error {
+	plugin, _, _ := loaded.state()
+	return &Lone{plugin: plugin, entry: loaded, timeout: options.StartTimeout}, nil
+}
+
+// Plugin describes the plugin as it started.
+func (l *Lone) Plugin() Plugin { return l.plugin }
+
+// OnDisable tells a tenant plugin that it is off for tenantID.
+func (l *Lone) OnDisable(ctx context.Context, tenantID string) error {
+	if !isTenantPlugin(l.plugin) {
+		return fmt.Errorf("plugin %s: %w", l.plugin.Name, ErrNotFound)
+	}
+	return l.call(ctx, func(ctx context.Context, client pluginv1.PluginClient) error {
+		_, err := client.OnDisable(ctx, &pluginv1.OnDisableRequest{TenantId: tenantID})
+		return err
+	})
+}
+
+// OnUninstall tells the plugin that the operator uninstalls it.
+func (l *Lone) OnUninstall(ctx context.Context) error {
+	return l.call(ctx, func(ctx context.Context, client pluginv1.PluginClient) error {
 		_, err := client.OnUninstall(ctx, &pluginv1.OnUninstallRequest{})
 		return err
 	})
+}
+
+func (l *Lone) call(ctx context.Context, call func(context.Context, pluginv1.PluginClient) error) error {
+	ctx, cancel := context.WithTimeout(ctx, l.timeout)
+	defer cancel()
+	return callHook(ctx, l.entry.rpcClient(), call)
+}
+
+// Close stops the plugin.
+func (l *Lone) Close() { l.entry.client.Kill() }
+
+// Uninstall starts the plugin name alone with pluginsdk.LifecycleUninstall,
+// calls OnUninstall under the start timeout and stops it.
+func Uninstall(ctx context.Context, options Options, name string) error {
+	lone, err := StartAlone(ctx, options, name, pluginsdk.LifecycleUninstall)
+	if err != nil {
+		return err
+	}
+	defer lone.Close()
+	return lone.OnUninstall(ctx)
 }

@@ -123,14 +123,9 @@ func (s *PluginActivationStore) Enabled(ctx context.Context, tenantID string) ([
 	return plugins, nil
 }
 
-func (s *PluginActivationStore) Enable(ctx context.Context, tenantID, plugin, userID string, prepare func(context.Context) error) (bool, error) {
+func (s *PluginActivationStore) Enable(ctx context.Context, tenantID, plugin, userID string) (bool, error) {
 	var enabled bool
 	err := withTenant(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
-		// The lifecycle lock first: a deletion scheduled meanwhile waits for
-		// this enable, hook included, or this enable sees it.
-		if err := LockLifecycleWrites(ctx, tx); err != nil {
-			return err
-		}
 		if err := checkTenant(ctx, tx, tenantID, true); err != nil {
 			return err
 		}
@@ -150,9 +145,6 @@ func (s *PluginActivationStore) Enable(ctx context.Context, tenantID, plugin, us
 		if _, err := tx.Exec(ctx, `INSERT INTO plugin_activation_events (tenant_id, plugin_name, action, actor_user_id) VALUES ($1, $2, 'enabled', NULLIF($3, '')::uuid)`, tenantID, plugin, userID); err != nil {
 			return err
 		}
-		if err := prepare(ctx); err != nil {
-			return err
-		}
 		enabled = true
 		return nil
 	})
@@ -165,9 +157,6 @@ func (s *PluginActivationStore) Enable(ctx context.Context, tenantID, plugin, us
 func (s *PluginActivationStore) Disable(ctx context.Context, tenantID, plugin, userID string) (bool, error) {
 	var disabled bool
 	err := withTenant(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
-		if err := LockLifecycleWrites(ctx, tx); err != nil {
-			return err
-		}
 		if err := checkTenant(ctx, tx, tenantID, true); err != nil {
 			return err
 		}

@@ -132,3 +132,24 @@ func TestUninstallStartsThePluginAloneForOnUninstall(t *testing.T) {
 		t.Fatal("a path was accepted as a plugin name")
 	}
 }
+
+func TestStartAloneTellsATenantPluginItIsOff(t *testing.T) {
+	dir := buildPlugins(t)
+	buildFixture(t, dir, "hooks-plugin", "./testdata/hooks-plugin")
+	record := filepath.Join(t.TempDir(), "record")
+	options := Options{Dir: dir, Env: map[string]map[string]string{"hooks-plugin": {"RECORD": record}}, StartTimeout: 5 * time.Second, Logger: slog.New(slog.DiscardHandler)}
+	lone, err := StartAlone(t.Context(), options, "hooks-plugin", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lone.Close()
+	if lone.Plugin().Name != "hooks-plugin" {
+		t.Fatalf("plugin = %+v", lone.Plugin())
+	}
+	if err := lone.OnDisable(t.Context(), hookTenant); err != nil {
+		t.Fatal(err)
+	}
+	if got := recorded(t, record); len(got) != 1 || got[0] != "OnDisable "+hookTenant {
+		t.Fatalf("hooks = %q", got)
+	}
+}

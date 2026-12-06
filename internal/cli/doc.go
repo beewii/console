@@ -68,5 +68,9 @@
 // same way, on an application pool of its own, only to notify tenant purges
 // through the noticing lifecycle store; no other worker starts a plugin.
 // plugins uninstall starts the plugin alone through pluginhost.Uninstall and
-// runs the service's Uninstall as the database owner.
+// runs the service's Uninstall as the database owner. plugins offer, for
+// either mode, starts the plugin alone with pluginhost.StartAlone, replaces
+// its offer from the current revision on the application pool, and waits for
+// the withdrawal notices it sends through lonePluginRuntime. serve waits for
+// the withdrawal notices still running before the plugins stop.
 package cli

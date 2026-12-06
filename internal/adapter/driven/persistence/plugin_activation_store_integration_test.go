@@ -53,8 +53,6 @@ func activationEvents(t *testing.T, f platformStoreFixture, tenantID string) []s
 	return events
 }
 
-func noPrepare(context.Context) error { return nil }
-
 func TestPluginOfferRevisions(t *testing.T) {
 	_, store := activationFixture(t)
 	ctx := t.Context()
@@ -85,40 +83,24 @@ func TestPluginOfferRevisions(t *testing.T) {
 	}
 }
 
-func TestPluginActivationCommitsAfterItsHook(t *testing.T) {
+func TestPluginActivationAndItsAudit(t *testing.T) {
 	f, store := activationFixture(t)
 	ctx := t.Context()
 	var tenancyEvents int
 	if err := f.owner.QueryRowContext(ctx, `SELECT count(*) FROM tenancy_events`).Scan(&tenancyEvents); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Enable(ctx, activationTenantA, "example", "", noPrepare); !errors.Is(err, pluginsdomain.ErrNotOffered) {
+	if _, err := store.Enable(ctx, activationTenantA, "example", ""); !errors.Is(err, pluginsdomain.ErrNotOffered) {
 		t.Fatalf("enable a plugin not offered: %v", err)
 	}
 	if _, err := store.ReplaceOffer(ctx, pluginsdomain.Offer{Plugin: "example", Audience: pluginsdomain.AudienceAll}); err != nil {
 		t.Fatal(err)
 	}
-	// A refused hook leaves the plugin off, with no event.
-	refused := errors.New("refused")
-	if _, err := store.Enable(ctx, activationTenantA, "example", "", func(context.Context) error { return refused }); !errors.Is(err, refused) {
-		t.Fatalf("refused hook: %v", err)
-	}
-	if enabled, err := store.Enabled(ctx, activationTenantA); err != nil || len(enabled) != 0 {
-		t.Fatalf("enabled after a refused hook = %v, %v", enabled, err)
-	}
-	// While the hook runs, any other reader sees the plugin off.
-	enabled, err := store.Enable(ctx, activationTenantA, "example", "", func(context.Context) error {
-		during, err := store.Enabled(ctx, activationTenantA)
-		if err != nil || len(during) != 0 {
-			t.Errorf("enabled during the hook = %v, %v", during, err)
-		}
-		return nil
-	})
-	if err != nil || !enabled {
+	if enabled, err := store.Enable(ctx, activationTenantA, "example", ""); err != nil || !enabled {
 		t.Fatalf("enable = %v, %v", enabled, err)
 	}
-	// A repeated enable changes nothing and calls no hook.
-	if enabled, err := store.Enable(ctx, activationTenantA, "example", "", func(context.Context) error { return errors.New("hook called again") }); err != nil || enabled {
+	// A repeated enable changes nothing.
+	if enabled, err := store.Enable(ctx, activationTenantA, "example", ""); err != nil || enabled {
 		t.Fatalf("repeated enable = %v, %v", enabled, err)
 	}
 	if got, err := store.Enabled(ctx, activationTenantA); err != nil || !slices.Equal(got, []string{"example"}) {
@@ -140,7 +122,7 @@ func TestPluginActivationCommitsAfterItsHook(t *testing.T) {
 	if err := f.owner.QueryRowContext(ctx, `SELECT count(*) FROM tenancy_events`).Scan(&after); err != nil || after != tenancyEvents {
 		t.Fatalf("tenancy_events grew from %d to %d: %v", tenancyEvents, after, err)
 	}
-	if _, err := store.Enable(ctx, "93000000-0000-0000-0000-0000000000ff", "example", "", noPrepare); !errors.Is(err, pluginsdomain.ErrNotFound) {
+	if _, err := store.Enable(ctx, "93000000-0000-0000-0000-0000000000ff", "example", ""); !errors.Is(err, pluginsdomain.ErrNotFound) {
 		t.Fatalf("enable for an unknown tenant: %v", err)
 	}
 }
@@ -181,17 +163,23 @@ func testWithdrawalWaitsForAnEnable(t *testing.T, f platformStoreFixture, store 
 	if _, err := store.ReplaceOffer(ctx, pluginsdomain.Offer{Plugin: "example", Audience: pluginsdomain.AudienceAll}); err != nil {
 		t.Fatal(err)
 	}
-	inHook, release := make(chan struct{}), make(chan struct{})
+	// An uncommitted row of the same pair stalls the enable at its insert,
+	// once it holds the offer.
+	owner := journalPool(t, f, "console")
+	blocker, err := owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = blocker.Rollback(ctx) }()
+	if _, err := blocker.Exec(ctx, `INSERT INTO plugin_activations (tenant_id, plugin_name) VALUES ($1, 'example')`, activationTenantA); err != nil {
+		t.Fatal(err)
+	}
 	enableDone := make(chan error, 1)
 	go func() {
-		_, err := store.Enable(ctx, activationTenantA, "example", "", func(context.Context) error {
-			close(inHook)
-			<-release
-			return nil
-		})
+		_, err := store.Enable(ctx, activationTenantA, "example", "")
 		enableDone <- err
 	}()
-	<-inHook
+	waitForLockWaiters(t, f, 1)
 	type result struct {
 		revoked []string
 		err     error
@@ -201,12 +189,15 @@ func testWithdrawalWaitsForAnEnable(t *testing.T, f platformStoreFixture, store 
 		revoked, err := store.ReplaceOffer(ctx, pluginsdomain.Offer{Plugin: "example", Audience: pluginsdomain.AudienceListed, Tenants: []string{activationTenantB}, Revision: 1})
 		withdrawn <- result{revoked, err}
 	}()
+	waitForLockWaiters(t, f, 2)
 	select {
 	case got := <-withdrawn:
 		t.Fatalf("the withdrawal did not wait for the enable: %+v", got)
-	case <-time.After(300 * time.Millisecond):
+	default:
 	}
-	close(release)
+	if err := blocker.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if err := <-enableDone; err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +212,7 @@ func testWithdrawalWaitsForAnEnable(t *testing.T, f platformStoreFixture, store 
 		t.Fatalf("events = %q", events)
 	}
 	// An enable started after the withdrawal is refused.
-	if _, err := store.Enable(ctx, activationTenantA, "example", "", noPrepare); !errors.Is(err, pluginsdomain.ErrNotOffered) {
+	if _, err := store.Enable(ctx, activationTenantA, "example", ""); !errors.Is(err, pluginsdomain.ErrNotOffered) {
 		t.Fatalf("enable after the withdrawal: %v", err)
 	}
 }
@@ -238,7 +229,7 @@ func TestPluginActivationOfATenantPendingDeletionAndItsPurge(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, plugin := range []string{"example", "other"} {
-		if _, err := store.Enable(ctx, activationTenantB, plugin, "", noPrepare); err != nil {
+		if _, err := store.Enable(ctx, activationTenantB, plugin, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -251,7 +242,7 @@ func TestPluginActivationOfATenantPendingDeletionAndItsPurge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Enable(ctx, activationTenantB, "other", "", noPrepare); !errors.Is(err, pluginsdomain.ErrDeleted) {
+	if _, err := store.Enable(ctx, activationTenantB, "other", ""); !errors.Is(err, pluginsdomain.ErrDeleted) {
 		t.Fatalf("enable for a tenant pending deletion: %v", err)
 	}
 	if _, err := store.Disable(ctx, activationTenantB, "example", ""); !errors.Is(err, pluginsdomain.ErrDeleted) {
@@ -314,7 +305,7 @@ func TestPurgeNoticeSkipsADeletionCancelledWhileItWaited(t *testing.T) {
 	if _, err := store.ReplaceOffer(ctx, pluginsdomain.Offer{Plugin: "example", Audience: pluginsdomain.AudienceAll}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Enable(ctx, activationTenantB, "example", "", noPrepare); err != nil {
+	if _, err := store.Enable(ctx, activationTenantB, "example", ""); err != nil {
 		t.Fatal(err)
 	}
 	life := NewLifecycleStore(provision)
@@ -351,19 +342,7 @@ func TestPurgeNoticeSkipsADeletionCancelledWhileItWaited(t *testing.T) {
 		purged, err := noticing.purgeNoticedTenant(ctx, activationTenantB)
 		done <- result{purged, err}
 	}()
-	var waiting bool
-	for range 100 {
-		if err := owner.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted)`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if !waiting {
-		t.Fatal("the worker never waited for the lock")
-	}
+	waitForLockWaiters(t, f, 1)
 	if _, err := cancel.Exec(ctx, `UPDATE resource_deletions SET confirmed_at = NULL, export_sha256 = NULL WHERE tenant_id = $1 AND resource_id = $1`, activationTenantB); err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +368,7 @@ func TestForgetPluginRemovesWhatTheHostKeeps(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, tenant := range []string{activationTenantA, activationTenantB} {
-			if _, err := store.Enable(ctx, tenant, plugin, "", noPrepare); err != nil {
+			if _, err := store.Enable(ctx, tenant, plugin, ""); err != nil {
 				t.Fatal(err)
 			}
 			if err := settings.SaveConfig(ctx, tenant, plugin, `{"kept": true}`); err != nil {

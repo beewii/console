@@ -91,10 +91,11 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 		return fmt.Errorf("configure authentication service: %w", err)
 	}
 	tenancy := tenantservice.New(persistence.NewTenancyStore(publicPool))
+	platformRoles := newPlatformAccess()
 	var platform *platformservice.Service
 	var directory *appsyncservice.Directory
 	if cfg.LocalAdministration() {
-		platform = platformservice.New(persistence.NewPlatformStore(publicPool), baseURL.Hostname())
+		platform = platformservice.New(persistence.NewPlatformStore(publicPool), platformRoles, baseURL.Hostname())
 	}
 	// The launcher on tenant hosts needs the directory in every mode; only the
 	// platform pages that list applications need local administration.
@@ -138,7 +139,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 		defer plugins.Shutdown()
 		pluginPages.manager = plugins
 	}
-	handlerOptions := httpadapter.Options{Locales: locales, DefaultLocale: cfg.DefaultLocale, Ownership: cfg.Ownership(), Logger: logger, Readiness: publicPool, Auth: auth, Tenancy: tenancy, Teams: tenantservice.NewTeams(persistence.NewTeamStore(publicPool)), Platform: platform, PlatformAccess: newPlatformAccess(), Plugins: pluginPages.host(), PluginGrants: pluginGrants, BaseURL: cfg.BaseURL, PrivacyNoticeURL: cfg.PrivacyNoticeURL, SourceURL: cfg.SourceURL, DeletionRetention: cfg.DeletionRetention, FormActionOrigins: auth.FormActionOrigins(), SessionTTL: cfg.SessionTTL, AuthRequestTTL: cfg.AuthRequestTTL, AuthHandoffTTL: cfg.AuthHandoffTTL, AuthRateLimitPerClient: cfg.AuthRateLimitPerClient, AuthRateLimitGlobal: cfg.AuthRateLimitGlobal, TrustedProxies: trustedProxies, TenantCacheTTL: cfg.TenantCacheTTL, Development: cfg.Environment == config.Development}
+	handlerOptions := httpadapter.Options{Locales: locales, DefaultLocale: cfg.DefaultLocale, Ownership: cfg.Ownership(), Logger: logger, Readiness: publicPool, Auth: auth, Tenancy: tenancy, Teams: tenantservice.NewTeams(persistence.NewTeamStore(publicPool)), Platform: platform, PlatformAccess: platformRoles, Plugins: pluginPages.host(), PluginGrants: pluginGrants, BaseURL: cfg.BaseURL, PrivacyNoticeURL: cfg.PrivacyNoticeURL, SourceURL: cfg.SourceURL, DeletionRetention: cfg.DeletionRetention, FormActionOrigins: auth.FormActionOrigins(), SessionTTL: cfg.SessionTTL, AuthRequestTTL: cfg.AuthRequestTTL, AuthHandoffTTL: cfg.AuthHandoffTTL, AuthRateLimitPerClient: cfg.AuthRateLimitPerClient, AuthRateLimitGlobal: cfg.AuthRateLimitGlobal, TrustedProxies: trustedProxies, TenantCacheTTL: cfg.TenantCacheTTL, Development: cfg.Environment == config.Development}
 	handlerOptions.Standalone, handlerOptions.PlatformPlugins = consoleModes(cfg)
 	// A typed nil *Directory would make the interface non-nil.
 	if directory != nil {

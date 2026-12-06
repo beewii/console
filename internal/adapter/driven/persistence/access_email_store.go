@@ -65,8 +65,8 @@ func (s *AccessEmailStore) Claim(ctx context.Context, now time.Time, lease time.
 		UPDATE access_email_outbox q
 		SET status='processing', attempts=q.attempts+1, lease_expires_at=$2, updated_at=$1
 		FROM candidate WHERE q.id=candidate.id
-		RETURNING q.id, q.message_type, q.tenant_id, q.user_id, q.attempts, q.created_at`, now, now.Add(lease), maxAttempts).
-		Scan(&message.ID, &message.Type, &message.TenantID, &message.UserID, &message.Attempt, &message.CreatedAt)
+		RETURNING q.id, q.message_type, COALESCE(q.tenant_id::text, ''), COALESCE(q.user_id::text, ''), COALESCE(q.principal_id::text, ''), q.attempts, q.created_at`, now, now.Add(lease), maxAttempts).
+		Scan(&message.ID, &message.Type, &message.TenantID, &message.UserID, &message.PrincipalID, &message.Attempt, &message.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if err := tx.Commit(ctx); err != nil {
 			return domain.Message{}, fmt.Errorf("commit exhausted outbox leases: %w", err)
@@ -79,14 +79,24 @@ func (s *AccessEmailStore) Claim(ctx context.Context, now time.Time, lease time.
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Message{}, fmt.Errorf("commit outbox claim: %w", err)
 	}
-	err = withTenantReadOnly(ctx, s.pool, message.TenantID, func(tx pgx.Tx) error {
-		// A notice is for current owners, so one who left since it was queued gets
-		// nothing. An access email goes wherever the address now points.
-		return tx.QueryRow(ctx, `
-			SELECT u.email, t.name FROM users u JOIN tenants t ON t.id=u.tenant_id
-			WHERE u.tenant_id=$1 AND u.id=$2 AND ($3 <> $4 OR (u.tenant_role='owner' AND u.disabled_at IS NULL AND u.deleted_at IS NULL))`,
-			message.TenantID, message.UserID, message.Type, domain.NoticeType).Scan(&message.Recipient, &message.TenantName)
-	})
+	if message.Type == domain.PlatformAccessType {
+		// Principals are global, outside tenant row security. The notice is for a
+		// principal the team still grants: one revoked since it was queued gets
+		// nothing.
+		err = s.pool.QueryRow(ctx, `
+			SELECT p.email FROM principals p
+			WHERE p.id=$1 AND EXISTS (SELECT 1 FROM platform_role_assignments a WHERE a.principal_id=p.id AND a.source='console')`,
+			message.PrincipalID).Scan(&message.Recipient)
+	} else {
+		err = withTenantReadOnly(ctx, s.pool, message.TenantID, func(tx pgx.Tx) error {
+			// A notice is for current owners, so one who left since it was queued gets
+			// nothing. An access email goes wherever the address now points.
+			return tx.QueryRow(ctx, `
+				SELECT u.email, t.name FROM users u JOIN tenants t ON t.id=u.tenant_id
+				WHERE u.tenant_id=$1 AND u.id=$2 AND ($3 <> $4 OR (u.tenant_role='owner' AND u.disabled_at IS NULL AND u.deleted_at IS NULL))`,
+				message.TenantID, message.UserID, message.Type, domain.NoticeType).Scan(&message.Recipient, &message.TenantName)
+		})
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		_ = s.Retry(ctx, message.ID, "account_missing", now, true)
 		return domain.Message{}, domain.ErrNotFound

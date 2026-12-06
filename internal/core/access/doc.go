@@ -6,6 +6,11 @@
 // role grants nothing, and a key the catalog does not declare is dropped,
 // together with everything it would imply.
 //
+// Assignable is the escalation guard: an actor may assign, change or revoke
+// a role only when every permission the role resolves to, implications
+// included, is one the actor holds. A role outside the catalog is never
+// assignable, so nobody grants more than they hold.
+//
 // No other core context imports this package. Each context owns its
 // vocabulary, and an adapter converts it into a Catalog, so the platform
 // scope today, and a tenant scope later, share one resolution without

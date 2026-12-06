@@ -37,6 +37,32 @@ func (s PermissionSet) Keys() []string {
 	return keys
 }
 
+// Assignable returns the roles of the catalog, in its order, that an actor
+// holding the keys held may assign, change or revoke: every key a role
+// resolves to, implications included, is in held. held is taken as given, so
+// a caller passes an actor's permissions already closed over the catalog. A
+// role outside the catalog is never assignable.
+func Assignable(catalog Catalog, held []string) []string {
+	holds := make(map[string]struct{}, len(held))
+	for _, key := range held {
+		holds[key] = struct{}{}
+	}
+	var roles []string
+	for _, role := range catalog.Roles {
+		within := true
+		for _, key := range Resolve(catalog, []string{role.Name}).Keys() {
+			if _, ok := holds[key]; !ok {
+				within = false
+				break
+			}
+		}
+		if within {
+			roles = append(roles, role.Name)
+		}
+	}
+	return roles
+}
+
 // Resolve returns the permissions granted by the named roles, closed over the
 // catalog's implications. An unknown role grants nothing, and a key the
 // catalog does not declare is dropped before its implications are followed,

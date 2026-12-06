@@ -1,0 +1,461 @@
+//go:build integration
+
+package persistence
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	accessmaildomain "github.com/beewii/console/internal/core/accessmail/domain"
+	authdomain "github.com/beewii/console/internal/core/auth/domain"
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
+)
+
+var bothRoles = []string{platformdomain.RoleAdmin, platformdomain.RoleOperator}
+
+func platformTeamActor(f platformStoreFixture) platformdomain.Actor {
+	return platformdomain.Actor{PrincipalID: f.actor.ID, Permissions: platformdomain.Permissions()}
+}
+
+func principalByEmail(t *testing.T, f platformStoreFixture, email string) string {
+	t.Helper()
+	var id string
+	if err := f.owner.QueryRow(`SELECT id FROM principals WHERE email = $1`, email).Scan(&id); err != nil {
+		t.Fatalf("principal %s: %v", email, err)
+	}
+	return id
+}
+
+// platformNotice returns the status and attempts of a principal's platform
+// access notice, and how many rows it has.
+func platformNotice(t *testing.T, f platformStoreFixture, principalID string) (status string, attempts, rows int) {
+	t.Helper()
+	if err := f.owner.QueryRow(`SELECT count(*), COALESCE(max(status), ''), COALESCE(max(attempts), 0) FROM access_email_outbox WHERE message_type = 'platform_access.send.v1' AND principal_id = $1`, principalID).Scan(&rows, &status, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	return status, attempts, rows
+}
+
+func TestAddMemberCommitsGrantAuditAndNoticeTogether(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	actor := platformTeamActor(f)
+	if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	member := principalByEmail(t, f, "new@example.com")
+	if got := grantsOf(t, f, member); len(got) != 1 || got["console"] != platformdomain.RoleOperator {
+		t.Fatalf("grants=%v", got)
+	}
+	var grantedBy string
+	if err := f.owner.QueryRow(`SELECT granted_by FROM platform_role_assignments WHERE principal_id = $1`, member).Scan(&grantedBy); err != nil || grantedBy != f.actor.ID {
+		t.Fatalf("granted_by=%q err=%v", grantedBy, err)
+	}
+	if memberEvents(t, f, member, platformdomain.ActionMemberGranted) != 1 {
+		t.Fatal("the grant is not audited once")
+	}
+	var leaked int
+	if err := f.owner.QueryRow(`SELECT count(*) FROM platform_events WHERE subject_type = 'platform_member' AND (subject_id LIKE '%@%' OR action LIKE '%@%')`).Scan(&leaked); err != nil || leaked != 0 {
+		t.Fatalf("an address reached the audit: %d %v", leaked, err)
+	}
+	if status, _, rows := platformNotice(t, f, member); rows != 1 || status != "pending" {
+		t.Fatalf("notice status=%q rows=%d", status, rows)
+	}
+	if legacyRole(t, f, member) != "" {
+		t.Fatal("an operator was copied as an administrator")
+	}
+
+	// The same grant again changes nothing; another role is a change.
+	if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleAdmin); !errors.Is(err, platformdomain.ErrConflict) {
+		t.Fatalf("another console role: %v", err)
+	}
+	if memberEvents(t, f, member, platformdomain.ActionMemberGranted) != 1 {
+		t.Fatal("a repeated grant was audited")
+	}
+	// A role change queues no notice and keeps the legacy copy in step.
+	if _, err := f.owner.Exec(`UPDATE access_email_outbox SET status = 'sent' WHERE principal_id = $1`, member); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.ChangeMemberRole(ctx, actor, member, platformdomain.RoleAdmin, bothRoles); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _ := platformNotice(t, f, member); status != "sent" {
+		t.Fatalf("a role change queued the notice: %s", status)
+	}
+	if legacyRole(t, f, member) != platformdomain.RoleAdmin || memberEvents(t, f, member, platformdomain.ActionMemberRoleChanged) != 1 {
+		t.Fatal("the role change is not synchronized and audited")
+	}
+
+	// After a revocation, a new first console grant queues the notice again.
+	if err := f.store.RevokeMember(ctx, actor, member, "new@example.com", bothRoles); err != nil {
+		t.Fatal(err)
+	}
+	if got := grantsOf(t, f, member); len(got) != 0 || legacyRole(t, f, member) != "" || memberEvents(t, f, member, platformdomain.ActionMemberRevoked) != 1 {
+		t.Fatalf("revoke left grants=%v", got)
+	}
+	if _, err := f.owner.Exec(`UPDATE access_email_outbox SET attempts = 3 WHERE principal_id = $1`, member); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	if status, attempts, rows := platformNotice(t, f, member); rows != 1 || status != "pending" || attempts != 0 {
+		t.Fatalf("re-grant notice status=%q attempts=%d rows=%d", status, attempts, rows)
+	}
+	// A notice still on its way is left alone.
+	if _, err := f.owner.Exec(`UPDATE access_email_outbox SET status = 'processing', attempts = 1 WHERE principal_id = $1`, member); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.RevokeMember(ctx, actor, member, "new@example.com", bothRoles); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	if status, attempts, _ := platformNotice(t, f, member); status != "processing" || attempts != 1 {
+		t.Fatalf("a delivery under way was reset: %s %d", status, attempts)
+	}
+}
+
+func TestAddMemberRollsBackWhenTheNoticeCannotBeQueued(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	if _, err := f.owner.Exec(`
+		CREATE FUNCTION refuse_platform_notice() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+		CREATE TRIGGER refuse_platform_notice BEFORE INSERT ON access_email_outbox FOR EACH ROW EXECUTE FUNCTION refuse_platform_notice()`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.owner.Exec(`DROP TRIGGER refuse_platform_notice ON access_email_outbox; DROP FUNCTION refuse_platform_notice()`)
+	})
+	if err := f.store.AddMember(ctx, platformTeamActor(f), "rolled-back@example.com", platformdomain.RoleOperator); err == nil {
+		t.Fatal("the grant committed without its notice")
+	}
+	var principals, events int
+	if err := f.owner.QueryRow(`SELECT (SELECT count(*) FROM principals WHERE email = 'rolled-back@example.com'), (SELECT count(*) FROM platform_events WHERE action = 'platform_member.granted')`).Scan(&principals, &events); err != nil {
+		t.Fatal(err)
+	}
+	if principals != 0 || events != 0 {
+		t.Fatalf("a failed add left principals=%d events=%d", principals, events)
+	}
+}
+
+func TestTeamActsGuardSourcesConfirmationAndEscalation(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	actor := platformTeamActor(f)
+	// The actor's own grant comes from the identity provider: read-only.
+	if err := f.store.ChangeMemberRole(ctx, actor, f.actor.ID, platformdomain.RoleOperator, bothRoles); !errors.Is(err, platformdomain.ErrRefused) {
+		t.Fatalf("change an idp grant: %v", err)
+	}
+	if err := f.store.RevokeMember(ctx, actor, f.actor.ID, f.actor.Email, bothRoles); !errors.Is(err, platformdomain.ErrRefused) {
+		t.Fatalf("revoke an idp grant: %v", err)
+	}
+	if err := f.userStore.SyncConfiguredAdmins(ctx, []string{"root@example.com"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	root := principalByEmail(t, f, "root@example.com")
+	if err := f.store.RevokeMember(ctx, actor, root, "root@example.com", bothRoles); !errors.Is(err, platformdomain.ErrRefused) {
+		t.Fatalf("revoke a config grant: %v", err)
+	}
+	if got := grantsOf(t, f, root); got["config"] != platformdomain.RoleAdmin {
+		t.Fatalf("config grant=%v", got)
+	}
+	// A principal without any grant is not a member.
+	if _, err := f.owner.Exec(`INSERT INTO principals (email) VALUES ('nobody@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{principalByEmail(t, f, "nobody@example.com"), "00000000-0000-0000-0000-000000000999"} {
+		if err := f.store.ChangeMemberRole(ctx, actor, id, platformdomain.RoleOperator, bothRoles); !errors.Is(err, platformdomain.ErrNotFound) {
+			t.Fatalf("change %s: %v", id, err)
+		}
+	}
+
+	if err := f.store.AddMember(ctx, actor, "admin2@example.com", platformdomain.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	admin2 := principalByEmail(t, f, "admin2@example.com")
+	var validation *platformdomain.ValidationError
+	if err := f.store.RevokeMember(ctx, actor, admin2, "someone-else@example.com", bothRoles); !errors.As(err, &validation) || validation.Field != "confirm" {
+		t.Fatalf("wrong confirmation: %v", err)
+	}
+	// An actor who may touch operators only cannot change or revoke an admin.
+	operatorOnly := []string{platformdomain.RoleOperator}
+	if err := f.store.ChangeMemberRole(ctx, actor, admin2, platformdomain.RoleOperator, operatorOnly); !errors.Is(err, platformdomain.ErrForbidden) {
+		t.Fatalf("change beyond the actor: %v", err)
+	}
+	if err := f.store.RevokeMember(ctx, actor, admin2, "admin2@example.com", operatorOnly); !errors.Is(err, platformdomain.ErrForbidden) {
+		t.Fatalf("revoke beyond the actor: %v", err)
+	}
+	if got := grantsOf(t, f, admin2); got["console"] != platformdomain.RoleAdmin || memberEvents(t, f, admin2, platformdomain.ActionMemberRevoked) != 0 {
+		t.Fatalf("a refused act changed grants=%v", got)
+	}
+	// An admin grant on another source keeps the instance administered.
+	if err := f.store.RevokeMember(ctx, actor, admin2, "admin2@example.com", bothRoles); err != nil {
+		t.Fatalf("revoke with other admins left: %v", err)
+	}
+}
+
+func TestLastAdminSurvivesConcurrentTeamActs(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	actor := platformTeamActor(f)
+	for _, email := range []string{"a@example.com", "b@example.com"} {
+		if err := f.store.AddMember(ctx, actor, email, platformdomain.RoleAdmin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Only the two console admins remain.
+	if _, err := f.owner.Exec(`DELETE FROM platform_role_assignments WHERE principal_id = $1`, f.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	a, b := principalByEmail(t, f, "a@example.com"), principalByEmail(t, f, "b@example.com")
+	hold, err := f.owner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hold.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('platform-team', 0))`); err != nil {
+		t.Fatal(err)
+	}
+	results := make([]error, 2)
+	var wg sync.WaitGroup
+	for i, target := range []struct{ id, email string }{{a, "a@example.com"}, {b, "b@example.com"}} {
+		wg.Go(func() { results[i] = f.store.RevokeMember(ctx, actor, target.id, target.email, bothRoles) })
+	}
+	// Both acts wait on the team lock, each having read nothing yet.
+	time.Sleep(200 * time.Millisecond)
+	if err := hold.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	committed, refused := 0, 0
+	for _, err := range results {
+		switch {
+		case err == nil:
+			committed++
+		case errors.Is(err, platformdomain.ErrLastAdmin):
+			refused++
+		default:
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if committed != 1 || refused != 1 {
+		t.Fatalf("results=%v", results)
+	}
+	var admins int
+	if err := f.owner.QueryRow(`SELECT count(*) FROM platform_role_assignments WHERE builtin_role = 'admin:platform'`).Scan(&admins); err != nil || admins != 1 {
+		t.Fatalf("admins=%d err=%v", admins, err)
+	}
+	// Downgrading the last one is refused as well.
+	last, email := a, "a@example.com"
+	if grantsOf(t, f, a)["console"] == "" {
+		last, email = b, "b@example.com"
+	}
+	if err := f.store.ChangeMemberRole(ctx, actor, last, platformdomain.RoleOperator, bothRoles); !errors.Is(err, platformdomain.ErrLastAdmin) {
+		t.Fatalf("downgrade the last admin: %v", err)
+	}
+	if err := f.store.RevokeMember(ctx, actor, last, email, bothRoles); !errors.Is(err, platformdomain.ErrLastAdmin) {
+		t.Fatalf("revoke the last admin: %v", err)
+	}
+}
+
+func TestTeamReadsMembersSourcesAndJournal(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	actor := platformTeamActor(f)
+	if err := f.store.AddMember(ctx, actor, "late@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	members, err := f.store.Team(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byEmail := map[string]platformdomain.Member{}
+	for _, member := range members {
+		byEmail[member.Email] = member
+	}
+	late, admin := byEmail["late@example.com"], byEmail[f.actor.Email]
+	if !late.Pending || len(late.Grants) != 1 || late.Grants[0].Source != platformdomain.SourceConsole || late.Grants[0].GrantedBy != f.actor.Email {
+		t.Fatalf("late=%+v", late)
+	}
+	if admin.Pending || len(admin.Grants) != 1 || admin.Grants[0].Source != platformdomain.SourceIdP || admin.Grants[0].GrantedBy != "" {
+		t.Fatalf("admin=%+v", admin)
+	}
+	// An unverified address does not reach the grant; a verified one does.
+	unverified := memberClaims("late", "late@example.com")
+	unverified.EmailVerified = false
+	if _, _, err := f.userStore.ResolvePrincipal(ctx, unverified, authdomain.PlatformSources{}, true, time.Now()); err == nil {
+		t.Fatal("an unverified address took the console grant")
+	}
+	resolved, _, err := f.userStore.ResolvePrincipal(ctx, memberClaims("late", "late@example.com"), authdomain.PlatformSources{}, true, time.Now())
+	if err != nil || resolved.ID != late.PrincipalID || len(resolved.PlatformRoles) != 1 || resolved.PlatformRoles[0] != platformdomain.RoleOperator {
+		t.Fatalf("verified sign-in: %+v %v", resolved, err)
+	}
+	if members, err = f.store.Team(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, member := range members {
+		if member.Email == "late@example.com" && member.Pending {
+			t.Fatal("a member who signed in is still pending")
+		}
+	}
+
+	// The journal reads 100 membership records among other events, newest
+	// first, with current addresses.
+	if _, err := f.owner.Exec(`
+		INSERT INTO platform_events (actor_principal_id, action, subject_type, subject_id, occurred_at)
+		SELECT $1, CASE WHEN n % 2 = 0 THEN 'platform_member.role_changed' ELSE 'tenant.record_updated' END,
+			CASE WHEN n % 2 = 0 THEN 'platform_member' ELSE 'tenant' END,
+			CASE WHEN n % 2 = 0 THEN $2 ELSE gen_random_uuid()::text END, now() - n * interval '1 minute'
+		FROM generate_series(1, 240) n`, f.actor.ID, late.PrincipalID); err != nil {
+		t.Fatal(err)
+	}
+	events, err := f.store.TeamEvents(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 100 || events[0].Action != platformdomain.ActionMemberGranted {
+		t.Fatalf("events=%d first=%+v", len(events), events[0])
+	}
+	for _, event := range events {
+		if !strings.HasPrefix(event.Action, "platform_member.") {
+			t.Fatalf("journal holds %s", event.Action)
+		}
+	}
+	if events[1].Actor != f.actor.Email || events[1].Subject != "late@example.com" {
+		t.Fatalf("event=%+v", events[1])
+	}
+}
+
+func TestClaimDeliversEveryMessageShape(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	actor := platformTeamActor(f)
+	tenant, err := f.store.CreateTenant(ctx, actor, platformdomain.CreateTenant{Slug: "claims", Name: "Claims", Domain: "claims.localhost", OwnerEmail: "owner@claims.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(`INSERT INTO access_email_outbox (message_type, tenant_id, user_id) SELECT 'tenant_notice.send.v1', tenant_id, user_id FROM access_email_outbox WHERE tenant_id = $1`, tenant.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AddMember(ctx, actor, "staff@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	staff := principalByEmail(t, f, "staff@example.com")
+	// A member who also holds an identity provider grant loses the console one
+	// before the worker comes: the notice is not delivered.
+	gone, _, err := f.userStore.ResolvePrincipal(ctx, memberClaims("gone", "gone@example.com"), authdomain.PlatformSources{IdP: platformdomain.RoleOperator}, true, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AddMember(ctx, actor, "gone@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.RevokeMember(ctx, actor, gone.ID, "gone@example.com", bothRoles); err != nil {
+		t.Fatal(err)
+	}
+
+	appPool, err := Open(ctx, roleDatabaseURL(t, f.databaseURL, "console_app", "console_app"), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(appPool.Close)
+	mail := NewAccessEmailStore(appPool)
+	claimed := map[string]accessmaildomain.Message{}
+	for range 10 {
+		message, err := mail.Claim(ctx, time.Now(), time.Minute, 5)
+		if errors.Is(err, accessmaildomain.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		claimed[message.Type] = message
+		if err := mail.Complete(ctx, message.ID, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(claimed) != 3 {
+		t.Fatalf("claimed %d shapes: %+v", len(claimed), claimed)
+	}
+	platform := claimed[accessmaildomain.PlatformAccessType]
+	if platform.Recipient != "staff@example.com" || platform.PrincipalID != staff || platform.TenantID != "" || platform.UserID != "" || platform.TenantName != "" {
+		t.Fatalf("platform message=%+v", platform)
+	}
+	for _, messageType := range []string{accessmaildomain.MessageType, accessmaildomain.NoticeType} {
+		message := claimed[messageType]
+		if message.Recipient != "owner@claims.test" || message.TenantID != tenant.ID || message.UserID == "" || message.PrincipalID != "" || message.TenantName != "Claims" {
+			t.Fatalf("%s message=%+v", messageType, message)
+		}
+	}
+	var status, code string
+	if err := f.owner.QueryRow(`SELECT status, last_error_code FROM access_email_outbox WHERE principal_id = $1`, gone.ID).Scan(&status, &code); err != nil || status != "failed" || code != "account_missing" {
+		t.Fatalf("revoked notice status=%q code=%q err=%v", status, code, err)
+	}
+	if _, err := mail.Claim(ctx, time.Now().Add(time.Hour), time.Minute, 5); !errors.Is(err, accessmaildomain.ErrNotFound) {
+		t.Fatalf("a finished notice came back: %v", err)
+	}
+}
+
+// Migration 000032 adds the principal shape, refuses mixed shapes, and its
+// down migration drops platform notices only.
+func TestPlatformAccessNoticeMigration(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := context.Background()
+	tenant, err := f.store.CreateTenant(ctx, platformTeamActor(f), platformdomain.CreateTenant{Slug: "shapes", Name: "Shapes", Domain: "shapes.localhost", OwnerEmail: "owner@shapes.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var userID string
+	if err := f.owner.QueryRow(`SELECT user_id FROM access_email_outbox WHERE tenant_id = $1`, tenant.ID).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		`INSERT INTO access_email_outbox (message_type, principal_id) VALUES ('platform_access.send.v1', '` + f.actor.ID + `')`,
+		`INSERT INTO access_email_outbox (message_type, tenant_id, user_id) VALUES ('tenant_notice.send.v1', '` + tenant.ID + `', '` + userID + `')`,
+	} {
+		if _, err := f.owner.Exec(statement); err != nil {
+			t.Fatalf("refused %s: %v", statement, err)
+		}
+	}
+	for _, statement := range []string{
+		`INSERT INTO access_email_outbox (message_type, principal_id) VALUES ('platform_access.send.v1', '` + f.actor.ID + `')`,
+		`INSERT INTO access_email_outbox (message_type, tenant_id, user_id, principal_id) VALUES ('platform_access.send.v1', '` + tenant.ID + `', '` + userID + `', '` + f.actor.ID + `')`,
+		`INSERT INTO access_email_outbox (message_type, principal_id) VALUES ('access_email.send.v1', '` + f.actor.ID + `')`,
+		`INSERT INTO access_email_outbox (message_type, tenant_id, principal_id) VALUES ('tenant_notice.send.v1', '` + tenant.ID + `', '` + f.actor.ID + `')`,
+		`INSERT INTO access_email_outbox (message_type) VALUES ('platform_access.send.v1')`,
+		`INSERT INTO access_email_outbox (message_type, principal_id) VALUES ('platform_notice.send.v2', '` + f.actor.ID + `')`,
+	} {
+		if _, err := f.owner.Exec(statement); err == nil {
+			t.Fatalf("accepted %s", statement)
+		}
+	}
+	engine, _, err := newMigrationEngine(ctx, f.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = engine.Close() })
+	if err := migrateTestTo(engine, 31); err != nil {
+		t.Fatal(err)
+	}
+	var tenantRows, column int
+	if err := f.owner.QueryRow(`SELECT (SELECT count(*) FROM access_email_outbox WHERE tenant_id = $1), (SELECT count(*) FROM information_schema.columns WHERE table_name = 'access_email_outbox' AND column_name = 'principal_id')`, tenant.ID).Scan(&tenantRows, &column); err != nil {
+		t.Fatal(err)
+	}
+	if tenantRows != 2 || column != 0 {
+		t.Fatalf("down: tenant rows=%d principal column=%d", tenantRows, column)
+	}
+	if err := engine.Steps(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AddMember(ctx, platformTeamActor(f), "after@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+}

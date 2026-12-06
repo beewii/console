@@ -46,6 +46,40 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+func TestAssignable(t *testing.T) {
+	catalog := Catalog{
+		Scope:        "test",
+		Permissions:  []string{"team.read", "team.manage", "tenants.read", "tenants.edit"},
+		Implications: map[string][]string{"team.manage": {"team.read"}, "tenants.edit": {"tenants.read"}},
+		Roles: []Role{
+			{Name: "admin", Permissions: []string{"team.manage", "tenants.edit"}},
+			{Name: "editor", Permissions: []string{"tenants.edit"}},
+			{Name: "empty", Permissions: []string{"unknown"}},
+		},
+	}
+	tests := []struct {
+		name string
+		held []string
+		want []string
+	}{
+		{name: "the whole catalog assigns every role", held: []string{"team.read", "team.manage", "tenants.read", "tenants.edit"}, want: []string{"admin", "editor", "empty"}},
+		{name: "an implied key must be held", held: []string{"team.manage", "tenants.edit"}, want: []string{"empty"}},
+		{name: "a team manager without the rest cannot assign admin", held: []string{"team.read", "team.manage", "tenants.read"}, want: []string{"empty"}},
+		{name: "a narrower set assigns the narrower role", held: []string{"tenants.read", "tenants.edit"}, want: []string{"editor", "empty"}},
+		{name: "nothing held", held: nil, want: []string{"empty"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := Assignable(catalog, test.held); !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("Assignable(%v) = %v, want %v", test.held, got, test.want)
+			}
+		})
+	}
+	if got := Assignable(Catalog{}, []string{"team.manage"}); got != nil {
+		t.Fatalf("an empty catalog assigns %v", got)
+	}
+}
+
 func TestPermissionSetHas(t *testing.T) {
 	set := Resolve(Catalog{Permissions: []string{"a.read"}, Roles: []Role{{Name: "r", Permissions: []string{"a.read"}}}}, []string{"r"})
 	if !set.Has("a.read") || set.Has("a.write") {

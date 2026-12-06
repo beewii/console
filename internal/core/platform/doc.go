@@ -58,4 +58,12 @@
 // that; ErrRefused means the tenant's current state does not allow the act.
 // The provisioning lifecycle owns deletion and export acknowledgement; platform
 // status changes never reactivate a resource pending deletion.
+// Team and TeamEvents read the platform staff and their access journal under
+// team.read. AddMember, ChangeMemberRole and RevokeMember act on a member's console
+// grant under team.manage, and only for a role driven.Roles reports assignable: a
+// role whose every permission the actor holds. The service refuses any other role
+// before the store, and passes the assignable roles down so the store checks the
+// stored role again. Grants declared in configuration or by the identity provider
+// are read-only (ErrRefused), and the instance keeps one admin:platform of any
+// source (ErrLastAdmin). A revocation needs the member's address typed again.
 package platform

@@ -1,0 +1,136 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/beewii/console/internal/core/platform/domain"
+)
+
+const teamMember = "00000000-0000-0000-0000-000000000402"
+
+// teamCall is what the store received from the last team act.
+type teamCall struct {
+	act, email, principalID, role string
+	assignable                    []string
+}
+
+func (s *platformStore) Team(context.Context) ([]domain.Member, error) { return nil, s.err }
+func (s *platformStore) TeamEvents(_ context.Context, limit int) ([]domain.TeamEvent, error) {
+	s.limit = limit
+	return nil, s.err
+}
+func (s *platformStore) AddMember(_ context.Context, _ domain.Actor, email, role string) error {
+	s.team = teamCall{act: "add", email: email, role: role}
+	return s.err
+}
+func (s *platformStore) ChangeMemberRole(_ context.Context, _ domain.Actor, principalID, role string, assignable []string) error {
+	s.team = teamCall{act: "change", principalID: principalID, role: role, assignable: assignable}
+	return s.err
+}
+func (s *platformStore) RevokeMember(_ context.Context, _ domain.Actor, principalID, email string, assignable []string) error {
+	s.team = teamCall{act: "revoke", principalID: principalID, email: email, assignable: assignable}
+	return s.err
+}
+
+// heldRoles assigns a role when the actor holds every permission listed for
+// it, like the access engine does over the platform catalog.
+type heldRoles map[string][]domain.Permission
+
+func (r heldRoles) AssignableRoles(held []domain.Permission) []string {
+	var roles []string
+	for _, name := range []string{domain.RoleAdmin, domain.RoleOperator} {
+		within := true
+		for _, permission := range r[name] {
+			within = within && slices.Contains(held, permission)
+		}
+		if within {
+			roles = append(roles, name)
+		}
+	}
+	return roles
+}
+
+var builtinHeldRoles = heldRoles{
+	domain.RoleAdmin:    domain.Permissions(),
+	domain.RoleOperator: {domain.PermissionTenantsRead},
+}
+
+func TestTeamActsRefuseEscalationBeforeTheStore(t *testing.T) {
+	ctx := context.Background()
+	limited := domain.Actor{PrincipalID: platformPrincipal, Permissions: []domain.Permission{domain.PermissionTeamRead, domain.PermissionTeamManage, domain.PermissionTenantsRead}}
+	service := New(refusingStore{}, builtinHeldRoles)
+	if got := service.AssignableRoles(limited); !slices.Equal(got, []string{domain.RoleOperator}) {
+		t.Fatalf("assignable=%v", got)
+	}
+	for name, call := range map[string]func() error{
+		"add admin":    func() error { return service.AddMember(ctx, limited, "new@example.test", domain.RoleAdmin) },
+		"change admin": func() error { return service.ChangeMemberRole(ctx, limited, teamMember, domain.RoleAdmin) },
+		"add unknown":  func() error { return service.AddMember(ctx, limited, "new@example.test", "owner:platform") },
+	} {
+		if err := call(); !errors.Is(err, domain.ErrForbidden) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if err := New(refusingStore{}, nil).AddMember(ctx, domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}, "new@example.test", domain.RoleOperator); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("without a role catalog: %v", err)
+	}
+}
+
+func TestTeamActsNormalizeAndPassTheAssignableRoles(t *testing.T) {
+	ctx := context.Background()
+	store := &platformStore{}
+	service := New(store, builtinHeldRoles)
+	admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
+	if err := service.AddMember(ctx, admin, "  New@Example.TEST ", domain.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	if store.team.act != "add" || store.team.email != "new@example.test" || store.team.role != domain.RoleOperator {
+		t.Fatalf("add: %+v", store.team)
+	}
+	if err := service.ChangeMemberRole(ctx, admin, teamMember, domain.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if store.team.act != "change" || store.team.role != domain.RoleAdmin || !slices.Equal(store.team.assignable, []string{domain.RoleAdmin, domain.RoleOperator}) {
+		t.Fatalf("change: %+v", store.team)
+	}
+	if err := service.RevokeMember(ctx, admin, teamMember, " Member@Example.test"); err != nil {
+		t.Fatal(err)
+	}
+	if store.team.act != "revoke" || store.team.email != "member@example.test" || len(store.team.assignable) != 2 {
+		t.Fatalf("revoke: %+v", store.team)
+	}
+	if _, err := service.TeamEvents(ctx, admin); err != nil || store.limit != maxTeamEvents {
+		t.Fatalf("events: limit=%d err=%v", store.limit, err)
+	}
+}
+
+func TestTeamActsRefuseInvalidInput(t *testing.T) {
+	ctx := context.Background()
+	store := &platformStore{}
+	service := New(store, builtinHeldRoles)
+	admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
+	var validation *domain.ValidationError
+	if err := service.AddMember(ctx, admin, "not an address", domain.RoleOperator); !errors.As(err, &validation) || validation.Field != "email" {
+		t.Fatalf("bad address: %v", err)
+	}
+	if err := service.AddMember(ctx, admin, "new@example.test", ""); !errors.As(err, &validation) || validation.Field != "role" {
+		t.Fatalf("no role: %v", err)
+	}
+	if err := service.RevokeMember(ctx, admin, teamMember, ""); !errors.As(err, &validation) || validation.Field != "confirm" {
+		t.Fatalf("no confirmation: %v", err)
+	}
+	for _, id := range []string{"", "NOT-A-UUID", "00000000-0000-0000-0000-00000000040Z"} {
+		if err := service.ChangeMemberRole(ctx, admin, id, domain.RoleOperator); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("change %q: %v", id, err)
+		}
+		if err := service.RevokeMember(ctx, admin, id, "member@example.test"); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("revoke %q: %v", id, err)
+		}
+	}
+	if store.team.act != "" {
+		t.Fatalf("an invalid act reached the store: %+v", store.team)
+	}
+}

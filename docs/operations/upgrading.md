@@ -42,6 +42,15 @@ keeps them administrator everywhere else. Upgrade with an explicit cutover:
 The down migration keeps every administrator as `principals.platform_role` and
 loses the sources and every operator role.
 
+## Platform access notice
+
+Migration 000032 lets an `access_email_outbox` row address a principal instead
+of a tenant account, for the notice the Team page queues. A `worker` of an
+earlier release cannot read such a row: it fails to claim it and logs the
+failure on every poll, without sending anything. Replace every `worker` before
+anyone adds a member on the Team page. The down migration deletes the platform
+access notices and keeps every tenant message.
+
 ## Source URL requirement
 
 `CONSOLE_SOURCE_URL` is required outside development. Every command that loads

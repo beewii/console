@@ -35,6 +35,12 @@ func (a platformAccess) PlatformPermissions(roles []string) []platformdomain.Per
 	return permissions
 }
 
+// AssignableRoles returns the platform roles an actor holding held may
+// assign, change or revoke: those whose every permission held contains.
+func (a platformAccess) AssignableRoles(held []platformdomain.Permission) []string {
+	return access.Assignable(a.catalog, permissionKeys(held))
+}
+
 func permissionKeys(permissions []platformdomain.Permission) []string {
 	keys := make([]string, 0, len(permissions))
 	for _, permission := range permissions {

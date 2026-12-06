@@ -14,15 +14,17 @@ import (
 
 type Service struct {
 	store            driven.Store
+	roles            driven.Roles
 	reservedHostname string
 }
 
-func New(store driven.Store, reservedHostname ...string) *Service {
+// New builds the platform service. Without roles, no team act is allowed.
+func New(store driven.Store, roles driven.Roles, reservedHostname ...string) *Service {
 	reserved := ""
 	if len(reservedHostname) > 0 {
 		reserved = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(reservedHostname[0])), ".")
 	}
-	return &Service{store: store, reservedHostname: reserved}
+	return &Service{store: store, roles: roles, reservedHostname: reserved}
 }
 
 func (s *Service) ListTenants(ctx context.Context, actor domain.Actor) ([]domain.Tenant, error) {

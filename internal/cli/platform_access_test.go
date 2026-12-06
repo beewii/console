@@ -39,3 +39,18 @@ func TestPlatformAccessUnitesRoles(t *testing.T) {
 		t.Fatalf("no role holds %v", got)
 	}
 }
+
+func TestPlatformAccessAssignableRoles(t *testing.T) {
+	resolver := newPlatformAccess()
+	admin := resolver.PlatformPermissions([]string{platformdomain.RoleAdmin})
+	if got := resolver.AssignableRoles(admin); !slices.Equal(got, []string{platformdomain.RoleAdmin, platformdomain.RoleOperator}) {
+		t.Fatalf("admin assigns %v", got)
+	}
+	operator := resolver.PlatformPermissions([]string{platformdomain.RoleOperator})
+	if got := resolver.AssignableRoles(append(operator, platformdomain.PermissionTeamRead, platformdomain.PermissionTeamManage)); !slices.Equal(got, []string{platformdomain.RoleOperator}) {
+		t.Fatalf("an operator managing the team assigns %v", got)
+	}
+	if got := resolver.AssignableRoles([]platformdomain.Permission{platformdomain.PermissionTeamRead, platformdomain.PermissionTeamManage}); len(got) != 0 {
+		t.Fatalf("a team manager alone assigns %v", got)
+	}
+}

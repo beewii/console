@@ -215,6 +215,11 @@ func NewHandler(options Options) http.Handler {
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/address", h.requirePlatformPermission(platformdomain.PermissionContactsManage, h.requireConsoleWrites("member", h.platformCorrectContact)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/status", h.requirePlatformPermission(platformdomain.PermissionContactsManage, h.requireConsoleWrites("member", h.platformSetContactStatus)))
 		h.baseMux.HandleFunc("POST /platform/tenants/{tenantID}/contacts/{userID}/access-email", h.requirePlatformPermission(platformdomain.PermissionContactsManage, h.requireConsoleWrites("member", h.platformRequeueContactEmail)))
+		// The platform team is the console's own: no control plane owns it.
+		h.baseMux.HandleFunc("GET /platform/team", h.requirePlatformPermission(platformdomain.PermissionTeamRead, h.platformTeam))
+		h.baseMux.HandleFunc("POST /platform/team", h.requirePlatformPermission(platformdomain.PermissionTeamManage, h.platformAddMember))
+		h.baseMux.HandleFunc("POST /platform/team/{principalID}/role", h.requirePlatformPermission(platformdomain.PermissionTeamManage, h.platformChangeMemberRole))
+		h.baseMux.HandleFunc("POST /platform/team/{principalID}/revoke", h.requirePlatformPermission(platformdomain.PermissionTeamManage, h.platformRevokeMember))
 	}
 	if h.platformPluginsConsole {
 		// Registered without plugins too, so the console link never leads to a

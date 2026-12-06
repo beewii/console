@@ -12,7 +12,7 @@ const platformTenant = "00000000-0000-0000-0000-000000000002"
 
 func TestPlatformDirectoryRequiresThePlatformRole(t *testing.T) {
 	ctx, store := context.Background(), &platformStore{}
-	service, actor := New(store), domain.Actor{PrincipalID: platformPrincipal, Permissions: nil}
+	service, actor := New(store, nil), domain.Actor{PrincipalID: platformPrincipal, Permissions: nil}
 	for name, call := range map[string]func() error{
 		"domains": func() error { _, err := service.TenantDomains(ctx, actor, platformTenant); return err },
 		"events":  func() error { _, err := service.TenantEvents(ctx, actor, platformTenant); return err },
@@ -32,7 +32,7 @@ func TestPlatformDirectoryRequiresThePlatformRole(t *testing.T) {
 func TestAddressAvailableChecksSlugAndDefaultHostname(t *testing.T) {
 	store := &platformStore{taken: true}
 	actor := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
-	available, err := New(store, "Console.Example.COM.").AddressAvailable(context.Background(), actor, " Acme ")
+	available, err := New(store, nil, "Console.Example.COM.").AddressAvailable(context.Background(), actor, " Acme ")
 	if err != nil || available {
 		t.Fatalf("available=%v err=%v", available, err)
 	}
@@ -40,7 +40,7 @@ func TestAddressAvailableChecksSlugAndDefaultHostname(t *testing.T) {
 		t.Fatalf("slug=%q hostname=%q", store.slug, store.hostname)
 	}
 	var validation *domain.ValidationError
-	if _, err := New(store).AddressAvailable(context.Background(), actor, "-bad-"); !errors.As(err, &validation) {
+	if _, err := New(store, nil).AddressAvailable(context.Background(), actor, "-bad-"); !errors.As(err, &validation) {
 		t.Fatalf("invalid slug error=%v", err)
 	}
 }
@@ -48,7 +48,7 @@ func TestAddressAvailableChecksSlugAndDefaultHostname(t *testing.T) {
 func TestTenantEventsAreBounded(t *testing.T) {
 	store := &platformStore{}
 	actor := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
-	if _, err := New(store).TenantEvents(context.Background(), actor, platformTenant); err != nil {
+	if _, err := New(store, nil).TenantEvents(context.Background(), actor, platformTenant); err != nil {
 		t.Fatal(err)
 	}
 	if store.read != platformTenant || store.limit != maxTenantEvents {

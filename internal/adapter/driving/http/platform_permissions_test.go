@@ -81,6 +81,10 @@ var platformRoutes = map[string]platformRoute{
 	"POST /platform/tenants/{tenantID}/contacts/{userID}/address":      {permission: platformdomain.PermissionContactsManage, body: "email=right@example.com", status: http.StatusSeeOther, location: "/platform/tenants/" + httpTenantID + "/contacts?notice=contact-corrected"},
 	"POST /platform/tenants/{tenantID}/contacts/{userID}/status":       {permission: platformdomain.PermissionContactsManage, body: "status=active", status: http.StatusSeeOther, location: "/platform/tenants/" + httpTenantID + "/contacts?notice=contact-status"},
 	"POST /platform/tenants/{tenantID}/contacts/{userID}/access-email": {permission: platformdomain.PermissionContactsManage, status: http.StatusSeeOther, location: "/platform/tenants/" + httpTenantID + "/contacts?notice=contact-email"},
+	"GET /platform/team":                                               {permission: platformdomain.PermissionTeamRead, status: http.StatusOK},
+	"POST /platform/team":                                              {permission: platformdomain.PermissionTeamManage, body: "email=new@example.com&role=operator:platform", status: http.StatusSeeOther, location: "/platform/team?notice=member-added"},
+	"POST /platform/team/{principalID}/role":                           {permission: platformdomain.PermissionTeamManage, body: "role=operator:platform", status: http.StatusSeeOther, location: "/platform/team?notice=role-changed"},
+	"POST /platform/team/{principalID}/revoke":                         {permission: platformdomain.PermissionTeamManage, body: "confirm=operator@example.com", status: http.StatusSeeOther, location: "/platform/team?notice=member-revoked"},
 	"GET /platform/plugins":                                            {permission: platformdomain.PermissionPluginsUse, status: http.StatusOK},
 	"/platform/plugins/{plugin}/{path...}":                             {permission: platformdomain.PermissionPluginsUse, status: http.StatusOK},
 }
@@ -114,7 +118,7 @@ func TestEveryPlatformRouteAsksForItsPermission(t *testing.T) {
 	upstream := newPluginUpstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "plugin page") })
 	grants := &fakePluginGrants{grants: map[string][]string{"admin:platform": {"billing.manage", "billing.operate"}}}
 	directory := fakeDirectory{states: []appsyncdomain.AppState{{App: appsyncdomain.App{ID: "app", Name: "App"}, Status: appsyncdomain.StatusReachable}}}
-	replacer := strings.NewReplacer("{tenantID}", httpTenantID, "{appID}", "app", "{hostname}", "demo.localhost", "{userID}", httpUserID, "{plugin}", "billing", "{path...}", "")
+	replacer := strings.NewReplacer("{tenantID}", httpTenantID, "{appID}", "app", "{hostname}", "demo.localhost", "{userID}", httpUserID, "{plugin}", "billing", "{path...}", "", "{principalID}", httpMemberID)
 	for pattern, route := range platformRoutes {
 		method, path, found := strings.Cut(pattern, " ")
 		if !found {

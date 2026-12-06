@@ -37,7 +37,7 @@ func TestAdminHTTPCreatesTenantAndAccountWithCache(t *testing.T) {
 	}
 	tenancy := tenantservice.New(NewTenancyStore(pool))
 	handler := httpadapter.NewHandler(httpadapter.Options{
-		Auth: auth, Tenancy: tenancy, Platform: platformservice.New(fixture.store, "app.localhost"), PlatformAccess: adminPlatformAccess{},
+		Auth: auth, Tenancy: tenancy, Platform: platformservice.New(fixture.store, nil, "app.localhost"), PlatformAccess: adminPlatformAccess{},
 		BaseURL: "http://app.localhost", TenantCacheTTL: 5 * time.Second,
 		Standalone: true, TenantConsoleWrites: true, Development: true,
 	})

@@ -1,0 +1,234 @@
+package persistence
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
+)
+
+// Team reads every principal holding a platform grant. A principal without
+// an identity is pending: nobody has signed in with its address yet.
+func (s *PlatformStore) Team(ctx context.Context) ([]platformdomain.Member, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT p.id, p.email, a.source, a.builtin_role, COALESCE(g.email, ''), a.granted_at,
+			NOT EXISTS (SELECT 1 FROM external_identities i WHERE i.principal_id = p.id),
+			(SELECT max(i.last_login_at) FROM external_identities i WHERE i.principal_id = p.id)
+		FROM platform_role_assignments a
+		JOIN principals p ON p.id = a.principal_id
+		LEFT JOIN principals g ON g.id = a.granted_by
+		ORDER BY p.email, p.id, CASE a.source WHEN 'config' THEN 0 WHEN 'idp' THEN 1 ELSE 2 END`)
+	if err != nil {
+		return nil, fmt.Errorf("query platform team: %w", err)
+	}
+	defer rows.Close()
+	var members []platformdomain.Member
+	for rows.Next() {
+		var member platformdomain.Member
+		var grant platformdomain.Grant
+		var lastSignIn *time.Time
+		if err := rows.Scan(&member.PrincipalID, &member.Email, &grant.Source, &grant.Role, &grant.GrantedBy, &grant.GrantedAt, &member.Pending, &lastSignIn); err != nil {
+			return nil, fmt.Errorf("scan platform team member: %w", err)
+		}
+		if n := len(members); n > 0 && members[n-1].PrincipalID == member.PrincipalID {
+			members[n-1].Grants = append(members[n-1].Grants, grant)
+			continue
+		}
+		member.LastSignInAt, member.Grants = timeOrZero(lastSignIn), []platformdomain.Grant{grant}
+		members = append(members, member)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate platform team: %w", err)
+	}
+	return members, nil
+}
+
+// TeamEvents reads the newest platform_member records with the current
+// addresses of their actor and subject; the records themselves hold IDs only.
+func (s *PlatformStore) TeamEvents(ctx context.Context, limit int) ([]platformdomain.TeamEvent, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT e.action, COALESCE(actor.email, ''), COALESCE(subject.email, ''), e.occurred_at
+		FROM platform_events e
+		LEFT JOIN principals actor ON actor.id = e.actor_principal_id
+		LEFT JOIN principals subject ON subject.id::text = e.subject_id
+		WHERE e.subject_type = 'platform_member'
+		ORDER BY e.occurred_at DESC, e.id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query platform team events: %w", err)
+	}
+	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (platformdomain.TeamEvent, error) {
+		var event platformdomain.TeamEvent
+		err := row.Scan(&event.Action, &event.Actor, &event.Subject, &event.OccurredAt)
+		return event, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read platform team events: %w", err)
+	}
+	return events, nil
+}
+
+// teamAct runs one team act in a transaction that first takes the team lock,
+// so that two acts, each leaving an admin:platform behind by itself, cannot
+// together remove the last one.
+func (s *PlatformStore) teamAct(ctx context.Context, act func(pgx.Tx, time.Time) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin platform team act: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('platform-team', 0))`); err != nil {
+		return fmt.Errorf("lock platform team: %w", err)
+	}
+	if err := act(tx, time.Now().UTC()); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit platform team act: %w", err)
+	}
+	return nil
+}
+
+func (s *PlatformStore) AddMember(ctx context.Context, actor platformdomain.Actor, email, role string) error {
+	return s.teamAct(ctx, func(tx pgx.Tx, at time.Time) error {
+		principalID, _, err := lockPrincipalByEmail(ctx, tx, email, at)
+		if err != nil {
+			return fmt.Errorf("resolve platform team member: %w", err)
+		}
+		var current string
+		err = tx.QueryRow(ctx, `SELECT builtin_role FROM platform_role_assignments WHERE principal_id = $1 AND source = 'console'`, principalID).Scan(&current)
+		switch {
+		case err == nil && current == role:
+			return nil
+		case err == nil:
+			return platformdomain.ErrConflict
+		case !errors.Is(err, pgx.ErrNoRows):
+			return fmt.Errorf("query console platform grant: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO platform_role_assignments (principal_id, source, builtin_role, granted_by, granted_at) VALUES ($1, 'console', $2, $3, $4)`, principalID, role, actor.PrincipalID, at); err != nil {
+			return fmt.Errorf("write console platform grant: %w", err)
+		}
+		// A grant is activity for the orphan retention, as at sign-in.
+		if _, err := tx.Exec(ctx, `UPDATE principals SET updated_at = GREATEST($2, statement_timestamp()) WHERE id = $1`, principalID, at); err != nil {
+			return fmt.Errorf("stamp console platform grant: %w", err)
+		}
+		if _, err := syncPlatformRoles(ctx, tx, principalID, at); err != nil {
+			return err
+		}
+		if err := recordTeamEvent(ctx, tx, actor, platformdomain.ActionMemberGranted, principalID, at); err != nil {
+			return err
+		}
+		// The first console grant queues the notice, or queues it again once an
+		// earlier one has left the queue. A notice still on its way covers it.
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO access_email_outbox (message_type, principal_id) VALUES ('platform_access.send.v1', $1)
+			ON CONFLICT (message_type, principal_id) WHERE principal_id IS NOT NULL DO UPDATE SET
+				status = 'pending', attempts = 0, available_at = now(), lease_expires_at = NULL,
+				last_error_code = NULL, sent_at = NULL, updated_at = now()
+			WHERE access_email_outbox.status NOT IN ('pending', 'processing')`, principalID); err != nil {
+			return fmt.Errorf("queue platform access notice: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *PlatformStore) ChangeMemberRole(ctx context.Context, actor platformdomain.Actor, principalID, role string, assignable []string) error {
+	return s.teamAct(ctx, func(tx pgx.Tx, at time.Time) error {
+		_, current, err := lockConsoleGrant(ctx, tx, principalID, assignable)
+		if err != nil || current == role {
+			return err
+		}
+		if current == platformdomain.RoleAdmin {
+			if err := keepAnAdmin(ctx, tx, principalID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE platform_role_assignments SET builtin_role = $2, granted_by = $3, granted_at = $4 WHERE principal_id = $1 AND source = 'console'`, principalID, role, actor.PrincipalID, at); err != nil {
+			return fmt.Errorf("change console platform grant: %w", err)
+		}
+		if _, err := syncPlatformRoles(ctx, tx, principalID, at); err != nil {
+			return err
+		}
+		return recordTeamEvent(ctx, tx, actor, platformdomain.ActionMemberRoleChanged, principalID, at)
+	})
+}
+
+func (s *PlatformStore) RevokeMember(ctx context.Context, actor platformdomain.Actor, principalID, email string, assignable []string) error {
+	return s.teamAct(ctx, func(tx pgx.Tx, at time.Time) error {
+		address, current, err := lockConsoleGrant(ctx, tx, principalID, assignable)
+		if err != nil {
+			return err
+		}
+		if address != email {
+			return &platformdomain.ValidationError{Field: "confirm", Message: "must repeat the member's address"}
+		}
+		if current == platformdomain.RoleAdmin {
+			if err := keepAnAdmin(ctx, tx, principalID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM platform_role_assignments WHERE principal_id = $1 AND source = 'console'`, principalID); err != nil {
+			return fmt.Errorf("revoke console platform grant: %w", err)
+		}
+		if _, err := syncPlatformRoles(ctx, tx, principalID, at); err != nil {
+			return err
+		}
+		return recordTeamEvent(ctx, tx, actor, platformdomain.ActionMemberRevoked, principalID, at)
+	})
+}
+
+// lockConsoleGrant locks a member's principal and reads its address and
+// console role. A member holding other grants only is read-only, and a
+// console role outside assignable is beyond the actor.
+func lockConsoleGrant(ctx context.Context, tx pgx.Tx, principalID string, assignable []string) (email, role string, err error) {
+	if err := tx.QueryRow(ctx, `SELECT email FROM principals WHERE id = $1 FOR UPDATE`, principalID).Scan(&email); errors.Is(err, pgx.ErrNoRows) {
+		return "", "", platformdomain.ErrNotFound
+	} else if err != nil {
+		return "", "", fmt.Errorf("lock platform team member: %w", err)
+	}
+	var sources []string
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(array_agg(source ORDER BY source), '{}'), COALESCE(max(builtin_role) FILTER (WHERE source = 'console'), '')
+		FROM platform_role_assignments WHERE principal_id = $1`, principalID).Scan(&sources, &role); err != nil {
+		return "", "", fmt.Errorf("query platform grants: %w", err)
+	}
+	switch {
+	case len(sources) == 0:
+		return "", "", platformdomain.ErrNotFound
+	case role == "":
+		return "", "", platformdomain.ErrRefused
+	case !slices.Contains(assignable, role):
+		return "", "", platformdomain.ErrForbidden
+	}
+	return email, role, nil
+}
+
+// keepAnAdmin refuses to take a console admin:platform from principalID when
+// no other grant of any source, on any principal, keeps one. The team lock
+// makes the count current for every other team act.
+func keepAnAdmin(ctx context.Context, tx pgx.Tx, principalID string) error {
+	var others bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM platform_role_assignments
+			WHERE builtin_role = 'admin:platform' AND NOT (principal_id = $1 AND source = 'console'))`, principalID).Scan(&others); err != nil {
+		return fmt.Errorf("count platform admins: %w", err)
+	}
+	if !others {
+		return platformdomain.ErrLastAdmin
+	}
+	return nil
+}
+
+func recordTeamEvent(ctx context.Context, tx pgx.Tx, actor platformdomain.Actor, action, principalID string, at time.Time) error {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO platform_events (actor_principal_id, action, subject_type, subject_id, occurred_at, request_id)
+		VALUES ($1, $2, 'platform_member', $3, $4, COALESCE(NULLIF($5, ''), replace(gen_random_uuid()::text, '-', '')))`,
+		actor.PrincipalID, action, principalID, at, actor.RequestID); err != nil {
+		return fmt.Errorf("record %s: %w", action, err)
+	}
+	return nil
+}

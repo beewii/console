@@ -44,6 +44,12 @@ type platformManager interface {
 	CorrectContact(context.Context, platformdomain.Actor, string, string, string, string) error
 	SetContactStatus(context.Context, platformdomain.Actor, string, string, platformdomain.Status) error
 	RequeueContactEmail(context.Context, platformdomain.Actor, string, string) error
+	Team(context.Context, platformdomain.Actor) ([]platformdomain.Member, error)
+	TeamEvents(context.Context, platformdomain.Actor) ([]platformdomain.TeamEvent, error)
+	AssignableRoles(platformdomain.Actor) []string
+	AddMember(context.Context, platformdomain.Actor, string, string) error
+	ChangeMemberRole(context.Context, platformdomain.Actor, string, string) error
+	RevokeMember(context.Context, platformdomain.Actor, string, string) error
 }
 
 // platformAccess resolves the platform roles a principal holds into the
@@ -97,6 +103,8 @@ func (h *handler) platformLanding(r *http.Request) string {
 		return "/platform/applications"
 	case h.platformPluginsConsole && h.platformCan(r, platformdomain.PermissionPluginsUse):
 		return "/platform/plugins"
+	case h.platform != nil && h.platformCan(r, platformdomain.PermissionTeamRead):
+		return "/platform/team"
 	}
 	return ""
 }

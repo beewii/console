@@ -95,6 +95,15 @@
 // people: owners and designated contacts, each opening recorded with the read. Its
 // forms follow the member resource, and an act on any other account answers 404.
 // The Follow-up tab and the tenant list show adoption in counts and name nobody.
+// /platform/team names the platform staff, never tenant members, to holders of
+// team.read: each grant with its source, the pending state, and the access journal.
+// With team.manage it adds a person by email, changes a console grant's role and
+// revokes it when the form repeats the member's address; the role controls offer
+// only the roles platformManager.AssignableRoles returns, and grants declared in
+// configuration or by the identity provider show no control. A refused act renders
+// the page again with its reason: 403 beyond the actor's permissions, 409 for the
+// last admin:platform, a read-only source or another console role. The team is
+// the console's own, so these routes need no console-writes ownership.
 // An owner's own page offers to remove their role only while another active owner
 // exists, and doing so redirects to / because the admin pages close to them. The store's
 // last-owner guard still decides. /admin/organizations/{slug}/members appoints an owner

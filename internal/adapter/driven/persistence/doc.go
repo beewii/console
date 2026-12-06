@@ -34,15 +34,18 @@
 // share-locking the grant they rely on against a concurrent sign-in. An act
 // aborted as a deadlock with startup or a fold runs again once, as they do. Sign-in
 // and startup do not take that lock: their sources stay authoritative. The
-// outbox addresses a tenant account or, for the platform notice, a principal,
-// whose address Claim reads outside tenant row security while a console grant
-// remains, under the same team lock so that a re-grant is never lost. A
-// re-grant requeues the notice under a new id, hence a new Message-ID. A fold
-// deletes a pending principal and with it an undelivered notice, so
-// fold_pending_principal first moves that notice to the survivor, id and lease
-// included, since the sign-in that folds may still be refused on a tenant host
-// without an account; Claim reads the row's current principal for the same
-// reason.
+// outbox addresses a tenant account or, for the platform notice, a principal.
+// A principal has one notice row, live (pending or processing) only while it
+// holds a console grant: RevokeMember withdraws it as grant_revoked, and each
+// grant starts it again under a new id, hence a new Message-ID, so that a
+// worker holding the old id can neither complete nor reschedule it. Claim
+// reads the address outside tenant row security, under the same team lock,
+// and only while the row is still processing at the attempt it claimed. A
+// fold deletes a pending principal and with it its notice, so
+// fold_pending_principal first moves the notice of the pending principal's
+// console grant to the survivor, whatever its status, id and lease included,
+// since the sign-in that folds may still be refused on a tenant host without
+// an account; Claim reads the row's current principal for the same reason.
 // Owner-changing mutations first take a transaction-scoped advisory lock keyed
 // by tenant or organization, before reading or locking individual owners.
 // Provisioning and console writes share these locks across connections and

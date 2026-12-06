@@ -142,16 +142,15 @@ func (s *PlatformStore) AddMember(ctx context.Context, actor platformdomain.Acto
 		if err := recordTeamEvent(ctx, tx, actor, platformdomain.ActionMemberGranted, principalID, at); err != nil {
 			return err
 		}
-		// The first console grant queues the notice, or queues it again once an
-		// earlier one has left the queue, under a new id: the sender derives the
-		// Message-ID from it, and a mailbox may drop a repeated one. A notice
-		// still on its way covers the grant and keeps its id across retries.
+		// Each console grant owns a fresh notice. The row of an earlier grant left
+		// the queue when that grant was revoked; it starts again under a new id,
+		// from which the sender derives the Message-ID, so a worker still holding
+		// the old id can neither complete nor reschedule this one.
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO access_email_outbox (message_type, principal_id) VALUES ('platform_access.send.v1', $1)
 			ON CONFLICT (message_type, principal_id) WHERE principal_id IS NOT NULL DO UPDATE SET
 				id = gen_random_uuid(), status = 'pending', attempts = 0, available_at = now(), lease_expires_at = NULL,
-				last_error_code = NULL, sent_at = NULL, updated_at = now()
-			WHERE access_email_outbox.status NOT IN ('pending', 'processing')`, principalID); err != nil {
+				last_error_code = NULL, sent_at = NULL, updated_at = now()`, principalID); err != nil {
 			return fmt.Errorf("queue platform access notice: %w", err)
 		}
 		return nil
@@ -195,6 +194,14 @@ func (s *PlatformStore) RevokeMember(ctx context.Context, actor platformdomain.A
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM platform_role_assignments WHERE principal_id = $1 AND source = 'console'`, principalID); err != nil {
 			return fmt.Errorf("revoke console platform grant: %w", err)
+		}
+		// The notice lives only as long as the grant: a worker that has not read
+		// its recipient yet finds it gone, and one already sending it cannot
+		// complete it.
+		if _, err := tx.Exec(ctx, `
+			UPDATE access_email_outbox SET status = 'failed', lease_expires_at = NULL, last_error_code = 'grant_revoked', updated_at = now()
+			WHERE message_type = 'platform_access.send.v1' AND principal_id = $1 AND status IN ('pending', 'processing')`, principalID); err != nil {
+			return fmt.Errorf("withdraw platform access notice: %w", err)
 		}
 		if _, err := syncPlatformRoles(ctx, tx, principalID, at); err != nil {
 			return err

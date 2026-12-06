@@ -46,9 +46,9 @@ The `access_email_outbox` is transient personal data even though it contains
 only `tenant_id` and `user_id`, or `principal_id` for the platform access notice:
 those identifiers resolve to a recipient. The platform notice reads
 `principals.email` at claim time, outside tenant row security, and only while the
-principal still holds a console grant; its text names no tenant. The
-email address and body are loaded only during delivery, never copied into the
-outbox or logs, and the email carries no token. Delivery is retried at most
+principal still holds a console grant, which a revocation withdraws; its text names no
+tenant. The email address and body are loaded only during delivery, never copied into
+the outbox or logs, and the email carries no token. Delivery is retried at most
 `CONSOLE_WORKER_MAX_ATTEMPTS` times. Sent and permanently failed rows are
 deleted after `CONSOLE_ACCESS_EMAIL_RETENTION` (30 days by default).
 

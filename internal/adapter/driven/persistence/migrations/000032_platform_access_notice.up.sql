@@ -46,15 +46,15 @@ BEGIN
     SELECT survivor, source, builtin_role, granted_by, granted_at
     FROM public.platform_role_assignments WHERE principal_id = pending
     ON CONFLICT (principal_id, source) DO NOTHING;
-    -- The notice the pending principal is still owed moves to the survivor,
-    -- which takes its console grant at the same verified address: the sign-in
-    -- that folds may still be refused, on a tenant host without an account.
-    -- The row keeps its id, status and lease, so a worker already sending it
-    -- completes it and nothing is sent twice. The survivor's own notice, of an
-    -- earlier grant, gives way; one being sent still reaches its old address.
+    -- The notice of the pending principal's console grant moves to the
+    -- survivor with the grant, at the same verified address: the sign-in that
+    -- folds may still be refused, on a tenant host without an account. The row
+    -- keeps its id, status, attempts and lease, whatever its status, so a worker
+    -- already sending it completes it, and one already sent is not sent again.
+    -- The survivor holds no console grant, so its own row is of an earlier,
+    -- revoked grant, already out of the queue: it gives way.
     IF EXISTS (SELECT 1 FROM public.access_email_outbox
-               WHERE message_type = 'platform_access.send.v1' AND principal_id = pending
-                 AND status IN ('pending', 'processing'))
+               WHERE message_type = 'platform_access.send.v1' AND principal_id = pending)
        AND EXISTS (SELECT 1 FROM public.platform_role_assignments WHERE principal_id = pending AND source = 'console') THEN
         DELETE FROM public.access_email_outbox
         WHERE message_type = 'platform_access.send.v1' AND principal_id = survivor;

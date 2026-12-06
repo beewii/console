@@ -127,12 +127,14 @@ func (s *AccessEmailStore) Retry(ctx context.Context, id, code string, available
 }
 
 // resolvePlatformNotice reads the recipient of a platform access notice, a
-// principal the team still grants: one revoked since the notice was queued
-// gets nothing, and the row is finished. Principals are global, outside
-// tenant row security. The read and the finish take the platform-team lock,
-// so a grant made meanwhile is either seen here or finds the row finished and
-// queues it again. The principal is the row's current one: a fold since the
-// claim moved the notice to the survivor.
+// principal the team still grants. Principals are global, outside tenant row
+// security. It takes the platform-team lock, so a revocation or a re-grant is
+// either wholly before it or wholly after. The row must still be this claim's:
+// processing at the same attempt, since a revocation withdrew it, a re-grant
+// gave it a new id, and a worker that claimed it again once the lease expired
+// during the wait bumped its attempts. A claim that lost it sends nothing and
+// leaves the row alone. The principal is the row's current one: a fold since
+// the claim moved the notice to the survivor.
 func (s *AccessEmailStore) resolvePlatformNotice(ctx context.Context, message domain.Message, now time.Time) (domain.Message, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -144,11 +146,13 @@ func (s *AccessEmailStore) resolvePlatformNotice(ctx context.Context, message do
 	}
 	err = tx.QueryRow(ctx, `
 		SELECT p.id, p.email FROM access_email_outbox q JOIN principals p ON p.id = q.principal_id
-		WHERE q.id=$1 AND q.status='processing' AND p.email IS NOT NULL
+		WHERE q.id=$1 AND q.status='processing' AND q.attempts=$2 AND p.email IS NOT NULL
 		  AND EXISTS (SELECT 1 FROM platform_role_assignments a WHERE a.principal_id=p.id AND a.source='console')`,
-		message.ID).Scan(&message.PrincipalID, &message.Recipient)
+		message.ID, message.Attempt).Scan(&message.PrincipalID, &message.Recipient)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if _, err := tx.Exec(ctx, `UPDATE access_email_outbox SET status='failed', available_at=$2, lease_expires_at=NULL, last_error_code='account_missing', updated_at=now() WHERE id=$1 AND status='processing'`, message.ID, now); err != nil {
+		// A row still this claim's lacks an address, or a grant, which a
+		// revocation would have withdrawn: it fails for good.
+		if _, err := tx.Exec(ctx, `UPDATE access_email_outbox SET status='failed', available_at=$3, lease_expires_at=NULL, last_error_code='account_missing', updated_at=now() WHERE id=$1 AND status='processing' AND attempts=$2`, message.ID, message.Attempt, now); err != nil {
 			return domain.Message{}, fmt.Errorf("finish platform notice without grant: %w", err)
 		}
 		if err := tx.Commit(ctx); err != nil {

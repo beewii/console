@@ -4,6 +4,7 @@ package persistence
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"sync"
@@ -146,19 +147,36 @@ func TestAddMemberCommitsGrantAuditAndNoticeTogether(t *testing.T) {
 	if status, attempts, rows := platformNotice(t, f, member); rows != 1 || status != "pending" || attempts != 0 {
 		t.Fatalf("re-grant notice status=%q attempts=%d rows=%d", status, attempts, rows)
 	}
-	// A notice still on its way is left alone.
-	if _, err := f.owner.Exec(`UPDATE access_email_outbox SET status = 'processing', attempts = 1 WHERE principal_id = $1`, member); err != nil {
+	// A revocation withdraws the notice of its grant, queued or being sent, and
+	// the next grant queues a fresh one.
+	for _, live := range []string{"pending", "processing"} {
+		if _, err := f.owner.Exec(`UPDATE access_email_outbox SET status = $2, attempts = 1 WHERE principal_id = $1`, member, live); err != nil {
+			t.Fatal(err)
+		}
+		withdrawn := platformNoticeID(t, f, member)
+		if err := f.store.RevokeMember(ctx, actor, member, "new@example.com", bothRoles); err != nil {
+			t.Fatal(err)
+		}
+		if status, code := noticeOutcome(t, f, member); status != "failed" || code != "grant_revoked" {
+			t.Fatalf("%s notice after revocation: %s %s", live, status, code)
+		}
+		if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleOperator); err != nil {
+			t.Fatal(err)
+		}
+		if status, attempts, rows := platformNotice(t, f, member); rows != 1 || status != "pending" || attempts != 0 || platformNoticeID(t, f, member) == withdrawn {
+			t.Fatalf("%s notice after re-grant: %s %d %d", live, status, attempts, rows)
+		}
+	}
+}
+
+// noticeOutcome returns the status and error code of a principal's platform
+// access notice.
+func noticeOutcome(t *testing.T, f platformStoreFixture, principalID string) (status, code string) {
+	t.Helper()
+	if err := f.owner.QueryRow(`SELECT status, COALESCE(last_error_code, '') FROM access_email_outbox WHERE message_type = 'platform_access.send.v1' AND principal_id = $1`, principalID).Scan(&status, &code); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.RevokeMember(ctx, actor, member, "new@example.com", bothRoles); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleOperator); err != nil {
-		t.Fatal(err)
-	}
-	if status, attempts, _ := platformNotice(t, f, member); status != "processing" || attempts != 1 {
-		t.Fatalf("a delivery under way was reset: %s %d", status, attempts)
-	}
+	return status, code
 }
 
 func TestAddMemberRollsBackWhenTheNoticeCannotBeQueued(t *testing.T) {
@@ -445,7 +463,7 @@ func TestClaimDeliversEveryMessageShape(t *testing.T) {
 	}
 	staff := principalByEmail(t, f, "staff@example.com")
 	// A member who also holds an identity provider grant loses the console one
-	// before the worker comes: the notice is not delivered.
+	// before the worker comes: the revocation withdrew the notice.
 	gone, _, err := f.userStore.ResolvePrincipal(ctx, memberClaims("gone", "gone@example.com"), authdomain.PlatformSources{IdP: platformdomain.RoleOperator}, true, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -454,6 +472,14 @@ func TestClaimDeliversEveryMessageShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.store.RevokeMember(ctx, actor, gone.ID, "gone@example.com", bothRoles); err != nil {
+		t.Fatal(err)
+	}
+	// A member whose address is gone cannot be told: the notice fails.
+	if err := f.store.AddMember(ctx, actor, "lost@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	lost := principalByEmail(t, f, "lost@example.com")
+	if _, err := f.owner.Exec(`UPDATE principals SET email = NULL WHERE id = $1`, lost); err != nil {
 		t.Fatal(err)
 	}
 
@@ -490,9 +516,11 @@ func TestClaimDeliversEveryMessageShape(t *testing.T) {
 			t.Fatalf("%s message=%+v", messageType, message)
 		}
 	}
-	var status, code string
-	if err := f.owner.QueryRow(`SELECT status, last_error_code FROM access_email_outbox WHERE principal_id = $1`, gone.ID).Scan(&status, &code); err != nil || status != "failed" || code != "account_missing" {
-		t.Fatalf("revoked notice status=%q code=%q err=%v", status, code, err)
+	if status, code := noticeOutcome(t, f, gone.ID); status != "failed" || code != "grant_revoked" {
+		t.Fatalf("revoked notice status=%q code=%q", status, code)
+	}
+	if status, code := noticeOutcome(t, f, lost); status != "failed" || code != "account_missing" {
+		t.Fatalf("unreachable notice status=%q code=%q", status, code)
 	}
 	if _, err := mail.Claim(ctx, time.Now().Add(time.Hour), time.Minute, 5); !errors.Is(err, accessmaildomain.ErrNotFound) {
 		t.Fatalf("a finished notice came back: %v", err)
@@ -581,6 +609,25 @@ func TestPlatformAccessNoticeMigration(t *testing.T) {
 // A re-grant racing the claim of a revoked notice is never lost: either the
 // claim sees the new grant and delivers, or it finishes the row first and the
 // grant queues it again.
+// holdTeamLock takes the platform-team lock in a transaction of its own, so
+// that what the test starts next waits for it.
+func holdTeamLock(t *testing.T, f platformStoreFixture) *sql.Tx {
+	t.Helper()
+	hold, err := f.owner.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = hold.Rollback() })
+	if _, err := hold.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('platform-team', 0))`); err != nil {
+		t.Fatal(err)
+	}
+	return hold
+}
+
+// A revocation and a re-grant at a new address, while a worker that claimed
+// the notice waits to read its recipient, leave one notice for the new grant:
+// the worker either sends the old one before the revocation, and cannot
+// complete it, or finds it withdrawn.
 func TestClaimOfARevokedNoticeRacingARegrant(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
@@ -589,47 +636,110 @@ func TestClaimOfARevokedNoticeRacingARegrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	member := principalByEmail(t, f, "again@example.com")
-	if err := f.store.RevokeMember(ctx, actor, member, "again@example.com", bothRoles); err != nil {
-		t.Fatal(err)
-	}
-	appPool, err := Open(ctx, roleDatabaseURL(t, f.databaseURL, "console_app", "console_app"), 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(appPool.Close)
-	mail := NewAccessEmailStore(appPool)
-	hold, err := f.owner.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := hold.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('platform-team', 0))`); err != nil {
-		t.Fatal(err)
-	}
+	mail := appMail(t, f)
+	hold := holdTeamLock(t, f)
 	var claimed accessmaildomain.Message
-	var claimErr, addErr error
+	var claimErr, teamErr error
 	var wg sync.WaitGroup
 	wg.Go(func() { claimed, claimErr = mail.Claim(ctx, time.Now(), time.Minute, 5) })
-	wg.Go(func() { addErr = f.store.AddMember(ctx, actor, "again@example.com", platformdomain.RoleOperator) })
+	waitForLockWaiters(t, f, 1)
+	wg.Go(func() {
+		if teamErr = f.store.RevokeMember(ctx, actor, member, "again@example.com", bothRoles); teamErr != nil {
+			return
+		}
+		if _, teamErr = f.owner.Exec(`UPDATE principals SET email = 'moved@example.com' WHERE id = $1`, member); teamErr != nil {
+			return
+		}
+		teamErr = f.store.AddMember(ctx, actor, "moved@example.com", platformdomain.RoleOperator)
+	})
 	waitForLockWaiters(t, f, 2)
 	if err := hold.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	wg.Wait()
-	if addErr != nil {
-		t.Fatal(addErr)
+	if teamErr != nil {
+		t.Fatal(teamErr)
 	}
-	status, _, _ := platformNotice(t, f, member)
 	switch {
 	case claimErr == nil:
-		if claimed.Recipient != "again@example.com" || status != "processing" {
-			t.Fatalf("delivered to %q with status %q", claimed.Recipient, status)
+		if claimed.Recipient != "again@example.com" {
+			t.Fatalf("the old notice went to %q", claimed.Recipient)
 		}
-	case errors.Is(claimErr, accessmaildomain.ErrNotFound):
-		if status != "pending" {
-			t.Fatalf("the re-grant lost its notice: status %q", status)
+		if err := mail.Complete(ctx, claimed.ID, time.Now()); !errors.Is(err, accessmaildomain.ErrNotFound) {
+			t.Fatalf("the old notice completed the new one: %v", err)
 		}
-	default:
+	case !errors.Is(claimErr, accessmaildomain.ErrNotFound):
 		t.Fatal(claimErr)
+	}
+	if status, attempts, rows := platformNotice(t, f, member); rows != 1 || status != "pending" || attempts != 0 {
+		t.Fatalf("the re-grant notice: %s %d %d", status, attempts, rows)
+	}
+	next, err := mail.Claim(ctx, time.Now(), time.Minute, 5)
+	if err != nil || next.ID == claimed.ID || next.Recipient != "moved@example.com" {
+		t.Fatalf("next=%+v err=%v", next, err)
+	}
+}
+
+// A worker whose lease expired while it waited to read the recipient has lost
+// the notice to the worker that claimed it again: one of them sends it.
+func TestClaimThatLostItsLeaseSendsNothing(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	if err := f.store.AddMember(ctx, platformTeamActor(f), "lease@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	member := principalByEmail(t, f, "lease@example.com")
+	mail := appMail(t, f)
+	hold := holdTeamLock(t, f)
+	now := time.Now()
+	var first, second accessmaildomain.Message
+	var firstErr, secondErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { first, firstErr = mail.Claim(ctx, now, time.Minute, 5) })
+	waitForLockWaiters(t, f, 1)
+	wg.Go(func() { second, secondErr = mail.Claim(ctx, now.Add(2*time.Minute), time.Minute, 5) })
+	waitForLockWaiters(t, f, 2)
+	if err := hold.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if !errors.Is(firstErr, accessmaildomain.ErrNotFound) {
+		t.Fatalf("the expired claim resolved: %+v %v", first, firstErr)
+	}
+	if secondErr != nil || second.Recipient != "lease@example.com" || second.Attempt != 2 {
+		t.Fatalf("second=%+v err=%v", second, secondErr)
+	}
+	if status, attempts, _ := platformNotice(t, f, member); status != "processing" || attempts != 2 {
+		t.Fatalf("the expired claim touched the row: %s %d", status, attempts)
+	}
+}
+
+// A delivery failure reported after the revocation does not put the withdrawn
+// notice back in the queue.
+func TestRetryAfterARevocationKeepsTheNoticeWithdrawn(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	actor := platformTeamActor(f)
+	if err := f.store.AddMember(ctx, actor, "bounce@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	member := principalByEmail(t, f, "bounce@example.com")
+	mail := appMail(t, f)
+	claimed, err := mail.Claim(ctx, time.Now(), time.Minute, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.RevokeMember(ctx, actor, member, "bounce@example.com", bothRoles); err != nil {
+		t.Fatal(err)
+	}
+	if err := mail.Retry(ctx, claimed.ID, "smtp_delivery_failed", time.Now(), false); !errors.Is(err, accessmaildomain.ErrNotFound) {
+		t.Fatalf("retry a withdrawn notice: %v", err)
+	}
+	if status, code := noticeOutcome(t, f, member); status != "failed" || code != "grant_revoked" {
+		t.Fatalf("notice=%s %s", status, code)
+	}
+	if _, err := mail.Claim(ctx, time.Now().Add(time.Hour), time.Minute, 5); !errors.Is(err, accessmaildomain.ErrNotFound) {
+		t.Fatalf("a withdrawn notice came back: %v", err)
 	}
 }
 
@@ -755,10 +865,64 @@ func TestFoldOfANoticeBeingSentDeliversItOnce(t *testing.T) {
 	}
 }
 
-// The survivor's notice of an earlier, revoked grant may still be on its way
-// to the old address when the fold runs: it gives way, and the notice of the
-// new grant reaches the new address.
-func TestFoldReplacesTheSurvivorsNoticeBeingSent(t *testing.T) {
+// The survivor's notice of an earlier grant, being sent or waiting for a new
+// attempt when that grant was revoked, left the queue with it: after the fold,
+// only the notice of the new grant is sent, once, to the new address.
+func TestFoldReplacesTheSurvivorsEarlierNotice(t *testing.T) {
+	for name, smtpFailed := range map[string]bool{"being sent": false, "waiting for a new attempt": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newPlatformStoreFixture(t)
+			ctx := t.Context()
+			actor := platformTeamActor(f)
+			known := knownPrincipal(t, f)
+			if err := f.store.AddMember(ctx, actor, "old@example.com", platformdomain.RoleOperator); err != nil {
+				t.Fatal(err)
+			}
+			mail := appMail(t, f)
+			earlier, err := mail.Claim(ctx, time.Now(), time.Minute, 5)
+			if err != nil || earlier.Recipient != "old@example.com" {
+				t.Fatalf("claimed=%+v err=%v", earlier, err)
+			}
+			if smtpFailed {
+				if err := mail.Retry(ctx, earlier.ID, "smtp_delivery_failed", time.Now(), false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := f.store.RevokeMember(ctx, actor, known, "old@example.com", bothRoles); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.AddMember(ctx, actor, "new-address@example.com", platformdomain.RoleAdmin); err != nil {
+				t.Fatal(err)
+			}
+			owed := platformNoticeID(t, f, principalByEmail(t, f, "new-address@example.com"))
+			foldPending(t, f)
+			if !smtpFailed {
+				if err := mail.Complete(ctx, earlier.ID, time.Now()); !errors.Is(err, accessmaildomain.ErrNotFound) {
+					t.Fatalf("complete the replaced notice: %v", err)
+				}
+			}
+			if status, _, rows := platformNotice(t, f, known); rows != 1 || status != "pending" || platformNoticeID(t, f, known) != owed {
+				t.Fatalf("survivor notice=%s rows=%d", status, rows)
+			}
+			claimed, err := mail.Claim(ctx, time.Now().Add(time.Hour), time.Minute, 5)
+			if err != nil || claimed.ID != owed || claimed.Recipient != "new-address@example.com" {
+				t.Fatalf("claimed=%+v err=%v", claimed, err)
+			}
+			if err := mail.Complete(ctx, claimed.ID, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if again, err := mail.Claim(ctx, time.Now().Add(2*time.Hour), time.Minute, 5); !errors.Is(err, accessmaildomain.ErrNotFound) {
+				t.Fatalf("a second delivery: %+v %v", again, err)
+			}
+		})
+	}
+}
+
+// A notice delivered before the person's first sign-in moves to the survivor
+// as delivered, and the survivor's notice of an earlier grant, waiting for a
+// new attempt when that grant was revoked, stays out of the queue: the fold
+// sends nothing again.
+func TestFoldKeepsADeliveredNotice(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
 	actor := platformTeamActor(f)
@@ -768,8 +932,11 @@ func TestFoldReplacesTheSurvivorsNoticeBeingSent(t *testing.T) {
 	}
 	mail := appMail(t, f)
 	earlier, err := mail.Claim(ctx, time.Now(), time.Minute, 5)
-	if err != nil || earlier.Recipient != "old@example.com" {
-		t.Fatalf("claimed=%+v err=%v", earlier, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mail.Retry(ctx, earlier.ID, "smtp_delivery_failed", time.Now().Add(time.Hour), false); err != nil {
+		t.Fatal(err)
 	}
 	if err := f.store.RevokeMember(ctx, actor, known, "old@example.com", bothRoles); err != nil {
 		t.Fatal(err)
@@ -777,14 +944,19 @@ func TestFoldReplacesTheSurvivorsNoticeBeingSent(t *testing.T) {
 	if err := f.store.AddMember(ctx, actor, "new-address@example.com", platformdomain.RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
-	foldPending(t, f)
-	// The earlier mail went out to the old address; its row is gone.
-	if err := mail.Complete(ctx, earlier.ID, time.Now()); !errors.Is(err, accessmaildomain.ErrNotFound) {
-		t.Fatalf("complete the replaced notice: %v", err)
+	delivered, err := mail.Claim(ctx, time.Now(), time.Minute, 5)
+	if err != nil || delivered.Recipient != "new-address@example.com" {
+		t.Fatalf("delivered=%+v err=%v", delivered, err)
 	}
-	claimed, err := mail.Claim(ctx, time.Now().Add(time.Hour), time.Minute, 5)
-	if err != nil || claimed.PrincipalID != known || claimed.Recipient != "new-address@example.com" {
-		t.Fatalf("claimed=%+v err=%v", claimed, err)
+	if err := mail.Complete(ctx, delivered.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	foldPending(t, f)
+	if status, _, rows := platformNotice(t, f, known); rows != 1 || status != "sent" || platformNoticeID(t, f, known) != delivered.ID {
+		t.Fatalf("survivor notice=%s rows=%d", status, rows)
+	}
+	if again, err := mail.Claim(ctx, time.Now().Add(2*time.Hour), time.Minute, 5); !errors.Is(err, accessmaildomain.ErrNotFound) {
+		t.Fatalf("a second delivery: %+v %v", again, err)
 	}
 }
 

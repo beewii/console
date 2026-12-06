@@ -102,8 +102,8 @@ refused with 409, checked under a transaction-scoped advisory lock that every te
 takes. A grant to an address nobody has signed in with creates a pending principal,
 shown with a Pending badge until someone signs in with that verified address. The
 first console grant queues the platform access notice in the same transaction as the
-grant and its audit; a role change queues nothing, and a grant made after a revocation
-queues it again. The team is the console's own, so its acts need no console-writes
+grant and its audit; a role change queues nothing, a revocation withdraws a notice not
+yet sent, and a grant made after a revocation queues a new one. The team is the console's own, so its acts need no console-writes
 ownership.
 
 An owner hands a tenant over in two steps. They appoint another owner from that person's

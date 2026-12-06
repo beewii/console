@@ -102,7 +102,7 @@ type PlatformCan struct {
 	Tenants, CreateTenant, EditTenant, SuspendTenant, DeleteTenant bool
 	Domains, Contacts, ManageContacts, AddOwner                    bool
 	Applications, Plugins                                          bool
-	Team                                                           bool
+	Team, Audit                                                    bool
 }
 
 // PlatformShell is the administrator shell chrome on the base host.

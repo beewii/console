@@ -60,6 +60,10 @@ last grant is gone, nothing else keeps it. The Team page names platform staff by
 address, to holders of `team.read` only: staff are the operator's own people, never
 tenant members. Its journal shows the current addresses of actor and subject, read
 from `principals` when the page opens; the audit rows themselves keep IDs.
+The Audit page and its CSV export name the actor of every platform record by
+current address, to holders of `audit.read` only, and a member subject by address
+to holders of `team.read` only. The export carries no identifier and at most
+10,000 records, and the console keeps no copy of it.
 `platform_role_assignments` stores the principal, the source, the role, the
 granting principal and the grant time, never an email, and the
 `platform_member.*` audit rows carry principal IDs only. Once no condition

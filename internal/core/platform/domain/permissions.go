@@ -19,6 +19,7 @@ const (
 	PermissionTeamRead         Permission = "team.read"
 	PermissionTeamManage       Permission = "team.manage"
 	PermissionRolesManage      Permission = "roles.manage"
+	PermissionAuditRead        Permission = "audit.read"
 )
 
 // Built-in platform roles. They are defined here, never stored as rows, so a
@@ -36,6 +37,7 @@ func Permissions() []Permission {
 		PermissionContactsRead, PermissionContactsManage, PermissionOwnersAdd,
 		PermissionApplicationsRead, PermissionPluginsUse,
 		PermissionTeamRead, PermissionTeamManage, PermissionRolesManage,
+		PermissionAuditRead,
 	}
 }
 
@@ -63,9 +65,9 @@ type Role struct {
 }
 
 // BuiltinRoles returns admin:platform, which holds the whole catalog, and
-// operator:platform, which holds an explicit list: every act but managing the
-// team and its roles. The list is explicit so that a new permission reaches
-// operators only once someone decides it should.
+// operator:platform, which holds an explicit list: every act and the platform
+// journal, but not the team and its roles. The list is explicit so that a new
+// permission reaches operators only once someone decides it should.
 func BuiltinRoles() []Role {
 	return []Role{
 		{Name: RoleAdmin, Permissions: Permissions()},
@@ -74,6 +76,7 @@ func BuiltinRoles() []Role {
 			PermissionDomainsManage,
 			PermissionContactsRead, PermissionContactsManage, PermissionOwnersAdd,
 			PermissionApplicationsRead, PermissionPluginsUse,
+			PermissionAuditRead,
 		}},
 	}
 }

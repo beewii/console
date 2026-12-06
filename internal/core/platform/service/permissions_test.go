@@ -70,6 +70,15 @@ func TestEveryActAsksForItsPermission(t *testing.T) {
 		{"RevokeMember", domain.PermissionTeamManage, func(s *Service, a domain.Actor) error {
 			return s.RevokeMember(ctx, a, teamMember, "a@example.test")
 		}},
+		{"AuditEvents", domain.PermissionAuditRead, func(s *Service, a domain.Actor) error {
+			_, err := s.AuditEvents(ctx, a, domain.AuditFilter{}, 1)
+			return err
+		}},
+		{"AuditExport", domain.PermissionAuditRead, func(s *Service, a domain.Actor) error {
+			_, err := s.AuditExport(ctx, a, domain.AuditFilter{})
+			return err
+		}},
+		{"AuditActors", domain.PermissionAuditRead, func(s *Service, a domain.Actor) error { _, err := s.AuditActors(ctx, a); return err }},
 		{"RoleMatrix", domain.PermissionTeamRead, func(s *Service, a domain.Actor) error { _, err := s.RoleMatrix(ctx, a); return err }},
 		{"CreateRole", domain.PermissionRolesManage, func(s *Service, a domain.Actor) error {
 			_, err := s.CreateRole(ctx, a, "Support", "")

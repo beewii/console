@@ -37,6 +37,9 @@ type platformStore struct {
 	// stale answers that many role permission acts with ErrStale first, and
 	// permissionActs counts them.
 	stale, permissionActs int
+	// auditEvents is the journal the store holds, and audit the last read.
+	auditEvents []domain.AuditEvent
+	audit       auditCall
 }
 
 func (s *platformStore) ScheduleTenantDeletion(_ context.Context, _ domain.Actor, tenantID string, retention time.Duration) error {

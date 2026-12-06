@@ -55,6 +55,9 @@ type platformManager interface {
 	UpdateRole(context.Context, platformdomain.Actor, string, int64, string, string) error
 	DeleteRole(context.Context, platformdomain.Actor, string) error
 	SetRolePermission(context.Context, platformdomain.Actor, string, platformdomain.Permission, bool) error
+	AuditEvents(context.Context, platformdomain.Actor, platformdomain.AuditFilter, int) (platformdomain.AuditPage, error)
+	AuditExport(context.Context, platformdomain.Actor, platformdomain.AuditFilter) ([]platformdomain.AuditEvent, error)
+	AuditActors(context.Context, platformdomain.Actor) ([]platformdomain.AuditActor, error)
 }
 
 // platformAccess resolves the platform roles a principal holds into the
@@ -117,6 +120,8 @@ func (h *handler) platformLanding(r *http.Request) string {
 		return "/platform/plugins"
 	case h.platform != nil && h.platformCan(r, platformdomain.PermissionTeamRead):
 		return "/platform/team"
+	case h.platform != nil && h.platformCan(r, platformdomain.PermissionAuditRead):
+		return "/platform/audit"
 	}
 	return ""
 }
@@ -800,6 +805,8 @@ func platformEventSentence(ctx context.Context, event platformdomain.Event) stri
 		return t(ctx, "platform.event.contact_status_changed")
 	case "tenant.contact_email_resent":
 		return t(ctx, "platform.event.contact_email_resent")
+	case "tenant.owner_corrected":
+		return t(ctx, "platform.event.owner_corrected")
 	case "tenant_domain.created":
 		return t(ctx, "platform.event.domain_created", hostname)
 	case "tenant_domain.status_changed":

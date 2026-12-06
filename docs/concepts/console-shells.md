@@ -80,13 +80,14 @@ hostname. Both shells are sidebar layouts collapsible with Ctrl B; Ctrl K opens 
 | `team.read` | Team: the staff, their pending state, the source, role, grantor and last sign-in of each grant, and the access journal of the last 100 `platform_member.*` events; Roles, read-only |
 | `team.manage` | add a person by email, change the role of a console grant, and revoke it by typing the address again |
 | `roles.manage` | create, rename and delete custom roles on Roles, and set their permissions, within the permissions the viewer holds |
+| `audit.read` | Audit: the whole platform journal, filtered, paged and exported as CSV |
 
 `admin:platform` holds every permission. `operator:platform` holds all of them
 except `team.read`, `team.manage` and `roles.manage`. Acting implies reading:
 each tenant act implies `tenants.read`, and the contact acts imply
 `contacts.read`. `/platform` lands on the first page the viewer may open:
-Operations, then Applications, then the plugin console, then Team; a viewer with
-none is refused. The sidebar, Ctrl K and the tenant
+Operations, then Applications, then the plugin console, then Team, then Audit; a
+viewer with none is refused. The sidebar, Ctrl K and the tenant
 page hide what the viewer may not open, and a refusal names the permission the
 page needs.
 
@@ -130,6 +131,28 @@ the edit form carries the role's version, and a role changed since the page was
 loaded is refused with 409 rather than overwritten. Every role act takes the team
 lock, records `platform_role.*` in the platform audit, outside the team journal,
 and reaches the sessions of the role's holders at their next request.
+
+The Audit page (`/platform/audit`) reads `platform_events`, every subject together,
+newest first, 50 records a page with previous and next links. Pages are counted
+from the newest record: a record written meanwhile pushes the others down, so the
+next page may repeat a row, and records removed meanwhile, by a tenant purge or the
+audit retention, pull them up, so it may skip one. Each record is a
+sentence: the date, the actor's current address (or "Console configuration" for a
+record the configuration wrote, "A former member" for an actor since deleted), what
+happened, and its subject's current name. A tenant links to its page for a viewer
+holding `tenants.read`, a role shows its current name or "A deleted role", and a
+member's address shows only to a viewer holding `team.read`. A recorded contacts
+read (`tenant.contacts_read`) is one act among the others. The actor, action and
+period filters, the period in whole UTC days with its last day included, and the
+page number stay in the URL; a filter the page cannot read, an actor the list does
+not offer included, answers 400 with no result and no export. Export CSV
+(`/platform/audit.csv`) carries every record of the same filters with the page's four
+columns (the date in RFC 3339 UTC) and nothing more: no identifier, no action code.
+Cells that a spreadsheet could read as a formula are quoted. An export holds at most
+10,000 records: past that it is refused, never cut short, and the page asks to narrow
+the filters. Reading the page or exporting writes nothing; the journal stays
+append-only. The page keeps no htmx history snapshot (`hx-history="false"`), so
+Back asks the server again, which checks `audit.read`.
 
 An owner hands a tenant over in two steps. They appoint another owner from that person's
 page, then remove their own role from their own page, which offers this only while

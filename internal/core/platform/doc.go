@@ -3,7 +3,7 @@
 // catalog in domain: the actor carries the permissions its platform roles
 // resolve to, and no method compares a role name. admin:platform holds the
 // whole catalog; operator:platform holds an explicit list without the team
-// and role permissions, so a new permission reaches the operator only when it
+// and role permissions, the platform journal included, so a new permission reaches the operator only when it
 // is added to that list. Platform authorization never grants tenant or
 // organization access. Creating
 // a tenant creates an owner account for the supplied email, an active Home
@@ -79,4 +79,10 @@
 // the cells an editor may set. Actor.RoleGrants carries the explicit
 // permissions of each custom role the request resolved, which the store checks
 // again under that lock. Only admin:platform counts for ErrLastAdmin.
+// AuditEvents, AuditExport and AuditActors read the platform journal across every
+// subject under audit.read, which operator:platform holds. A page is
+// AuditPageSize records read with one more to know whether another follows. An
+// export returns every record of the filter or ErrExportTooLarge past
+// MaxAuditExport, never a truncated list. A member's address is withheld from a
+// viewer without team.read; the actor's address is not. Reading writes nothing.
 package platform

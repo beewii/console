@@ -1,5 +1,6 @@
 -- Platform access notices are lost: they are addressed to no tenant account.
 DELETE FROM access_email_outbox WHERE message_type = 'platform_access.send.v1';
+DROP INDEX platform_events_member_idx;
 DROP INDEX access_email_outbox_principal_idx;
 ALTER TABLE access_email_outbox DROP CONSTRAINT access_email_outbox_shape_check;
 ALTER TABLE access_email_outbox DROP CONSTRAINT access_email_outbox_message_type_check;

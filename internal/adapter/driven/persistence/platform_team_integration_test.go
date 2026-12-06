@@ -501,6 +501,15 @@ func TestClaimDeliversEveryMessageShape(t *testing.T) {
 
 // Migration 000032 adds the principal shape, refuses mixed shapes, and its
 // down migration drops platform notices only.
+func journalIndex(t *testing.T, f platformStoreFixture) int {
+	t.Helper()
+	var n int
+	if err := f.owner.QueryRow(`SELECT count(*) FROM pg_indexes WHERE indexname = 'platform_events_member_idx'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func TestPlatformAccessNoticeMigration(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := context.Background()
@@ -532,6 +541,9 @@ func TestPlatformAccessNoticeMigration(t *testing.T) {
 			t.Fatalf("accepted %s", statement)
 		}
 	}
+	if journalIndex(t, f) != 1 {
+		t.Fatal("up: no team journal index")
+	}
 	engine, _, err := newMigrationEngine(ctx, f.databaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -544,7 +556,7 @@ func TestPlatformAccessNoticeMigration(t *testing.T) {
 	if err := f.owner.QueryRow(`SELECT (SELECT count(*) FROM access_email_outbox WHERE tenant_id = $1), (SELECT count(*) FROM information_schema.columns WHERE table_name = 'access_email_outbox' AND column_name = 'principal_id')`, tenant.ID).Scan(&tenantRows, &column); err != nil {
 		t.Fatal(err)
 	}
-	if tenantRows != 2 || column != 0 {
+	if tenantRows != 2 || column != 0 || journalIndex(t, f) != 0 {
 		t.Fatalf("down: tenant rows=%d principal column=%d", tenantRows, column)
 	}
 	if err := engine.Steps(1); err != nil {

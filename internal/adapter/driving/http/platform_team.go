@@ -188,6 +188,15 @@ func teamEventSentence(ctx context.Context, event platformdomain.TeamEvent) stri
 	return event.Action
 }
 
+// grantorLabel names who made a console grant: a grantor still listed may
+// have no address, one since deleted is a former member.
+func grantorLabel(ctx context.Context, grant platformdomain.Grant) string {
+	if grant.GrantorGone {
+		return t(ctx, "platform.team.former_member")
+	}
+	return displayOr(grant.GrantedBy, t(ctx, "platform.team.no_address"))
+}
+
 // teamEventActor names who acted. Only the configuration acts without an
 // actor; any other record without one lost it with the actor's principal.
 func teamEventActor(ctx context.Context, event platformdomain.TeamEvent) string {

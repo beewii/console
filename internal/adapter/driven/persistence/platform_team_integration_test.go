@@ -25,6 +25,26 @@ func adminActor(principalID string) platformdomain.Actor {
 	return platformdomain.Actor{PrincipalID: principalID, Roles: []string{platformdomain.RoleAdmin}, Permissions: platformdomain.Permissions()}
 }
 
+// waitForLockWaiters returns once n sessions of the test database wait on a
+// lock, so that what the test commits next happens during that wait.
+func waitForLockWaiters(t *testing.T, f platformStoreFixture, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting int
+		if err := f.owner.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d sessions wait on a lock", waiting, n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func principalByEmail(t *testing.T, f platformStoreFixture, email string) string {
 	t.Helper()
 	var id string
@@ -235,7 +255,7 @@ func TestLastAdminSurvivesConcurrentTeamActs(t *testing.T) {
 		})
 	}
 	// Both acts wait on the team lock, each having read nothing yet.
-	time.Sleep(200 * time.Millisecond)
+	waitForLockWaiters(t, f, 2)
 	if err := hold.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -553,7 +573,7 @@ func TestClaimOfARevokedNoticeRacingARegrant(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Go(func() { claimed, claimErr = mail.Claim(ctx, time.Now(), time.Minute, 5) })
 	wg.Go(func() { addErr = f.store.AddMember(ctx, actor, "again@example.com", platformdomain.RoleOperator) })
-	time.Sleep(200 * time.Millisecond)
+	waitForLockWaiters(t, f, 2)
 	if err := hold.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -596,7 +616,8 @@ func TestTeamActSeesARevocationCommittedWhileItWaits(t *testing.T) {
 	wg.Go(func() {
 		addErr = f.store.AddMember(ctx, platformTeamActor(f), "late-admin@example.com", platformdomain.RoleAdmin)
 	})
-	time.Sleep(200 * time.Millisecond)
+	// The act holds the team lock and waits on the actor's principal.
+	waitForLockWaiters(t, f, 1)
 	if err := signIn.Commit(); err != nil {
 		t.Fatal(err)
 	}

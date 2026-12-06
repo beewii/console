@@ -18,7 +18,7 @@ import (
 // address; its Email is then empty.
 func (s *PlatformStore) Team(ctx context.Context) ([]platformdomain.Member, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT p.id, COALESCE(p.email, ''), a.source, a.builtin_role, COALESCE(g.email, ''), a.granted_at,
+		SELECT p.id, COALESCE(p.email, ''), a.source, a.builtin_role, COALESCE(g.email, ''), g.id IS NULL, a.granted_at,
 			NOT EXISTS (SELECT 1 FROM external_identities i WHERE i.principal_id = p.id),
 			(SELECT max(i.last_login_at) FROM external_identities i WHERE i.principal_id = p.id)
 		FROM platform_role_assignments a
@@ -34,7 +34,7 @@ func (s *PlatformStore) Team(ctx context.Context) ([]platformdomain.Member, erro
 		var member platformdomain.Member
 		var grant platformdomain.Grant
 		var lastSignIn *time.Time
-		if err := rows.Scan(&member.PrincipalID, &member.Email, &grant.Source, &grant.Role, &grant.GrantedBy, &grant.GrantedAt, &member.Pending, &lastSignIn); err != nil {
+		if err := rows.Scan(&member.PrincipalID, &member.Email, &grant.Source, &grant.Role, &grant.GrantedBy, &grant.GrantorGone, &grant.GrantedAt, &member.Pending, &lastSignIn); err != nil {
 			return nil, fmt.Errorf("scan platform team member: %w", err)
 		}
 		if n := len(members); n > 0 && members[n-1].PrincipalID == member.PrincipalID {
@@ -80,6 +80,17 @@ func (s *PlatformStore) TeamEvents(ctx context.Context, limit int) ([]platformdo
 // every role its permissions were resolved from: an act queued behind the
 // demotion of its own actor is refused.
 func (s *PlatformStore) teamAct(ctx context.Context, actor platformdomain.Actor, act func(pgx.Tx, time.Time) error) error {
+	// The act locks the actor, then its target; startup and a fold lock
+	// principals in their own order. PostgreSQL aborts one side of such a
+	// cycle: try the act again once, which takes every lock and check again.
+	err := s.teamActOnce(ctx, actor, act)
+	if pgCode(err, "40P01") {
+		err = s.teamActOnce(ctx, actor, act)
+	}
+	return err
+}
+
+func (s *PlatformStore) teamActOnce(ctx context.Context, actor platformdomain.Actor, act func(pgx.Tx, time.Time) error) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin platform team act: %w", err)

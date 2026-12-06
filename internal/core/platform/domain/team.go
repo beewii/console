@@ -30,9 +30,11 @@ const (
 
 // Grant is the platform role one source gives a member. GrantedBy is the
 // current address of the person who made a console grant, empty for the
-// other sources or when that person is gone.
+// other sources, when that person has no address, or when they are gone,
+// which GrantorGone tells.
 type Grant struct {
 	Source, Role, GrantedBy string
+	GrantorGone             bool
 	GrantedAt               time.Time
 }
 

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +65,27 @@ func TestPlatformTeamPageNamesMembersAndSources(t *testing.T) {
 	}
 	if !strings.Contains(body, `value="admin:platform"`) {
 		t.Fatal("an administrator is not offered the administrator role")
+	}
+	// The browser must submit any stored address as typed.
+	confirm := regexp.MustCompile(`<input[^>]*name="confirm"[^>]*>`).FindString(body)
+	if confirm == "" || !strings.Contains(confirm, `type="text"`) {
+		t.Fatalf("confirm input=%q", confirm)
+	}
+}
+
+func TestGrantorLabelTellsAGoneGrantorFromOneWithoutAddress(t *testing.T) {
+	ctx := englishContext(t)
+	for _, test := range []struct {
+		grant platformdomain.Grant
+		want  string
+	}{
+		{platformdomain.Grant{GrantedBy: "root@example.com"}, "root@example.com"},
+		{platformdomain.Grant{}, "a member without an address"},
+		{platformdomain.Grant{GrantorGone: true}, "a former member"},
+	} {
+		if got := grantorLabel(ctx, test.grant); got != test.want {
+			t.Fatalf("%+v: got %q", test.grant, got)
+		}
 	}
 }
 

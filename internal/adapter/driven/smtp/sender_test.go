@@ -111,13 +111,44 @@ func TestPrivacyNoticeReachesEveryMessage(t *testing.T) {
 	}
 	const notice = "https://example.com/privacy"
 	sender := New(Config{From: "no-reply@example.com", BaseURL: "https://app.example.com", PrivacyNoticeURL: notice, Printer: locales.Printer(language.English)})
-	for _, messageType := range []string{domain.MessageType, domain.NoticeType} {
+	for _, messageType := range []string{domain.MessageType, domain.NoticeType, domain.PlatformAccessType} {
 		raw, err := sender.accessMessage(domain.Message{ID: "message", Type: messageType, Recipient: "owner@example.com", TenantName: "Demo"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, body := decodedBody(t, raw); !strings.Contains(body, "Privacy notice: "+notice) {
 			t.Fatalf("type=%s body=%q", messageType, body)
+		}
+	}
+}
+
+// The platform access notice names no tenant, even when one is set.
+func TestPlatformAccessNoticeNamesNoTenant(t *testing.T) {
+	locales, err := i18n.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		tag           language.Tag
+		subject, body string
+	}{
+		{language.English, "Access to the platform console", "You have been given access to the platform console. Sign in with your verified provider email:\r\nhttps://app.example.com/sign-in\r\n"},
+		{language.French, "Accès à la console de la plateforme", "Un accès à la console de la plateforme vous a été donné. Connectez-vous avec l'e-mail vérifié de votre fournisseur d'identité :\r\nhttps://app.example.com/sign-in\r\n"},
+	} {
+		sender := New(Config{From: "no-reply@example.com", BaseURL: "https://app.example.com/", Printer: locales.Printer(test.tag)})
+		raw, err := sender.accessMessage(domain.Message{ID: "message", Type: domain.PlatformAccessType, PrincipalID: "00000000-0000-0000-0000-000000000001", Recipient: "staff@example.com", TenantName: "Stray"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.ContainsFunc(raw, func(r rune) bool { return r > 127 }) {
+			t.Fatal("message is not 7-bit")
+		}
+		subject, body := decodedBody(t, raw)
+		if subject != test.subject || body != test.body {
+			t.Fatalf("%s: subject=%q body=%q", test.tag, subject, body)
+		}
+		if strings.Contains(raw, "Stray") || strings.Contains(body, "%!") {
+			t.Fatalf("%s: the notice names a tenant or misformats: %q", test.tag, body)
 		}
 	}
 }

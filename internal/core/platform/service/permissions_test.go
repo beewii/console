@@ -59,6 +59,17 @@ func TestEveryActAsksForItsPermission(t *testing.T) {
 		{"RequeueContactEmail", domain.PermissionContactsManage, func(s *Service, a domain.Actor) error {
 			return s.RequeueContactEmail(ctx, a, recordTenant, contactUser)
 		}},
+		{"Team", domain.PermissionTeamRead, func(s *Service, a domain.Actor) error { _, err := s.Team(ctx, a); return err }},
+		{"TeamEvents", domain.PermissionTeamRead, func(s *Service, a domain.Actor) error { _, err := s.TeamEvents(ctx, a); return err }},
+		{"AddMember", domain.PermissionTeamManage, func(s *Service, a domain.Actor) error {
+			return s.AddMember(ctx, a, "a@example.test", domain.RoleOperator)
+		}},
+		{"ChangeMemberRole", domain.PermissionTeamManage, func(s *Service, a domain.Actor) error {
+			return s.ChangeMemberRole(ctx, a, teamMember, domain.RoleOperator)
+		}},
+		{"RevokeMember", domain.PermissionTeamManage, func(s *Service, a domain.Actor) error {
+			return s.RevokeMember(ctx, a, teamMember, "a@example.test")
+		}},
 		{"AddOwner", domain.PermissionOwnersAdd, func(s *Service, a domain.Actor) error {
 			return s.AddOwner(ctx, a, recordTenant, domain.NewContact{Email: "a@example.test"})
 		}},
@@ -72,11 +83,11 @@ func TestEveryActAsksForItsPermission(t *testing.T) {
 				}
 			}
 			refused := domain.Actor{PrincipalID: platformPrincipal, Permissions: others}
-			if err := act.call(New(refusingStore{}), refused); !errors.Is(err, domain.ErrForbidden) {
+			if err := act.call(New(refusingStore{}, heldRoles{}), refused); !errors.Is(err, domain.ErrForbidden) {
 				t.Fatalf("without %s: %v", act.permission, err)
 			}
 			allowed := domain.Actor{PrincipalID: platformPrincipal, Permissions: []domain.Permission{act.permission}}
-			if err := act.call(New(&platformStore{}), allowed); errors.Is(err, domain.ErrForbidden) {
+			if err := act.call(New(&platformStore{}, heldRoles{}), allowed); errors.Is(err, domain.ErrForbidden) {
 				t.Fatalf("with %s: %v", act.permission, err)
 			}
 		})

@@ -13,7 +13,7 @@ const recordTenant = "00000000-0000-0000-0000-000000000101"
 func TestRecordRequiresThePlatformRoleAndACanonicalID(t *testing.T) {
 	ctx := context.Background()
 	store := &platformStore{}
-	service := New(store)
+	service := New(store, nil)
 	admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	stranger := domain.Actor{PrincipalID: platformPrincipal}
 	if err := service.UpdateRecord(ctx, stranger, recordTenant, domain.Record{Name: "Renamed"}); !errors.Is(err, domain.ErrForbidden) {
@@ -37,7 +37,7 @@ func TestRecordRequiresThePlatformRoleAndACanonicalID(t *testing.T) {
 func TestRecordNormalizesBeforeTheStore(t *testing.T) {
 	ctx := context.Background()
 	store := &platformStore{}
-	service := New(store)
+	service := New(store, nil)
 	admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	if err := service.UpdateRecord(ctx, admin, recordTenant, domain.Record{Name: "  Renamed  ", Country: "fr"}); err != nil || store.record.Name != "Renamed" || store.record.Country != "FR" {
 		t.Fatalf("record=%+v err=%v", store.record, err)
@@ -66,7 +66,7 @@ func TestRecordNormalizesBeforeTheStore(t *testing.T) {
 // by the live check, or the tenant would end in Error conflict.
 func TestCreateTenantRefusesATakenAddress(t *testing.T) {
 	store := &platformStore{taken: true}
-	service := New(store, "app.example.com")
+	service := New(store, nil, "app.example.com")
 	admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	_, err := service.CreateTenant(context.Background(), admin, domain.CreateTenant{Slug: "former", Name: "Former", OwnerEmail: "o@example.com"})
 	if !errors.Is(err, domain.ErrConflict) || store.creates != 0 {

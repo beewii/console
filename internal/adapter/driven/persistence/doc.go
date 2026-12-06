@@ -24,6 +24,28 @@
 // runs is never deleted on a stale snapshot. A sign-in refused because
 // another principal keeps the address still commits its idp grant, and a
 // deadlock victim, at sign-in or at startup, is tried again once.
+// The console rows are the platform team's: AddMember, ChangeMemberRole and
+// RevokeMember each take the platform-team advisory lock first, then write the
+// grant, its platform_member audit record and, for a first console grant, the
+// platform access notice in one transaction. Under that lock they check that
+// the actor, share-locked, still holds every role of the request, recheck the
+// stored role against the roles the actor may touch, keep config and idp rows
+// read-only, and refuse to take the last admin:platform of any source,
+// share-locking the grant they rely on against a concurrent sign-in. An act
+// aborted as a deadlock with startup or a fold runs again once, as they do. Sign-in
+// and startup do not take that lock: their sources stay authoritative. The
+// outbox addresses a tenant account or, for the platform notice, a principal.
+// A principal has one notice row, live (pending or processing) only while it
+// holds a console grant: RevokeMember withdraws it as grant_revoked, and each
+// grant starts it again under a new id, hence a new Message-ID, so that a
+// worker holding the old id can neither complete nor reschedule it. Claim
+// reads the address outside tenant row security, only while the row is still
+// processing under that id and the console grant exists. A fold deletes a
+// pending principal and with it its notice, so fold_pending_principal first
+// moves the notice of the pending principal's console grant to the survivor,
+// whatever its status, id and lease included, since the sign-in that folds
+// may still be refused on a tenant host without an account; Claim reads the
+// row's current principal for the same reason.
 // Owner-changing mutations first take a transaction-scoped advisory lock keyed
 // by tenant or organization, before reading or locking individual owners.
 // Provisioning and console writes share these locks across connections and

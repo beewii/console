@@ -126,12 +126,18 @@ func (s *Sender) accessMessage(message domain.Message) (string, error) {
 	if messageIDHost == "" {
 		messageIDHost = "localhost"
 	}
-	subjectKey, bodyKey := "email.access.subject", "email.access.body"
-	if message.Type == domain.NoticeType {
-		subjectKey, bodyKey = "email.notice.subject", "email.notice.body"
+	var subject, body string
+	switch message.Type {
+	case domain.PlatformAccessType:
+		// The platform access notice names no tenant.
+		subject, body = s.config.Printer.Sprintf("email.platform_access.subject"), s.config.Printer.Sprintf("email.platform_access.body")
+	case domain.NoticeType:
+		subject, body = s.config.Printer.Sprintf("email.notice.subject", message.TenantName), s.config.Printer.Sprintf("email.notice.body", message.TenantName)
+	default:
+		subject, body = s.config.Printer.Sprintf("email.access.subject", message.TenantName), s.config.Printer.Sprintf("email.access.body", message.TenantName)
 	}
-	subject := mime.QEncoding.Encode("utf-8", s.config.Printer.Sprintf(subjectKey, message.TenantName))
-	body := s.config.Printer.Sprintf(bodyKey, message.TenantName) + "\r\n" + link + "\r\n"
+	subject = mime.QEncoding.Encode("utf-8", subject)
+	body += "\r\n" + link + "\r\n"
 	if s.config.PrivacyNoticeURL != "" {
 		body += "\r\n" + s.config.Printer.Sprintf("email.privacy_notice", s.config.PrivacyNoticeURL) + "\r\n"
 	}

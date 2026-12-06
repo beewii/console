@@ -77,16 +77,34 @@ hostname. Both shells are sidebar layouts collapsible with Ctrl B; Ctrl K opens 
 | `owners.add` | add an owner to a tenant, and correct the address of an owner who never signed in |
 | `applications.read` | Applications and an application page |
 | `plugins.use` | the platform plugin console and platform plugin pages; on the principal pages of platform plugins, which stay open to any signed-in principal, the `admin:platform` plugin role |
-| `team.read`, `team.manage`, `roles.manage` | reserved for the platform team and roles pages |
+| `team.read` | Team: the staff, their pending state, the source, role, grantor and last sign-in of each grant, and the access journal of the last 100 `platform_member.*` events |
+| `team.manage` | add a person by email, change the role of a console grant, and revoke it by typing the address again |
+| `roles.manage` | reserved for the platform roles page |
 
 `admin:platform` holds every permission. `operator:platform` holds all of them
 except `team.read`, `team.manage` and `roles.manage`. Acting implies reading:
 each tenant act implies `tenants.read`, and the contact acts imply
 `contacts.read`. `/platform` lands on the first page the viewer may open:
-Operations, then Applications, then the plugin console; a viewer with none is
-refused. The sidebar, Ctrl K and the tenant
+Operations, then Applications, then the plugin console, then Team; a viewer with
+none is refused. The sidebar, Ctrl K and the tenant
 page hide what the viewer may not open, and a refusal names the permission the
 page needs.
+
+The Team page holds one console grant per principal. Grants declared in
+configuration or managed by the identity provider are listed as such and offer no
+control. A manager assigns, changes and revokes only the roles whose permissions,
+implications included, they hold themselves (`access.Assignable`); anything else is
+refused with 403, and the store checks again under the team lock both the stored role
+and that the actor still holds the roles its permissions came from. Adding a person who
+already holds a console grant is refused with 409: changing its role is its own act. An
+act that would leave the instance without an `admin:platform` of any source is
+refused with 409, checked under a transaction-scoped advisory lock that every team act
+takes. A grant to an address nobody has signed in with creates a pending principal,
+shown with a Pending badge until someone signs in with that verified address. The
+first console grant queues the platform access notice in the same transaction as the
+grant and its audit; a role change queues nothing, a revocation withdraws a notice not
+yet sent, and a grant made after a revocation queues a new one. The team is the console's own, so its acts need no console-writes
+ownership.
 
 An owner hands a tenant over in two steps. They appoint another owner from that person's
 page, then remove their own role from their own page, which offers this only while

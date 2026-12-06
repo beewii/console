@@ -29,6 +29,7 @@ type platformStore struct {
 	retention time.Duration
 	cancelled string
 	deletion  domain.Deletion
+	team      teamCall
 }
 
 func (s *platformStore) ScheduleTenantDeletion(_ context.Context, _ domain.Actor, tenantID string, retention time.Duration) error {
@@ -110,7 +111,7 @@ func (s *platformStore) RequeueContactEmail(_ context.Context, _ domain.Actor, t
 }
 
 func TestPlatformRequiresCurrentOpaquePermission(t *testing.T) {
-	service := New(&platformStore{})
+	service := New(&platformStore{}, nil)
 	for _, actor := range []domain.Actor{{PrincipalID: platformPrincipal}, {PrincipalID: platformPrincipal, Permissions: []domain.Permission{domain.PermissionApplicationsRead}}} {
 		if _, err := service.ListTenants(context.Background(), actor); !errors.Is(err, domain.ErrForbidden) {
 			t.Fatalf("actor=%+v error=%v", actor, err)
@@ -120,7 +121,7 @@ func TestPlatformRequiresCurrentOpaquePermission(t *testing.T) {
 
 func TestCreateTenantNormalizesInput(t *testing.T) {
 	store := &platformStore{}
-	service := New(store)
+	service := New(store, nil)
 	actor := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	_, err := service.CreateTenant(context.Background(), actor, domain.CreateTenant{Slug: " Demo ", Name: " Demo tenant ", Domain: "DEMO.Localhost", OwnerEmail: "OWNER@EXAMPLE.COM"})
 	if err != nil {
@@ -133,7 +134,7 @@ func TestCreateTenantNormalizesInput(t *testing.T) {
 
 func TestCreateTenantRejectsSharedApplicationHostname(t *testing.T) {
 	store := &platformStore{}
-	service := New(store, "app.example.com")
+	service := New(store, nil, "app.example.com")
 	actor := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	_, err := service.CreateTenant(context.Background(), actor, domain.CreateTenant{Slug: "demo", Name: "Demo tenant", Domain: "APP.EXAMPLE.COM", OwnerEmail: "owner@example.com"})
 	var validation *domain.ValidationError
@@ -159,7 +160,7 @@ func TestCreateTenantDerivesDomainFromSharedHostname(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			store := &platformStore{}
-			if _, err := New(store, test.shared...).CreateTenant(context.Background(), actor, domain.CreateTenant{Slug: "acme", Name: "Acme", Domain: test.domain, OwnerEmail: "owner@acme.test"}); err != nil {
+			if _, err := New(store, nil, test.shared...).CreateTenant(context.Background(), actor, domain.CreateTenant{Slug: "acme", Name: "Acme", Domain: test.domain, OwnerEmail: "owner@acme.test"}); err != nil {
 				t.Fatal(err)
 			}
 			if store.input.Domain != test.expected {
@@ -173,7 +174,7 @@ func TestCreateTenantRejectsDerivedDomainTooLong(t *testing.T) {
 	store := &platformStore{}
 	shared := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 60)
 	actor := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
-	_, err := New(store, shared).CreateTenant(context.Background(), actor, domain.CreateTenant{Slug: "acme", Name: "Acme", OwnerEmail: "owner@acme.test"})
+	_, err := New(store, nil, shared).CreateTenant(context.Background(), actor, domain.CreateTenant{Slug: "acme", Name: "Acme", OwnerEmail: "owner@acme.test"})
 	var validation *domain.ValidationError
 	if !errors.As(err, &validation) || validation.Field != "domain" || store.creates != 0 {
 		t.Fatalf("error=%v creates=%d", err, store.creates)
@@ -182,7 +183,7 @@ func TestCreateTenantRejectsDerivedDomainTooLong(t *testing.T) {
 
 func TestTenantNeedsThePlatformRoleAndACanonicalID(t *testing.T) {
 	store := &platformStore{}
-	service := New(store)
+	service := New(store, nil)
 	if _, err := service.Tenant(context.Background(), domain.Actor{PrincipalID: platformPrincipal}, "00000000-0000-0000-0000-000000000101"); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("error without the platform role = %v", err)
 	}

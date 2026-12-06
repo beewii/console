@@ -1,0 +1,164 @@
+package httpadapter
+
+import (
+	"slices"
+	"strconv"
+
+	"github.com/axadrn/shadcn-templ/v2/components/alertdialog"
+	"github.com/axadrn/shadcn-templ/v2/components/button"
+	"github.com/axadrn/shadcn-templ/v2/components/input"
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
+)
+
+templ platformTeamMain(state teamPageState) {
+	@pageHeader(t(ctx, "nav.team"), t(ctx, "platform.team.lead"))
+	switch state.Notice {
+		case "member-added":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.team.notice.added") }
+			}
+		case "role-changed":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.team.notice.role_changed") }
+			}
+		case "member-revoked":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.team.notice.revoked") }
+			}
+	}
+	if state.Error != "" {
+		<p role="alert" class="bw-veil-danger mb-6 rounded-xl border px-4 py-3 text-sm">{ state.Error }</p>
+	}
+	<div class="grid gap-6">
+		@ui.Section("team-members-title", t(ctx, "platform.team.members")) {
+			if len(state.Members) == 0 {
+				<p class="text-sm text-muted-foreground">{ t(ctx, "platform.team.none") }</p>
+			} else {
+				<ul class="divide-y">
+					for index, member := range state.Members {
+						<li class="grid gap-2 py-3 first:pt-0 last:pb-0">
+							<div class="flex flex-wrap items-center gap-2">
+								<span class="font-medium">{ displayOr(member.Email, t(ctx, "platform.team.no_address")) }</span>
+								if member.Pending {
+									@ui.StatusBadge("pending")
+								}
+							</div>
+							<ul class="grid gap-1 text-sm">
+								for _, grant := range member.Grants {
+									<li class="flex flex-wrap items-center gap-x-2">
+										<span class="rounded-full bg-secondary px-2 text-xs">{ platformRoleLabel(ctx, grant.Role) }</span>
+										<span class="text-muted-foreground">{ teamSourceLabel(ctx, grant.Source) }</span>
+										if grant.Source == platformdomain.SourceConsole {
+											<span class="text-xs text-muted-foreground">{ t(ctx, "platform.team.granted", grantorLabel(ctx, grant), ago(ctx, grant.GrantedAt)) }</span>
+										}
+									</li>
+								}
+							</ul>
+							if member.Pending {
+								<p class="text-xs text-muted-foreground">{ t(ctx, "platform.team.pending_help") }</p>
+							} else {
+								<p class="text-xs text-muted-foreground">{ t(ctx, "platform.team.last_sign_in", ago(ctx, member.LastSignInAt)) }</p>
+							}
+							if grant, ok := member.ConsoleGrant(); ok && slices.Contains(state.Roles, grant.Role) {
+								<details class="text-sm">
+									<summary class="cursor-pointer font-medium">{ t(ctx, "platform.team.manage") }</summary>
+									<div class="mt-3 flex flex-wrap items-end gap-4">
+										<form method="post" action={ templ.SafeURL("/platform/team/" + member.PrincipalID + "/role") } hx-boost="false" class="flex flex-wrap items-end gap-2">
+											<label class="grid gap-1">
+												{ t(ctx, "platform.team.role") }
+												<select name="role" class="h-9 rounded-md border bg-background px-2 text-sm">
+													for _, role := range state.Roles {
+														<option value={ role } selected?={ role == grant.Role }>{ platformRoleLabel(ctx, role) }</option>
+													}
+												</select>
+											</label>
+											@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+												{ t(ctx, "platform.team.change_role") }
+											}
+										</form>
+										@revokeMemberDialog(member, index)
+									</div>
+								</details>
+							}
+						</li>
+					}
+				</ul>
+			}
+		}
+		if len(state.Roles) > 0 {
+			@ui.Section("team-add-title", t(ctx, "platform.team.add_heading")) {
+				<form method="post" action="/platform/team" hx-boost="false" class="grid gap-3">
+					<label class="grid gap-1 text-sm">
+						{ t(ctx, "field.email") }
+						@input.Input(input.Props{Type: "email", Name: "email", Value: state.Form.Email, Required: true, Attributes: templ.Attributes{"maxlength": "320", "autocomplete": "off"}})
+					</label>
+					<fieldset class="grid gap-1 text-sm">
+						<legend class="mb-1">{ t(ctx, "platform.team.role") }</legend>
+						for i, role := range state.Roles {
+							<label class="flex items-center gap-2">
+								<input type="radio" name="role" value={ role } required checked?={ role == state.Form.Role || state.Form.Role == "" && i == len(state.Roles)-1 } class="accent-brand"/>
+								{ platformRoleLabel(ctx, role) }
+							</label>
+						}
+					</fieldset>
+					<p class="text-xs text-muted-foreground">{ t(ctx, "platform.team.add_help") }</p>
+					<div>
+						@button.Button(button.Props{Type: button.TypeSubmit}) {
+							{ t(ctx, "platform.team.add_save") }
+						}
+					</div>
+				</form>
+			}
+		}
+		@ui.Section("team-journal-title", t(ctx, "platform.team.journal")) {
+			if len(state.Events) == 0 {
+				<p class="text-sm text-muted-foreground">{ t(ctx, "platform.team.journal_empty") }</p>
+			} else {
+				<ol class="divide-y text-sm">
+					for _, event := range state.Events {
+						<li class="flex flex-wrap items-baseline justify-between gap-2 py-2 first:pt-0 last:pb-0">
+							<span>{ teamEventSentence(ctx, event) }</span>
+							<span class="flex gap-2 text-xs text-muted-foreground"><span>{ teamEventActor(ctx, event) }</span><span>{ ago(ctx, event.OccurredAt) }</span></span>
+						</li>
+					}
+				</ol>
+			}
+		}
+	</div>
+}
+
+// revokeMemberDialog asks for the member's address before revoking; the store
+// compares it again. The field is plain text with no length cap: a stored
+// address may be one the browser's validation would refuse to submit.
+templ revokeMemberDialog(member platformdomain.Member, index int) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: "revoke-member-" + strconv.Itoa(index)}) {
+		@button.Button(button.Props{Variant: button.VariantDestructive, Size: button.SizeSm, Attributes: alertdialog.Trigger(ctx)}) {
+			{ t(ctx, "platform.team.revoke") }
+		}
+		@alertdialog.Content() {
+			<form method="post" action={ templ.SafeURL("/platform/team/" + member.PrincipalID + "/revoke") } hx-boost="false">
+				@alertdialog.Header() {
+					@alertdialog.Title() {
+						{ t(ctx, "platform.team.revoke_title", displayOr(member.Email, t(ctx, "platform.team.no_address"))) }
+					}
+					@alertdialog.Description() {
+						{ t(ctx, "platform.team.revoke_description") }
+					}
+				}
+				<label class="my-4 grid gap-1 text-sm">
+					<span>{ t(ctx, "platform.team.revoke_confirm") }</span>
+					@input.Input(input.Props{Type: "text", Name: "confirm", Required: true, Attributes: templ.Attributes{"autocomplete": "off", "autocapitalize": "off", "spellcheck": "false"}})
+				</label>
+				@alertdialog.Footer() {
+					@alertdialog.Cancel() {
+						{ t(ctx, "platform.cancel") }
+					}
+					@alertdialog.Action(alertdialog.ActionProps{Variant: button.VariantDestructive, Attributes: templ.Attributes{"type": "submit"}}) {
+						{ t(ctx, "platform.team.revoke") }
+					}
+				}
+			</form>
+		}
+	}
+}

@@ -76,6 +76,15 @@ it already has. On restart the console catches up from its own change feed.
   ([Resource lifecycle](operations/resource-lifecycle.md#offboarding-a-local-tenant)). The support reads
   (`CONSOLE_APP_<ID>_SUPPORT_READS`) are read by the core but no page renders
   them.
+- Platform team: platform staff work as a team on `/platform/team`, the one platform
+  page that names staff, and never tenant members. It lists everyone who holds a
+  platform role and where each grant comes from: declared in configuration
+  (`CONSOLE_PLATFORM_ADMIN_EMAILS`), managed by the identity provider, or granted in
+  the console. Only a console grant changes here. A team manager adds a person by
+  email with a role, changes it and revokes it by typing the address again, and only
+  for a role whose permissions they hold themselves. The instance always keeps an
+  `admin:platform`. The person receives a notice with the sign-in link and no tenant
+  name, and gets the role at their first sign-in with that verified address.
 - Plugins: out-of-process programs extend the console itself. A platform plugin
   serves the whole instance from the platform pages. A tenant plugin is offered by
   the platform and enabled by each tenant owner, and serves only the tenants that

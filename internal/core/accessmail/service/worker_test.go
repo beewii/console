@@ -17,6 +17,7 @@ type workerStore struct {
 	completed int
 	retried   int
 	permanent bool
+	markErr   error
 }
 
 func (s *workerStore) Claim(context.Context, time.Time, time.Duration, int) (domain.Message, error) {
@@ -28,13 +29,13 @@ func (s *workerStore) Claim(context.Context, time.Time, time.Duration, int) (dom
 func (s *workerStore) Complete(context.Context, string, time.Time) error {
 	s.completed++
 	s.claimErr = domain.ErrNotFound
-	return nil
+	return s.markErr
 }
 func (s *workerStore) Retry(_ context.Context, _ string, _ string, _ time.Time, permanent bool) error {
 	s.retried++
 	s.permanent = permanent
 	s.claimErr = domain.ErrNotFound
-	return nil
+	return s.markErr
 }
 
 type workerSender struct {
@@ -96,5 +97,22 @@ func TestWorkerStopsCleanly(t *testing.T) {
 	cancel()
 	if err := worker.Run(ctx); err != nil {
 		t.Fatalf("Run() error=%v", err)
+	}
+}
+
+// A row withdrawn while it was sent is no longer the worker's: it reports no
+// failure, while any other store error still does.
+func TestWorkerLeavesARowWithdrawnDuringDelivery(t *testing.T) {
+	for _, smtpErr := range []error{nil, errors.New("SMTP unavailable")} {
+		store := &workerStore{message: domain.Message{ID: "message", Attempt: 1}, markErr: domain.ErrNotFound}
+		worker := newTestWorker(t, store, &workerSender{err: smtpErr})
+		if worked, err := worker.processOne(context.Background()); err != nil || !worked {
+			t.Fatalf("smtp=%v worked=%v err=%v", smtpErr, worked, err)
+		}
+		store = &workerStore{message: domain.Message{ID: "message", Attempt: 1}, markErr: errors.New("database down")}
+		worker = newTestWorker(t, store, &workerSender{err: smtpErr})
+		if _, err := worker.processOne(context.Background()); err == nil {
+			t.Fatalf("smtp=%v: a store failure was hidden", smtpErr)
+		}
 	}
 }

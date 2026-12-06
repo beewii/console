@@ -84,13 +84,21 @@ func (w *Worker) processOne(ctx context.Context) (bool, error) {
 	if err := w.sender.SendAccess(ctx, message); err != nil {
 		permanent := message.Attempt >= w.maxAttempts
 		next := w.now().Add(retryDelay(message.Attempt))
-		if markErr := w.store.Retry(ctx, message.ID, "smtp_delivery_failed", next, permanent); markErr != nil {
+		if markErr := w.store.Retry(ctx, message.ID, "smtp_delivery_failed", next, permanent); errors.Is(markErr, domain.ErrNotFound) {
+			w.logger.InfoContext(ctx, "access email failed after leaving the queue", "message_id", message.ID, "message_type", message.Type, "attempt", message.Attempt)
+			return true, nil
+		} else if markErr != nil {
 			return true, fmt.Errorf("record access email failure: %w", markErr)
 		}
 		w.logger.WarnContext(ctx, "access email delivery failed", "message_id", message.ID, "message_type", message.Type, "attempt", message.Attempt, "permanent", permanent)
 		return true, nil
 	}
-	if err := w.store.Complete(ctx, message.ID, w.now()); err != nil {
+	// A row that left the queue while it was sent, such as the notice of a grant
+	// revoked meanwhile, is no longer this worker's to finish.
+	if err := w.store.Complete(ctx, message.ID, w.now()); errors.Is(err, domain.ErrNotFound) {
+		w.logger.InfoContext(ctx, "access email delivered after leaving the queue", "message_id", message.ID, "message_type", message.Type, "attempt", message.Attempt)
+		return true, nil
+	} else if err != nil {
 		return true, fmt.Errorf("complete access email: %w", err)
 	}
 	w.logger.InfoContext(ctx, "access email delivered", "message_id", message.ID, "message_type", message.Type, "attempt", message.Attempt)

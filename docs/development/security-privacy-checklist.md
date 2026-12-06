@@ -43,16 +43,23 @@ Include this security purpose and worker availability in the data inventory.
 Logout tokens, provider subjects and raw jti values must not enter logs.
 
 The `access_email_outbox` is transient personal data even though it contains
-only `tenant_id` and `user_id`: those identifiers resolve to a recipient. The
-email address and body are loaded only during delivery, never copied into the
-outbox or logs, and the email carries no token. Delivery is retried at most
+only `tenant_id` and `user_id`, or `principal_id` for the platform access notice:
+those identifiers resolve to a recipient. The platform notice reads
+`principals.email` at claim time, outside tenant row security, and only while the
+principal still holds a console grant, which a revocation withdraws; its text names no
+tenant. The email address and body are loaded only during delivery, never copied into
+the outbox or logs, and the email carries no token. Delivery is retried at most
 `CONSOLE_WORKER_MAX_ATTEMPTS` times. Sent and permanently failed rows are
 deleted after `CONSOLE_ACCESS_EMAIL_RETENTION` (30 days by default).
 
 Principals are retained while they are linked to a tenant account or hold a
 platform role from any source. A pending principal, created at startup for an
-address of `CONSOLE_PLATFORM_ADMIN_EMAILS` nobody has signed in with yet, stores
-that address only; once the address leaves the list, nothing else keeps it.
+address of `CONSOLE_PLATFORM_ADMIN_EMAILS` or by a console grant on the Team page
+before anyone has signed in with that address, stores that address only; once its
+last grant is gone, nothing else keeps it. The Team page names platform staff by
+address, to holders of `team.read` only: staff are the operator's own people, never
+tenant members. Its journal shows the current addresses of actor and subject, read
+from `principals` when the page opens; the audit rows themselves keep IDs.
 `platform_role_assignments` stores the principal, the source, the role, the
 granting principal and the grant time, never an email, and the
 `platform_member.*` audit rows carry principal IDs only. Once no condition

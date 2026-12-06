@@ -105,6 +105,44 @@ func (fakePlatform) RequeueContactEmail(context.Context, platformdomain.Actor, s
 	return nil
 }
 
+// The fake team holds a console operator and an administrator declared by
+// the identity provider, whose grant is read-only.
+const (
+	httpMemberID = "00000000-0000-0000-0000-000000000501"
+	httpIdPAdmin = "00000000-0000-0000-0000-000000000502"
+)
+
+func (fakePlatform) Team(context.Context, platformdomain.Actor) ([]platformdomain.Member, error) {
+	return []platformdomain.Member{
+		{PrincipalID: httpIdPAdmin, Email: "root@example.com", Grants: []platformdomain.Grant{{Source: platformdomain.SourceIdP, Role: platformdomain.RoleAdmin}}, LastSignInAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)},
+		{PrincipalID: httpMemberID, Email: "operator@example.com", Pending: true, Grants: []platformdomain.Grant{{Source: platformdomain.SourceConsole, Role: platformdomain.RoleOperator, GrantedBy: "root@example.com", GrantedAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)}}},
+	}, nil
+}
+func (fakePlatform) TeamEvents(context.Context, platformdomain.Actor) ([]platformdomain.TeamEvent, error) {
+	return []platformdomain.TeamEvent{{Action: platformdomain.ActionMemberGranted, Actor: "root@example.com", Subject: "operator@example.com", OccurredAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)}}, nil
+}
+
+// AssignableRoles gives a team manager both built-in roles, and an actor
+// holding only some of the catalog the operator role.
+func (fakePlatform) AssignableRoles(actor platformdomain.Actor) []string {
+	switch {
+	case !actor.Can(platformdomain.PermissionTeamManage):
+		return nil
+	case len(actor.Permissions) == len(platformdomain.Permissions()):
+		return []string{platformdomain.RoleAdmin, platformdomain.RoleOperator}
+	}
+	return []string{platformdomain.RoleOperator}
+}
+func (fakePlatform) AddMember(context.Context, platformdomain.Actor, string, string) error {
+	return nil
+}
+func (fakePlatform) ChangeMemberRole(context.Context, platformdomain.Actor, string, string) error {
+	return nil
+}
+func (fakePlatform) RevokeMember(context.Context, platformdomain.Actor, string, string) error {
+	return nil
+}
+
 type recordingPlatform struct {
 	fakePlatform
 	actor   platformdomain.Actor

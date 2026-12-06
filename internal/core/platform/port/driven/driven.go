@@ -57,4 +57,38 @@ type Store interface {
 	// RequeueContactEmail queues the access email again when domain.Contact.CanResend
 	// allows it. It tells no owner and writes no tenant journal record.
 	RequeueContactEmail(ctx context.Context, actor domain.Actor, tenantID, userID string) error
+	// Team reads every principal holding a platform grant, with all its
+	// grants, by address.
+	Team(ctx context.Context) ([]domain.Member, error)
+	// TeamEvents returns the newest platform_member audit records.
+	TeamEvents(ctx context.Context, limit int) ([]domain.TeamEvent, error)
+	// The three team acts below each run in one transaction under one lock
+	// shared by every team act. They write the console grant, the
+	// platform_member audit record and, for the first console grant, the
+	// platform access notice together. assignable lists the roles the actor
+	// may touch: a stored console role outside it returns ErrForbidden. They
+	// return ErrNotFound for a principal without a console grant, and
+	// ErrRefused for one whose only grants come from configuration or the
+	// identity provider, which stay read-only. Removing the last admin:platform
+	// of the instance, counted over every source, returns ErrLastAdmin.
+	//
+	// Every act returns ErrForbidden when the actor no longer holds every
+	// role in domain.Actor.Roles.
+	//
+	// AddMember gives the principal of email, created pending when nobody
+	// holds the address, a console grant of role. A principal that already
+	// holds a console grant returns ErrConflict.
+	AddMember(ctx context.Context, actor domain.Actor, email, role string) error
+	ChangeMemberRole(ctx context.Context, actor domain.Actor, principalID, role string, assignable []string) error
+	// RevokeMember removes the console grant only when email is the member's
+	// current address, and otherwise returns a ValidationError on confirm.
+	RevokeMember(ctx context.Context, actor domain.Actor, principalID, email string, assignable []string) error
+}
+
+// Roles answers which platform roles an actor may assign, so the platform
+// context never resolves a role itself.
+type Roles interface {
+	// AssignableRoles returns the roles whose every permission, implications
+	// included, is in held.
+	AssignableRoles(held []domain.Permission) []string
 }

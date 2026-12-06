@@ -30,9 +30,12 @@ type ValidationError struct{ Field, Message string }
 func (e *ValidationError) Error() string { return fmt.Sprintf("%s: %s", e.Field, e.Message) }
 
 // Actor is the platform administrator asking, with the platform permissions
-// their roles grant, already closed over the catalog's implications.
+// their roles grant, already closed over the catalog's implications. Roles are
+// the platform roles those permissions were resolved from: a team act checks,
+// under its lock, that the actor still holds every one of them.
 type Actor struct {
 	PrincipalID, RequestID string
+	Roles                  []string
 	Permissions            []Permission
 }
 

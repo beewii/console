@@ -13,7 +13,7 @@ const contactUser = "00000000-0000-0000-0000-000000000202"
 func TestContactActsRequireThePlatformRoleAndCanonicalIDs(t *testing.T) {
 	ctx := context.Background()
 	store := &platformStore{}
-	service := New(store)
+	service := New(store, nil)
 	for name, act := range map[string]func(domain.Actor, string, string) error{
 		"read": func(a domain.Actor, tenant, _ string) error { _, err := service.Contacts(ctx, a, tenant); return err },
 		"add": func(a domain.Actor, tenant, _ string) error {
@@ -57,7 +57,7 @@ func TestContactActsRequireThePlatformRoleAndCanonicalIDs(t *testing.T) {
 func TestContactActsNormalizeBeforeTheStore(t *testing.T) {
 	ctx := context.Background()
 	store := &platformStore{}
-	service := New(store)
+	service := New(store, nil)
 	admin := domain.Actor{PrincipalID: platformPrincipal, Permissions: domain.Permissions()}
 	if err := service.AddContact(ctx, admin, recordTenant, domain.NewContact{Email: " DPO@Example.TEST ", DisplayName: " Ada ", Functions: []string{domain.ContactPrivacy}}); err != nil {
 		t.Fatal(err)

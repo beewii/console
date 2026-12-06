@@ -65,8 +65,8 @@ func (s *AccessEmailStore) Claim(ctx context.Context, now time.Time, lease time.
 		UPDATE access_email_outbox q
 		SET status='processing', attempts=q.attempts+1, lease_expires_at=$2, updated_at=$1
 		FROM candidate WHERE q.id=candidate.id
-		RETURNING q.id, q.message_type, q.tenant_id, q.user_id, q.attempts, q.created_at`, now, now.Add(lease), maxAttempts).
-		Scan(&message.ID, &message.Type, &message.TenantID, &message.UserID, &message.Attempt, &message.CreatedAt)
+		RETURNING q.id, q.message_type, COALESCE(q.tenant_id::text, ''), COALESCE(q.user_id::text, ''), COALESCE(q.principal_id::text, ''), q.attempts, q.created_at`, now, now.Add(lease), maxAttempts).
+		Scan(&message.ID, &message.Type, &message.TenantID, &message.UserID, &message.PrincipalID, &message.Attempt, &message.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if err := tx.Commit(ctx); err != nil {
 			return domain.Message{}, fmt.Errorf("commit exhausted outbox leases: %w", err)
@@ -78,6 +78,9 @@ func (s *AccessEmailStore) Claim(ctx context.Context, now time.Time, lease time.
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Message{}, fmt.Errorf("commit outbox claim: %w", err)
+	}
+	if message.Type == domain.PlatformAccessType {
+		return s.resolvePlatformNotice(ctx, message, now)
 	}
 	err = withTenantReadOnly(ctx, s.pool, message.TenantID, func(tx pgx.Tx) error {
 		// A notice is for current owners, so one who left since it was queued gets
@@ -121,4 +124,26 @@ func (s *AccessEmailStore) Retry(ctx context.Context, id, code string, available
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+// resolvePlatformNotice reads the recipient of a platform access notice, a
+// principal still holding the console grant. Principals are global, outside
+// tenant row security. The row must still be processing under this id: a
+// revocation withdrew it in the transaction that removed the grant, and a
+// re-grant gave it a new id. The principal is the row's current one: a fold
+// since the claim moved the notice to the survivor.
+func (s *AccessEmailStore) resolvePlatformNotice(ctx context.Context, message domain.Message, now time.Time) (domain.Message, error) {
+	err := s.pool.QueryRow(ctx, `
+		SELECT p.id, p.email FROM access_email_outbox q JOIN principals p ON p.id = q.principal_id
+		WHERE q.id=$1 AND q.status='processing' AND p.email IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM platform_role_assignments a WHERE a.principal_id=p.id AND a.source='console')`,
+		message.ID).Scan(&message.PrincipalID, &message.Recipient)
+	if errors.Is(err, pgx.ErrNoRows) {
+		_ = s.Retry(ctx, message.ID, "account_missing", now, true)
+		return domain.Message{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Message{}, fmt.Errorf("resolve platform notice recipient: %w", err)
+	}
+	return message, nil
 }

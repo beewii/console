@@ -112,9 +112,10 @@
 // roles.manage it creates a role, and on a custom role the service lets the
 // viewer change it renames it (with the version the form showed), deletes it and
 // sets one permission to the state the form asks for. A cell the viewer may not
-// set has no form; a cell posted through HTMX (HX-Target role-matrix) gets the
-// matrix alone with 200, its refusal shown inside, since HTMX swaps a
-// successful answer only. Otherwise a refusal renders the page
+// set has no form; a cell posted through HTMX (HX-Target roles-body) gets the
+// matrix and the role list with 200, any refusal named inside, since HTMX swaps
+// a successful answer only, and a viewer who may no longer read the roles gets
+// HX-Refresh. Otherwise a refusal renders the page
 // again with its reason: 409 for a taken name, a role in use, a built-in role or
 // a role changed meanwhile, 400 for invalid input. Each act redirects to the
 // matrix with its filters.

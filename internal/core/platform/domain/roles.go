@@ -115,6 +115,8 @@ func NormalizeRoleName(name string) (string, error) {
 	switch {
 	case name == "":
 		return "", &ValidationError{Field: "name", Message: "is required"}
+	case !utf8.ValidString(name):
+		return "", &ValidationError{Field: "name", Message: "must be valid UTF-8"}
 	case utf8.RuneCountInString(name) > MaxRoleNameLength:
 		return "", &ValidationError{Field: "name", Message: "is too long"}
 	case strings.ContainsFunc(name, unicode.IsControl):
@@ -130,6 +132,8 @@ func NormalizeRoleName(name string) (string, error) {
 func NormalizeRoleDescription(description string) (string, error) {
 	description = strings.TrimSpace(description)
 	switch {
+	case !utf8.ValidString(description):
+		return "", &ValidationError{Field: "description", Message: "must be valid UTF-8"}
 	case utf8.RuneCountInString(description) > MaxRoleDescriptionLength:
 		return "", &ValidationError{Field: "description", Message: "is too long"}
 	case strings.ContainsFunc(description, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\r' }):

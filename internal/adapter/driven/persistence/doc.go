@@ -40,8 +40,9 @@
 // CreateRole, UpdateRole, DeleteRole and SetRolePermission take the same lock,
 // lock the role row, require the version the caller checked and bump it on a
 // real change, recording platform_role.* events by role ID, or role ID and
-// permission key, only then. The down migration of 000034 locks access_roles
-// before it refuses while a custom role exists. An act
+// permission key, only then. The down migration of 000034 locks
+// platform_role_assignments and access_roles, in that order, before it refuses
+// while a custom role exists. An act
 // aborted as a deadlock with startup or a fold runs again once, as they do. Sign-in
 // and startup do not take that lock: their sources stay authoritative. The
 // outbox addresses a tenant account or, for the platform notice, a principal.

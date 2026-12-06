@@ -35,37 +35,7 @@ templ platformRolesMain(state rolesPageState) {
 		<p role="alert" class="bw-veil-danger mb-6 rounded-xl border px-4 py-3 text-sm">{ state.Error }</p>
 	}
 	<div class="grid gap-6">
-		@roleMatrix(state)
-		@ui.Section("roles-custom-title", t(ctx, "platform.roles.custom")) {
-			if len(state.Columns) == len(platformdomain.BuiltinRoles()) {
-				<p class="text-sm text-muted-foreground">{ t(ctx, "platform.roles.none") }</p>
-			} else {
-				<ul class="divide-y">
-					for index, column := range state.Columns {
-						if !column.Builtin {
-							<li class="grid gap-2 py-3 first:pt-0 last:pb-0">
-								<div class="flex flex-wrap items-baseline gap-x-2">
-									<span class="font-medium">{ column.Name }</span>
-									<span class="text-xs text-muted-foreground">{ t(ctx, "platform.roles.members", column.Role.Members) }</span>
-								</div>
-								if column.Role.Description != "" {
-									<p class="whitespace-pre-line text-sm text-muted-foreground">{ column.Role.Description }</p>
-								}
-								if state.Manage && column.Editable {
-									<details class="text-sm" open?={ state.Error != "" && state.Form.Ref == column.Ref }>
-										<summary class="cursor-pointer font-medium">{ t(ctx, "platform.roles.edit") }</summary>
-										<div class="mt-3 grid gap-4">
-											@roleFields(state, "/platform/roles/"+column.Role.ID+"/update", state.formFor(column), column.Role.Version, "role-"+strconv.Itoa(index), t(ctx, "platform.roles.save"))
-											@deleteRoleDialog(state, column, index)
-										</div>
-									</details>
-								}
-							</li>
-						}
-					}
-				</ul>
-			}
-		}
+		@rolesBody(state)
 		if state.Manage {
 			@ui.Section("roles-create-title", t(ctx, "platform.roles.create_heading")) {
 				@roleFields(state, "/platform/roles", state.createForm(), 0, "role-new", t(ctx, "platform.roles.create_save"))
@@ -79,7 +49,8 @@ templ platformRolesMain(state rolesPageState) {
 // role. A cell says whether the role grants the permission itself, through
 // other permissions, or both. On a custom role the viewer may change, a cell
 // they may set has a button that sets the permission to the opposite state,
-// posted through HTMX, which swaps the matrix, or as a plain form without it.
+// posted through HTMX, which swaps the matrix and the role list, or as a plain
+// form without it.
 templ roleMatrix(state rolesPageState) {
 	<section id="role-matrix" aria-labelledby="roles-matrix-title" class="rounded-xl border bg-card shadow-xs">
 		<h2 id="roles-matrix-title" class="border-b px-4 py-3 text-sm font-semibold">{ t(ctx, "platform.roles.matrix") }</h2>
@@ -157,7 +128,7 @@ templ roleMatrix(state rolesPageState) {
 
 templ roleCell(state rolesPageState, column platformdomain.RoleColumn, permission platformdomain.Permission) {
 	if state.Manage && column.Editable && column.Settable[permission] {
-		<form method="post" action={ templ.SafeURL("/platform/roles/" + column.Role.ID + "/permissions") } hx-post={ "/platform/roles/" + column.Role.ID + "/permissions" } hx-target="#role-matrix" hx-swap="outerHTML">
+		<form method="post" action={ templ.SafeURL("/platform/roles/" + column.Role.ID + "/permissions") } hx-post={ "/platform/roles/" + column.Role.ID + "/permissions" } hx-target="#roles-body" hx-swap="outerHTML">
 			<input type="hidden" name="permission" value={ string(permission) }/>
 			<input type="hidden" name="granted" value={ strconv.FormatBool(!column.Explicit[permission]) }/>
 			<input type="hidden" name="resource" value={ state.Resource }/>
@@ -242,4 +213,42 @@ templ deleteRoleDialog(state rolesPageState, column platformdomain.RoleColumn, i
 			</form>
 		}
 	}
+}
+
+// rolesBody is the matrix and the list of custom roles: a cell posted through
+// HTMX swaps both, so the edit forms keep the version the cell act left.
+templ rolesBody(state rolesPageState) {
+	<div id="roles-body" class="grid gap-6">
+		@roleMatrix(state)
+		@ui.Section("roles-custom-title", t(ctx, "platform.roles.custom")) {
+			if len(state.Columns) == len(platformdomain.BuiltinRoles()) {
+				<p class="text-sm text-muted-foreground">{ t(ctx, "platform.roles.none") }</p>
+			} else {
+				<ul class="divide-y">
+					for index, column := range state.Columns {
+						if !column.Builtin {
+							<li class="grid gap-2 py-3 first:pt-0 last:pb-0">
+								<div class="flex flex-wrap items-baseline gap-x-2">
+									<span class="font-medium">{ column.Name }</span>
+									<span class="text-xs text-muted-foreground">{ t(ctx, "platform.roles.members", column.Role.Members) }</span>
+								</div>
+								if column.Role.Description != "" {
+									<p class="whitespace-pre-line text-sm text-muted-foreground">{ column.Role.Description }</p>
+								}
+								if state.Manage && column.Editable {
+									<details class="text-sm" open?={ state.Error != "" && state.Form.Ref == column.Ref }>
+										<summary class="cursor-pointer font-medium">{ t(ctx, "platform.roles.edit") }</summary>
+										<div class="mt-3 grid gap-4">
+											@roleFields(state, "/platform/roles/"+column.Role.ID+"/update", state.formFor(column), column.Role.Version, "role-"+strconv.Itoa(index), t(ctx, "platform.roles.save"))
+											@deleteRoleDialog(state, column, index)
+										</div>
+									</details>
+								}
+							</li>
+						}
+					}
+				</ul>
+			}
+		}
+	</div>
 }

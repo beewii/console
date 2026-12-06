@@ -118,7 +118,8 @@ a role a grant holds cannot be deleted (409). A viewer changes, renames or
 deletes a role only when they hold every permission it grants, before and after
 the change, implications included; anything else is refused with 403, and a cell
 they may not set shows no button. Each cell posts through HTMX and gets the
-matrix back, its refusal included, or posts as a plain form without HTMX. A cell
+matrix and the role list back, a refusal named inside, or posts as a plain form
+without HTMX. A cell
 form asks for a state, granted or not, so sending it twice changes nothing more,
 and a cell decided while another act changed the role is decided again once;
 the edit form carries the role's version, and a role changed since the page was

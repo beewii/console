@@ -36,7 +36,7 @@ func TestNormalizeRoleName(t *testing.T) {
 	if got, err := NormalizeRoleName("  Support desk "); err != nil || got != "Support desk" {
 		t.Fatalf("got %q err=%v", got, err)
 	}
-	for _, name := range []string{"", "   ", strings.Repeat("é", MaxRoleNameLength+1), "a\tb", "Admin:Platform", RoleOperator} {
+	for _, name := range []string{"", "   ", strings.Repeat("é", MaxRoleNameLength+1), "a\tb", "Admin:Platform", RoleOperator, "bad\xff"} {
 		var validation *ValidationError
 		if _, err := NormalizeRoleName(name); !errors.As(err, &validation) || validation.Field != "name" {
 			t.Fatalf("%q: %v", name, err)
@@ -51,7 +51,7 @@ func TestNormalizeRoleDescription(t *testing.T) {
 	if got, err := NormalizeRoleDescription(" Reads tenants.\nNothing else. "); err != nil || got != "Reads tenants.\nNothing else." {
 		t.Fatalf("got %q err=%v", got, err)
 	}
-	for _, description := range []string{strings.Repeat("x", MaxRoleDescriptionLength+1), "a\x00b"} {
+	for _, description := range []string{strings.Repeat("x", MaxRoleDescriptionLength+1), "a\x00b", "bad\xff"} {
 		var validation *ValidationError
 		if _, err := NormalizeRoleDescription(description); !errors.As(err, &validation) || validation.Field != "description" {
 			t.Fatalf("%q: %v", description, err)

@@ -135,26 +135,36 @@ func roleRefusal(ctx context.Context, err error) (int, string) {
 // finishRoleAct answers one role act: back to the matrix, its filters kept,
 // with a notice, or the page again with the refusal and what was typed. A
 // refused permission or a role since deleted shows the plain refusal. A cell
-// posted through HTMX gets the matrix alone, refusal included, with 200:
-// HTMX swaps a successful answer only.
+// posted through HTMX gets the matrix and the role list, whose edit forms
+// carry the role's new version, with its refusal named inside and 200: HTMX
+// swaps a successful answer only.
 func (h *handler) finishRoleAct(w http.ResponseWriter, r *http.Request, err error, notice string, form roleForm) {
 	resource, role := r.PostFormValue("resource"), r.PostFormValue("role")
-	if cell := isHTMX(r) && r.Header.Get("HX-Target") == "role-matrix"; cell {
-		status, message := roleRefusal(r.Context(), err)
-		if err != nil && message == "" {
+	if cell := isHTMX(r) && r.Header.Get("HX-Target") == "roles-body"; cell {
+		_, message := roleRefusal(r.Context(), err)
+		switch {
+		case message != "":
+		case errors.Is(err, platformdomain.ErrForbidden):
+			message = t(r.Context(), "platform.roles.cell_forbidden")
+		case errors.Is(err, platformdomain.ErrNotFound):
+			message = t(r.Context(), "platform.roles.cell_gone")
+		case err != nil:
 			h.platformFailure(w, r, "change platform role", err)
 			return
 		}
 		state, readErr := h.rolesPage(r, resource, role)
 		if readErr != nil {
+			// The viewer may no longer read the roles: reload the page, which
+			// names the refusal.
+			w.Header().Set("HX-Refresh", "true")
 			h.platformFailure(w, r, "read platform roles", readErr)
 			return
 		}
-		state.Cell, state.Notice, state.Error = true, notice, message
-		if status != 0 {
-			state.Notice = ""
+		state.Cell, state.Error = true, message
+		if message == "" {
+			state.Notice = notice
 		}
-		h.render(w, r, http.StatusOK, roleMatrix(state))
+		h.render(w, r, http.StatusOK, rolesBody(state))
 		return
 	}
 	if err == nil {

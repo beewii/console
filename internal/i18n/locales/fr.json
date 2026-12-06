@@ -916,5 +916,7 @@
   "platform.roles.permission_unknown": "Cette permission n'est pas dans le catalogue de la plateforme.",
   "platform.roles.name_taken": "Un autre rôle porte déjà ce nom.",
   "platform.roles.in_use": "Des membres détiennent encore ce rôle. Attribuez-leur d'abord un autre rôle depuis la page de l'équipe.",
-  "platform.roles.builtin": "Les rôles intégrés sont fixes et ne peuvent pas être modifiés."
+  "platform.roles.builtin": "Les rôles intégrés sont fixes et ne peuvent pas être modifiés.",
+  "platform.roles.cell_forbidden": "Vous ne pouvez plus modifier ce rôle : il accorde une permission que vous ne détenez pas. Rien n'a été modifié.",
+  "platform.roles.cell_gone": "Ce rôle n'existe plus."
 }

@@ -1,7 +1,8 @@
 -- Custom roles cannot become built-in ones: their grants would be lost. The
--- table lock waits for a role being created and keeps new ones out until the
--- table is dropped.
-LOCK TABLE access_roles IN ACCESS EXCLUSIVE MODE;
+-- table locks wait for a role being created and keep new ones out until the
+-- table is dropped. They are taken together, grants first, as a team act
+-- reads them, so that neither waits for the other in turn.
+LOCK TABLE platform_role_assignments, access_roles IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM access_roles) THEN

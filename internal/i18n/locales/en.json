@@ -916,5 +916,7 @@
   "platform.roles.permission_unknown": "This permission is not in the platform catalog.",
   "platform.roles.name_taken": "Another role already has this name.",
   "platform.roles.in_use": "Members still hold this role. Give them another role on the team page first.",
-  "platform.roles.builtin": "Built-in roles are fixed and cannot be changed."
+  "platform.roles.builtin": "Built-in roles are fixed and cannot be changed.",
+  "platform.roles.cell_forbidden": "You may not change this role any more: it grants a permission you do not hold. Nothing was changed.",
+  "platform.roles.cell_gone": "This role no longer exists."
 }

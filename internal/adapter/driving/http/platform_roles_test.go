@@ -71,7 +71,7 @@ func TestPlatformRolesPageShowsTheMatrix(t *testing.T) {
 	}
 	// Each cell posts through HTMX and swaps the matrix.
 	form := regexp.MustCompile(`<form[^>]*action="/platform/roles/` + httpCustomRole + `/permissions"[^>]*>`).FindString(body)
-	if !strings.Contains(form, `hx-post="/platform/roles/`+httpCustomRole+`/permissions"`) || !strings.Contains(form, `hx-target="#role-matrix"`) || !strings.Contains(form, `hx-swap="outerHTML"`) {
+	if !strings.Contains(form, `hx-post="/platform/roles/`+httpCustomRole+`/permissions"`) || !strings.Contains(form, `hx-target="#roles-body"`) || !strings.Contains(form, `hx-swap="outerHTML"`) {
 		t.Fatalf("cell form=%q", form)
 	}
 	if !strings.Contains(body, `id="cell-`+httpCustomRole+`-tenants-edit"`) {
@@ -219,7 +219,7 @@ func postCell(t *testing.T, handler http.Handler, form string) *httptest.Respons
 	req := httptest.NewRequest(http.MethodPost, "http://app.localhost:8080/platform/roles/"+httpCustomRole+"/permissions", strings.NewReader(form))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
-	req.Header.Set("HX-Target", "role-matrix")
+	req.Header.Set("HX-Target", "roles-body")
 	req.AddCookie(session())
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -232,8 +232,13 @@ func TestPlatformRoleCellAnswersTheMatrix(t *testing.T) {
 	handler := newStandaloneTestHandler(auth, tenancy, platform)
 	response := postCell(t, handler, "permission=tenants.read&granted=true&resource=tenants")
 	body := response.Body.String()
-	if response.Code != http.StatusOK || !strings.HasPrefix(strings.TrimSpace(body), `<section id="role-matrix"`) || strings.Contains(body, `id="main-content"`) {
+	if response.Code != http.StatusOK || !strings.HasPrefix(strings.TrimSpace(body), `<div id="roles-body"`) || strings.Contains(body, `id="main-content"`) {
 		t.Fatalf("cell: %d %.200s", response.Code, body)
+	}
+	// The role list comes back too, its edit form carrying the role's version
+	// as the cell act left it.
+	if !strings.Contains(body, `id="role-matrix"`) || !strings.Contains(body, `action="/platform/roles/`+httpCustomRole+`/update"`) || !strings.Contains(body, `name="version" value="2"`) {
+		t.Fatal("the cell answer lacks the role list")
 	}
 	if !strings.Contains(body, `role="status"`) || !strings.Contains(body, "The permission is changed") || strings.Contains(body, "Read the platform team") {
 		t.Fatal("the matrix lacks its notice or its filter")
@@ -247,9 +252,20 @@ func TestPlatformRoleCellAnswersTheMatrix(t *testing.T) {
 	if body := response.Body.String(); response.Code != http.StatusOK || !strings.Contains(body, `role="alert"`) || !strings.Contains(body, "This role changed") || strings.Contains(body, `role="status"`) {
 		t.Fatalf("refused cell: %d", response.Code)
 	}
-	platform.actErr = platformdomain.ErrForbidden
-	if response := postCell(t, handler, "permission=tenants.read&granted=false"); response.Code != http.StatusForbidden {
-		t.Fatalf("forbidden cell: %d", response.Code)
+	// A role widened beyond the viewer, or deleted, is named in the matrix too.
+	for err, message := range map[error]string{platformdomain.ErrForbidden: "You may not change this role any more", platformdomain.ErrNotFound: "This role no longer exists"} {
+		platform.actErr = err
+		response := postCell(t, handler, "permission=tenants.read&granted=false")
+		if body := response.Body.String(); response.Code != http.StatusOK || !strings.Contains(body, `role="alert"`) || !strings.Contains(body, message) {
+			t.Fatalf("%v cell: %d", err, response.Code)
+		}
+	}
+	// A viewer who may no longer read the roles gets the page reloaded.
+	access := roleAccess{"manager": {platformdomain.PermissionRolesManage}}
+	staff, staffTenancy := staffFakes("manager")
+	refused := postCell(t, newStaffHandler(staff, staffTenancy, access, &fakePluginHost{}), "permission=tenants.read&granted=false")
+	if refused.Code != http.StatusForbidden || refused.Header().Get("HX-Refresh") != "true" {
+		t.Fatalf("a viewer without team.read: %d %q", refused.Code, refused.Header().Get("HX-Refresh"))
 	}
 }
 

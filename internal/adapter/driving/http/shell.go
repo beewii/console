@@ -142,6 +142,7 @@ func (h *handler) platformCanFor(r *http.Request) ui.PlatformCan {
 		Applications:   held[platformdomain.PermissionApplicationsRead],
 		Plugins:        held[platformdomain.PermissionPluginsUse],
 		Team:           held[platformdomain.PermissionTeamRead],
+		Audit:          held[platformdomain.PermissionAuditRead],
 	}
 }
 

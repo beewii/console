@@ -86,6 +86,14 @@ type Store interface {
 	// RevokeMember removes the console grant only when email is the member's
 	// current address, and otherwise returns a ValidationError on confirm.
 	RevokeMember(ctx context.Context, actor domain.Actor, principalID, email string, assignable []domain.AssignableRole) error
+	// AuditEvents returns at most limit records of the platform journal that
+	// match filter, newest first, after skipping offset of them, with the
+	// current address of their actor and the current name of their subject.
+	// It writes nothing.
+	AuditEvents(ctx context.Context, filter domain.AuditFilter, offset, limit int) ([]domain.AuditEvent, error)
+	// AuditActors returns every principal the platform journal names as an
+	// actor, by address.
+	AuditActors(ctx context.Context) ([]domain.AuditActor, error)
 	// CustomRoles reads every custom platform role with its explicit
 	// permissions and the number of grants holding it, by name.
 	CustomRoles(ctx context.Context) ([]domain.CustomRole, error)

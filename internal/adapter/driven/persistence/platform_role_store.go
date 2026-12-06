@@ -136,24 +136,6 @@ func recordPlatformMemberEvent(ctx context.Context, tx pgx.Tx, actor, action, pr
 	return nil
 }
 
-// syncPlatformRoles returns the distinct roles of every source and keeps
-// principals.platform_role, read by replicas that predate the assignments,
-// as admin:platform when a source grants it and NULL otherwise. An operator
-// is never copied as an administrator.
-func syncPlatformRoles(ctx context.Context, tx pgx.Tx, principalID string, at time.Time) ([]string, error) {
-	var roles []string
-	if err := tx.QueryRow(ctx, `SELECT `+platformRolesColumn+` FROM principals p WHERE p.id = $1`, principalID).Scan(&roles); err != nil {
-		return nil, fmt.Errorf("query platform roles: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE principals SET platform_role = new.role, updated_at = CASE WHEN platform_role IS DISTINCT FROM new.role THEN $2 ELSE updated_at END
-		FROM (SELECT CASE WHEN EXISTS (SELECT 1 FROM platform_role_assignments WHERE principal_id = $1 AND builtin_role = 'admin:platform') THEN 'admin:platform' END AS role) new
-		WHERE id = $1`, principalID, at); err != nil {
-		return nil, fmt.Errorf("synchronize legacy platform role: %w", err)
-	}
-	return roles, nil
-}
-
 // platformRolesColumn selects the sorted, distinct role references of
 // principal p: a built-in role's name, or custom: and a custom role's ID.
 const platformRolesColumn = `ARRAY(SELECT DISTINCT ` + roleRefExpr + ` FROM platform_role_assignments a WHERE a.principal_id = p.id ORDER BY 1)`
@@ -204,9 +186,6 @@ func (s *UserStore) syncConfiguredAdmins(ctx context.Context, emails []string, a
 		if err := setPlatformGrant(ctx, tx, id, sourceConfig, domain.PlatformAdmin, "", at); err != nil {
 			return err
 		}
-		if _, err := syncPlatformRoles(ctx, tx, id, at); err != nil {
-			return err
-		}
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT p.id FROM principals p JOIN platform_role_assignments a ON a.principal_id = p.id AND a.source = 'config'
@@ -221,9 +200,6 @@ func (s *UserStore) syncConfiguredAdmins(ctx context.Context, emails []string, a
 	}
 	for _, id := range removed {
 		if err := setPlatformGrant(ctx, tx, id, sourceConfig, "", "", at); err != nil {
-			return err
-		}
-		if _, err := syncPlatformRoles(ctx, tx, id, at); err != nil {
 			return err
 		}
 	}

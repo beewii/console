@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	authdomain "github.com/beewii/console/internal/core/auth/domain"
 	"github.com/beewii/console/internal/core/tenancy/domain"
@@ -80,6 +81,10 @@ func TestPlatformRoleAssignmentsMigration(t *testing.T) {
 		}
 		_, _ = engine.Close()
 	})
+	// The legacy column exists up to version 34.
+	if err := migrateTestTo(engine, 34); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.owner.Exec(`INSERT INTO principals (email) VALUES ('member@example.com')`); err != nil {
 		t.Fatal(err)
 	}
@@ -166,9 +171,6 @@ func TestSignInKeepsConsoleGrants(t *testing.T) {
 	if got := grantsOf(t, f, principal.ID); len(got) != 1 || got["console"] != authdomain.PlatformOperator {
 		t.Fatalf("grants=%v", got)
 	}
-	if legacyRole(t, f, principal.ID) != "" {
-		t.Fatal("an operator was copied as an administrator")
-	}
 	if _, _, err := f.userStore.ResolvePrincipal(ctx, claims, authdomain.PlatformSources{}, false, time.Now()); !errors.Is(err, authdomain.ErrNotFound) {
 		t.Fatalf("a principal without account was admitted outside standalone mode: %v", err)
 	}
@@ -198,9 +200,6 @@ func TestRefusedSignInCommitsIdentityProviderRevocation(t *testing.T) {
 	}
 	if got := grantsOf(t, f, f.actor.ID); len(got) != 0 {
 		t.Fatalf("grants=%v", got)
-	}
-	if legacyRole(t, f, f.actor.ID) != "" {
-		t.Fatal("legacy role kept")
 	}
 	identity, err = sessions.IdentityByHostTokenHash(ctx, "app.localhost", "", token, now)
 	if err != nil || len(identity.PlatformRoles) != 0 {
@@ -237,7 +236,7 @@ func TestConfiguredAdminsAtSignInAndStartup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(principal.PlatformRoles, []string{authdomain.PlatformAdmin, authdomain.PlatformOperator}) || legacyRole(t, f, principal.ID) != authdomain.PlatformAdmin {
+	if !slices.Equal(principal.PlatformRoles, []string{authdomain.PlatformAdmin, authdomain.PlatformOperator}) {
 		t.Fatalf("roles=%v", principal.PlatformRoles)
 	}
 	var granted time.Time
@@ -273,7 +272,7 @@ func TestConfiguredAdminsAtSignInAndStartup(t *testing.T) {
 	if got := grantsOf(t, f, principal.ID); len(got) != 1 || got["idp"] != authdomain.PlatformOperator {
 		t.Fatalf("grants=%v", got)
 	}
-	if legacyRole(t, f, principal.ID) != "" || memberEvents(t, f, principal.ID, "platform_member.unconfigured") != 1 {
+	if memberEvents(t, f, principal.ID, "platform_member.unconfigured") != 1 {
 		t.Fatal("removal not applied or not audited")
 	}
 	// And back at sign-in alone, then out at sign-in alone.
@@ -464,8 +463,7 @@ func TestOrphanPurgeKeepsAssignedPrincipals(t *testing.T) {
 		`INSERT INTO platform_role_assignments (principal_id, source, builtin_role, granted_at) SELECT id, 'config', 'admin:platform', now() FROM principals WHERE email = 'config@example.com'`,
 		`INSERT INTO platform_role_assignments (principal_id, source, builtin_role, granted_at) SELECT id, 'idp', 'operator:platform', now() FROM principals WHERE email = 'idp@example.com'`,
 		`INSERT INTO platform_role_assignments (principal_id, source, builtin_role, granted_at) SELECT id, 'console', 'operator:platform', now() FROM principals WHERE email = 'console@example.com'`,
-		// The legacy column protects on its own: leave it out of this proof.
-		`UPDATE principals SET platform_role = NULL, updated_at = '2020-01-01' WHERE email LIKE '%@example.com' AND email <> 'platform@example.com'`,
+		`UPDATE principals SET updated_at = '2020-01-01' WHERE email LIKE '%@example.com' AND email <> 'platform@example.com'`,
 	} {
 		if _, err := f.owner.Exec(statement); err != nil {
 			t.Fatal(err)
@@ -676,9 +674,6 @@ func TestOrphanPurgeSkipsAPrincipalBeingGranted(t *testing.T) {
 	if err := setPlatformGrant(ctx, tx, principalID, sourceIdP, authdomain.PlatformOperator, principalID, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := syncPlatformRoles(ctx, tx, principalID, now); err != nil {
-		t.Fatal(err)
-	}
 	// Started after the stamp, before the commit.
 	purge()
 	if err := tx.Commit(ctx); err != nil {
@@ -698,5 +693,157 @@ func TestOrphanPurgeSkipsAPrincipalBeingGranted(t *testing.T) {
 	var left int
 	if err := f.owner.QueryRow(`SELECT count(*) FROM principals WHERE id = $1`, principalID).Scan(&left); err != nil || left != 0 {
 		t.Fatalf("an unassigned aged principal survived: %d %v", left, err)
+	}
+}
+
+// assignmentRows lists every platform role assignment with its provenance.
+func assignmentRows(t *testing.T, f platformStoreFixture) []string {
+	t.Helper()
+	rows, err := f.owner.Query(`SELECT concat_ws('|', principal_id, source, COALESCE(builtin_role, 'custom:' || custom_role_id), granted_by, granted_at) FROM platform_role_assignments ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var assignments []string
+	for rows.Next() {
+		var row string
+		if err := rows.Scan(&row); err != nil {
+			t.Fatal(err)
+		}
+		assignments = append(assignments, row)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return assignments
+}
+
+// Migration 000035 drops the legacy column, and its down migration rebuilds
+// it from the assignments of every source, which both directions keep.
+func TestDropPrincipalsPlatformRoleMigration(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	engine, _, err := newMigrationEngine(ctx, f.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := engine.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+			t.Errorf("restore migrations: %v", err)
+		}
+		_, _ = engine.Close()
+	})
+	app := journalPool(t, f, "console_app")
+	column := func() bool {
+		t.Helper()
+		var exists bool
+		if err := f.owner.QueryRow(`SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'principals' AND column_name = 'platform_role')`).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		return exists
+	}
+	if column() {
+		t.Fatal("principals.platform_role survived the up migration")
+	}
+	role, err := f.store.CreateRole(ctx, platformTeamActor(f), "Support", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, name := range []string{"config", "idp", "console", "overlap", "operator", "custom", "revoked", "control"} {
+		var id string
+		if err := f.owner.QueryRow(`INSERT INTO principals (email, updated_at) VALUES ($1, '2020-01-01') RETURNING id`, name+"@example.com").Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = id
+	}
+	for _, grant := range []struct{ principal, source, builtin, custom string }{
+		{"config", "config", "admin:platform", ""},
+		{"idp", "idp", "admin:platform", ""},
+		{"console", "console", "admin:platform", ""},
+		{"overlap", "idp", "operator:platform", ""},
+		{"overlap", "config", "admin:platform", ""},
+		{"operator", "console", "operator:platform", ""},
+		{"custom", "console", "", role.ID},
+		{"revoked", "idp", "admin:platform", ""},
+	} {
+		if _, err := f.owner.Exec(`INSERT INTO platform_role_assignments (principal_id, source, builtin_role, custom_role_id, granted_by, granted_at) VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, '')::uuid, $5, '2024-05-01')`,
+			ids[grant.principal], grant.source, grant.builtin, grant.custom, f.actor.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A grant removed while the column is gone: the down migration reads
+	// the assignments as they are, not as they were.
+	if _, err := f.owner.Exec(`DELETE FROM platform_role_assignments WHERE principal_id = $1`, ids["revoked"]); err != nil {
+		t.Fatal(err)
+	}
+	assignments := assignmentRows(t, f)
+	purge := func() {
+		t.Helper()
+		if _, err := app.Exec(ctx, `SELECT delete_orphan_principals($1)`, time.Now()); err != nil {
+			t.Fatalf("purge: %v", err)
+		}
+	}
+	kept := func(names ...string) []string {
+		t.Helper()
+		var left []string
+		for _, name := range names {
+			var n int
+			if err := f.owner.QueryRow(`SELECT count(*) FROM principals WHERE email = $1`, name+"@example.com").Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n == 1 {
+				left = append(left, name)
+			}
+		}
+		return left
+	}
+
+	if err := migrateTestTo(engine, 34); err != nil {
+		t.Fatal(err)
+	}
+	if !column() {
+		t.Fatal("down did not restore principals.platform_role")
+	}
+	for name, want := range map[string]string{"config": "admin:platform", "idp": "admin:platform", "console": "admin:platform", "overlap": "admin:platform", "operator": "", "custom": "", "revoked": "", "control": ""} {
+		if got := legacyRole(t, f, ids[name]); got != want {
+			t.Fatalf("down: %s became %q, want %q", name, got, want)
+		}
+	}
+	if got := legacyRole(t, f, f.actor.ID); got != "admin:platform" {
+		t.Fatalf("down: the fixture administrator became %q", got)
+	}
+	_, err = f.owner.Exec(`UPDATE principals SET platform_role = 'operator:platform' WHERE id = $1`, ids["operator"])
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" || pgErr.ConstraintName != "principals_platform_role_check" {
+		t.Fatalf("down: an operator copy was accepted: %v", err)
+	}
+	if got := assignmentRows(t, f); !slices.Equal(got, assignments) {
+		t.Fatalf("down changed the assignments: %v, want %v", got, assignments)
+	}
+	// The restored purge keeps a principal its legacy copy alone protects.
+	var legacy string
+	if err := f.owner.QueryRow(`INSERT INTO principals (email, platform_role, updated_at) VALUES ('legacy@example.com', 'admin:platform', '2020-01-01') RETURNING id`).Scan(&legacy); err != nil {
+		t.Fatal(err)
+	}
+	purge()
+	everyone := []string{"config", "idp", "console", "overlap", "operator", "custom", "revoked", "control", "legacy"}
+	if got := kept(everyone...); !slices.Equal(got, []string{"config", "idp", "console", "overlap", "operator", "custom", "legacy"}) {
+		t.Fatalf("version 34 purge kept %v", got)
+	}
+
+	if err := engine.Steps(1); err != nil {
+		t.Fatal(err)
+	}
+	if column() {
+		t.Fatal("up again kept principals.platform_role")
+	}
+	if got := assignmentRows(t, f); !slices.Equal(got, assignments) {
+		t.Fatalf("up changed the assignments: %v, want %v", got, assignments)
+	}
+	// Only an assignment protects now, whatever role it holds.
+	purge()
+	if got := kept(everyone...); !slices.Equal(got, []string{"config", "idp", "console", "overlap", "operator", "custom"}) {
+		t.Fatalf("version 35 purge kept %v", got)
 	}
 }

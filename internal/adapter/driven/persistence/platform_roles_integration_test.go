@@ -107,8 +107,8 @@ func TestCustomRoleActs(t *testing.T) {
 		t.Fatal(err)
 	}
 	member := principalByEmail(t, f, "support@example.com")
-	if got := grantsOf(t, f, member); got["console"] != role.Ref() || legacyRole(t, f, member) != "" {
-		t.Fatalf("grants=%v legacy=%q", got, legacyRole(t, f, member))
+	if got := grantsOf(t, f, member); got["console"] != role.Ref() {
+		t.Fatalf("grants=%v", got)
 	}
 	team, err := f.store.Team(ctx)
 	if err != nil {

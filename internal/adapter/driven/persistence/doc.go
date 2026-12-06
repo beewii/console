@@ -16,8 +16,9 @@
 // ResolvePrincipal rewrites the config and idp rows of the signing-in
 // principal; SyncConfiguredAdmins, run by serve before it listens under an
 // advisory lock, the config rows of the configured list. Both audit real
-// changes only as platform_member.* events and keep principals.platform_role
-// as an admin:platform copy for older replicas. fold_pending_principal, owned
+// changes only as platform_member.* events. platform_role_assignments is the
+// only store of platform roles: migration 000035 dropped the
+// principals.platform_role copy older replicas read. fold_pending_principal, owned
 // by the owner and reading accounts past forced row security, merges a
 // pending principal into the identity that now carries its verified address,
 // audited as platform_member.folded. Every writer of an assignment locks the

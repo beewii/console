@@ -200,7 +200,7 @@ func TestRestrictedOwnerKeepsLinkedPrincipals(t *testing.T) {
 	}
 	age := func() {
 		t.Helper()
-		f.exec(t, `UPDATE principals SET updated_at = '2020-01-01' WHERE platform_role IS NULL`)
+		f.exec(t, `UPDATE principals SET updated_at = '2020-01-01'`)
 	}
 	survivors := func(path string) {
 		t.Helper()
@@ -264,7 +264,7 @@ func TestRestrictedOwnerPlatformRoleAssignments(t *testing.T) {
 
 	f.exec(t, `INSERT INTO principals (email) VALUES ('console-only@restricted.test'), ('orphan-c@restricted.test')`)
 	f.exec(t, `INSERT INTO platform_role_assignments (principal_id, source, builtin_role, granted_by, granted_at) SELECT id, 'console', 'operator:platform', $1::uuid, now() FROM principals WHERE email = 'console-only@restricted.test'`, known.ID)
-	f.exec(t, `UPDATE principals SET updated_at = '2020-01-01' WHERE platform_role IS NULL`)
+	f.exec(t, `UPDATE principals SET updated_at = '2020-01-01'`)
 	now := time.Now()
 	if err := NewAccessEmailStore(f.app).Purge(ctx, now, now); err != nil {
 		t.Fatalf("access data purge: %v", err)

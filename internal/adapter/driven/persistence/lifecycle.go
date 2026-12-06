@@ -172,7 +172,9 @@ func (s *LifecycleStore) PurgeDue(ctx context.Context) (purged, deferred int, er
 // lifecycle lock, which purge_resource takes again. A tenant no longer due
 // is left for a later batch.
 func (s *LifecycleStore) purgeNoticedTenant(ctx context.Context, tenantID string) (bool, error) {
-	tx, err := s.pool.Begin(ctx)
+	// Read committed, whatever the connection default: the check after the
+	// lock must see a cancellation committed while this waited for it.
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return false, err
 	}

@@ -6,10 +6,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	pluginsdomain "github.com/beewii/console/internal/core/plugins/domain"
 	"github.com/beewii/console/internal/core/tenancy/domain"
@@ -142,10 +145,38 @@ func TestPluginActivationCommitsAfterItsHook(t *testing.T) {
 	}
 }
 
+// repeatableReadPool connects as role with repeatable read as the default
+// isolation, which a store must override where it relies on read committed.
+func repeatableReadPool(t *testing.T, f platformStoreFixture, role string) *pgxpool.Pool {
+	t.Helper()
+	pool, err := Open(t.Context(), roleDatabaseURL(t, f.databaseURL, role, role)+"&default_transaction_isolation=repeatable%20read", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	var isolation string
+	if err := pool.QueryRow(t.Context(), `SHOW default_transaction_isolation`).Scan(&isolation); err != nil || isolation != "repeatable read" {
+		t.Fatalf("isolation = %q, %v", isolation, err)
+	}
+	return pool
+}
+
 // An offer change waits for an enable in progress, then withdraws what it
-// committed: no activation outlives the offer that allowed it.
+// committed: no activation outlives the offer that allowed it, whatever the
+// default isolation of the connection.
 func TestPluginWithdrawalWaitsForAnEnableInProgress(t *testing.T) {
-	f, store := activationFixture(t)
+	for _, repeatable := range []bool{false, true} {
+		t.Run(fmt.Sprintf("repeatable=%v", repeatable), func(t *testing.T) {
+			f, store := activationFixture(t)
+			if repeatable {
+				store = NewPluginActivationStore(repeatableReadPool(t, f, "console_app"))
+			}
+			testWithdrawalWaitsForAnEnable(t, f, store)
+		})
+	}
+}
+
+func testWithdrawalWaitsForAnEnable(t *testing.T, f platformStoreFixture, store *PluginActivationStore) {
 	ctx := t.Context()
 	if _, err := store.ReplaceOffer(ctx, pluginsdomain.Offer{Plugin: "example", Audience: pluginsdomain.AudienceAll}); err != nil {
 		t.Fatal(err)
@@ -270,6 +301,78 @@ func TestPluginActivationOfATenantPendingDeletionAndItsPurge(t *testing.T) {
 	var left int
 	if err := f.owner.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM plugin_activations WHERE tenant_id=$1) + (SELECT count(*) FROM plugin_activation_events WHERE tenant_id=$1) + (SELECT count(*) FROM tenants WHERE id=$1)`, activationTenantB).Scan(&left); err != nil || left != 0 {
 		t.Fatalf("rows left after the purge = %d, %v", left, err)
+	}
+}
+
+// A deletion cancelled while the worker waits for the lifecycle lock is
+// neither announced nor purged, whatever the default isolation.
+func TestPurgeNoticeSkipsADeletionCancelledWhileItWaited(t *testing.T) {
+	f, store := activationFixture(t)
+	ctx := t.Context()
+	provision := journalPool(t, f, "console_provisioner")
+	owner := journalPool(t, f, "console")
+	if _, err := store.ReplaceOffer(ctx, pluginsdomain.Offer{Plugin: "example", Audience: pluginsdomain.AudienceAll}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Enable(ctx, activationTenantB, "example", "", noPrepare); err != nil {
+		t.Fatal(err)
+	}
+	life := NewLifecycleStore(provision)
+	deletion, err := life.ScheduleDeletion(ctx, journalActor, "tenant", activationTenantB, activationTenantB, nil, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := life.ConfirmExport(ctx, journalActor, "tenant", activationTenantB, activationTenantB, &domain.WriteCondition{UpdatedAtMicros: []int64{deletion.DeletedAt.UnixMicro()}}, strings.Repeat("e", 64)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `UPDATE resource_deletions SET deleted_at=clock_timestamp()-interval '2 hours',purge_after=clock_timestamp()-interval '1 hour' WHERE tenant_id=$1`, activationTenantB); err != nil {
+		t.Fatal(err)
+	}
+	// A canceller holds the exclusive lock while the worker waits for it,
+	// then withdraws the confirmation and commits.
+	cancel, err := owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cancel.Rollback(ctx) }()
+	if _, err := cancel.Exec(ctx, `SELECT pg_advisory_xact_lock(1935761755,2)`); err != nil {
+		t.Fatal(err)
+	}
+	var notices []string
+	noticing := NewNoticingLifecycleStore(repeatableReadPool(t, f, "console_webhook"), func(_ context.Context, tenantID string, _ []string) {
+		notices = append(notices, tenantID)
+	})
+	type result struct {
+		purged bool
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		purged, err := noticing.purgeNoticedTenant(ctx, activationTenantB)
+		done <- result{purged, err}
+	}()
+	var waiting bool
+	for range 100 {
+		if err := owner.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !waiting {
+		t.Fatal("the worker never waited for the lock")
+	}
+	if _, err := cancel.Exec(ctx, `UPDATE resource_deletions SET confirmed_at = NULL, export_sha256 = NULL WHERE tenant_id = $1 AND resource_id = $1`, activationTenantB); err != nil {
+		t.Fatal(err)
+	}
+	if err := cancel.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := <-done
+	if got.err != nil || got.purged || len(notices) != 0 {
+		t.Fatalf("purge after a cancellation = %+v, notices %v", got, notices)
 	}
 }
 

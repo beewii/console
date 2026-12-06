@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
-	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -55,19 +54,24 @@ func (m *Manager) OnTenantPurge(ctx context.Context, plugin, tenantID string) er
 func isTenantPlugin(plugin Plugin) bool { return plugin.Manifest.Scope == pluginsdk.ScopeTenant }
 
 // hook calls a lifecycle hook of the live process of a plugin that accepts
-// serves, restarting it first like a UI request, under the start timeout.
+// serves, restarting it first like a UI request. One start timeout covers the
+// wait for the process and the call: a restart in progress when it expires
+// completes for the next caller, under its own bound, and the hook fails.
 // Unimplemented means a plugin without the hook, which succeeds.
 func (m *Manager) hook(ctx context.Context, name string, accepts func(Plugin) bool, call func(context.Context, pluginv1.PluginClient) error) error {
+	ctx, cancel := context.WithTimeout(ctx, m.options.StartTimeout)
+	defer cancel()
 	_, client, _, err := m.acquire(ctx, name, func(Plugin) bool { return true }, accepts)
 	if err != nil {
 		return fmt.Errorf("plugin %s: %w", name, err)
 	}
-	return callHook(ctx, m.options.StartTimeout, client, call)
+	return callHook(ctx, client, call)
 }
 
-func callHook(ctx context.Context, timeout time.Duration, client pluginv1.PluginClient, call func(context.Context, pluginv1.PluginClient) error) error {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+func callHook(ctx context.Context, client pluginv1.PluginClient, call func(context.Context, pluginv1.PluginClient) error) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("hook not called: %w", err)
+	}
 	err := call(ctx, client)
 	switch status.Code(err) {
 	case codes.OK, codes.Unimplemented:
@@ -121,7 +125,9 @@ func Uninstall(ctx context.Context, options Options, name string) error {
 		return fmt.Errorf("plugin %s: %w", name, err)
 	}
 	defer loaded.client.Kill()
-	return callHook(ctx, options.StartTimeout, loaded.rpc, func(ctx context.Context, client pluginv1.PluginClient) error {
+	ctx, cancel := context.WithTimeout(ctx, options.StartTimeout)
+	defer cancel()
+	return callHook(ctx, loaded.rpc, func(ctx context.Context, client pluginv1.PluginClient) error {
 		_, err := client.OnUninstall(ctx, &pluginv1.OnUninstallRequest{})
 		return err
 	})

@@ -13,7 +13,8 @@ templ adminPluginsMain(state adminPluginsState) {
 		@ui.Notice("success") {
 			if state.Notice == "enabled" {
 				{ t(ctx, "plugins.notice.enabled", state.NoticeTitle) }
-			} else {
+			}
+			if state.Notice == "disabled" {
 				{ t(ctx, "plugins.notice.disabled", state.NoticeTitle) }
 			}
 		}

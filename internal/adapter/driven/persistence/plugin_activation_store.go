@@ -52,7 +52,10 @@ func (s *PluginActivationStore) Offers(ctx context.Context) ([]pluginsdomain.Off
 }
 
 func (s *PluginActivationStore) ReplaceOffer(ctx context.Context, offer pluginsdomain.Offer) ([]string, error) {
-	tx, err := s.pool.Begin(ctx)
+	// Read committed, whatever the connection default: once the offer row an
+	// enable holds is free, the withdrawal must see the activation it
+	// committed.
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return nil, fmt.Errorf("begin plugin offer: %w", err)
 	}

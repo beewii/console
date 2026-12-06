@@ -313,6 +313,11 @@ func TestTenantOwnerEnablesAndDisablesAnOfferedPlugin(t *testing.T) {
 	if !strings.Contains(notice, "Notes is enabled.") {
 		t.Fatalf("no notice for the enabled plugin:\n%s", notice)
 	}
+	for _, query := range []string{"plugin=notes", "notice=bogus&plugin=notes", "notice=disabled&plugin=missing"} {
+		if body := serve(handler, pluginRequest(http.MethodGet, "/admin/plugins?"+query, nil, false)).Body.String(); strings.Contains(body, "is disabled.") || strings.Contains(body, "is enabled.") {
+			t.Fatalf("%s shows a notice:\n%s", query, body)
+		}
+	}
 	if response := serve(handler, pluginForm("/admin/plugins", url.Values{"plugin": {"notes"}, "action": {"disable"}})); response.Code != http.StatusSeeOther {
 		t.Fatalf("disable: status %d", response.Code)
 	}

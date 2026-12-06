@@ -70,15 +70,12 @@ func (h *handler) adminPlugins(w http.ResponseWriter, r *http.Request) {
 		h.tenancyFailure(w, r, "read tenant plugins", err)
 		return
 	}
-	if title := r.URL.Query().Get("plugin"); title != "" {
-		state.Notice = r.URL.Query().Get("notice")
+	// A notice names a known act on a listed plugin, else none shows.
+	if notice := r.URL.Query().Get("notice"); notice == "enabled" || notice == "disabled" {
 		for _, row := range state.Rows {
-			if row.Name == title {
-				state.NoticeTitle = row.Title
+			if row.Name == r.URL.Query().Get("plugin") {
+				state.Notice, state.NoticeTitle = notice, row.Title
 			}
-		}
-		if state.NoticeTitle == "" {
-			state.Notice = ""
 		}
 	}
 	h.renderAdminPlugins(w, r, http.StatusOK, state)

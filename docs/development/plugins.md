@@ -182,7 +182,7 @@ The tenant owner (`manage_plugins`) lists the plugins offered to the tenant on
 plugin is absent from every tenant surface: its console, member and public
 pages answer the 404 of an unknown plugin before its process is reached, the
 shells and `/admin/plugins` link none of its pages, its Host calls for that
-tenant answer `FailedPrecondition`, and its events and views skip the tenant.
+tenant answer `FailedPrecondition`.
 A failure to read the activation is a `no-store` 500, never an open page.
 Every enable, disable and withdrawal is recorded in
 `plugin_activation_events`, with the acting user when there is one, and never
@@ -217,8 +217,9 @@ The purge worker starts its own plugin processes, as `serve` does, when
 `CONSOLE_PLUGINS_DIR` is set. It takes the exclusive lifecycle lock, checks
 again that the deletion is confirmed and due, calls `OnTenantPurge`, then
 purges, all in one transaction, so a deletion cancelled meanwhile gets no
-notice. Tenant writes, enables included, wait for the hooks of that purge,
-which the start timeout bounds per plugin.
+notice. Tenant writes, enables included, wait for the hooks of that purge:
+one start timeout bounds each, a restart of the plugin included, except
+that a restart in progress completes under its own bound first.
 
 `console plugins uninstall <name>` starts the plugin alone, with
 `PLUGIN_LIFECYCLE=uninstall` and its own variables, as the database owner

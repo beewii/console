@@ -154,12 +154,25 @@
 // tenant owner's Applications page only. A failed read shows a notice and
 // keeps the page.
 //
-// GET /admin/plugins lists the loaded tenant plugins for manage_plugins, held
-// by the tenant owner alone, also when Options.Plugins is nil, so the
-// Workspace link never fails; a platform plugin is invisible there and is 404
-// under /plugins/. Each title and description is the descriptor's display
+// GET /admin/plugins lists the loaded tenant plugins Options.PluginActivation
+// offers to the tenant, for manage_plugins, held by the tenant owner alone,
+// also when Options.Plugins is nil, so the Workspace link never fails; a
+// platform plugin is invisible there and is 404 under /plugins/. Each row
+// carries an enable or disable form, and the link to its console once it is
+// on. POST /admin/plugins, behind the same permission and registered with both
+// options, turns one on or off: 303 back with a notice, 404 for a plugin that
+// is not loaded, not tenant-scoped or not offered, 409 for a tenant pending
+// deletion, and the page with a 502 when OnEnable refuses, never showing the
+// plugin's error. Each title and description is the descriptor's display
 // name (or the plugin name) and description, escaped: the one UI text not
 // from a catalog, since a plugin ships its own catalogs.
+//
+// A tenant plugin serves only the tenants that enabled it: every tenant mount,
+// console, member and public, checks Options.PluginActivation once the body is
+// read and before the plugin target is resolved, and answers a plugin that is
+// off with the 404 of an unknown plugin, a failed read with a no-store 500.
+// Without Options.PluginActivation every tenant plugin is off. The shells link
+// the tenant entries of enabled plugins only.
 //
 // When Options.Plugins is set, /plugins/{plugin}/ forwards any method to the
 // admin routes of a tenant plugin, after requireAuth and the tenant
@@ -237,7 +250,13 @@
 // signed-in principal; holding plugins.use adds that role to the routes a
 // grant opens to it. A platform page
 // carries the principal ID and that role instead of the tenant and user
-// headers.
+// headers. With Options.PluginActivation and Options.Platform, a viewer who
+// also holds plugins.offer sees on that page an offer form per tenant plugin,
+// with the tenants ListTenants returns and the revision it shows, and POST
+// /platform/plugins, behind plugins.offer, saves it: 303 with a notice, 409
+// with the current offer when the revision is stale, 422 for a listed offer
+// without an existing tenant, 404 for a plugin that is not a loaded tenant
+// plugin.
 //
 // Public plugin routes are mounted at NewHandler time from the manifests the
 // plugin host lists, after every host route and before the not-found

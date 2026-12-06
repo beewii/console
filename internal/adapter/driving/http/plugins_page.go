@@ -197,7 +197,8 @@ func (h *handler) onBaseHost(r *http.Request) bool {
 // host those of the principal pages, and for the tenant of the request, the
 // selected one on the base host, those of the tenant console for a viewer
 // who manages plugins and the member entries of each organization of
-// accesses, both mounts being served on either host.
+// accesses, both mounts being served on either host, for the plugins the
+// tenant enabled.
 func (h *handler) userPluginNavigation(r *http.Request, s *ui.Shell, accesses []tenantdomain.OrganizationAccess) {
 	if h.plugins == nil {
 		return
@@ -208,7 +209,13 @@ func (h *handler) userPluginNavigation(r *http.Request, s *ui.Shell, accesses []
 			return
 		}
 	}
-	navigation := pluginNavigator{h: h, r: r, plugins: h.plugins.List(), grants: map[string][]string{}}
+	// The tenant entries lead to the plugins the tenant enabled only.
+	enabled, err := h.enabledPlugins(r.Context(), tenantFromRequest(r).ID)
+	if err != nil {
+		h.logger.ErrorContext(r.Context(), "read plugin activation", "error", err)
+		return
+	}
+	navigation := pluginNavigator{h: h, r: r, plugins: h.plugins.List(), grants: map[string][]string{}, enabled: enabled}
 	if s.Can.ManagePlugins {
 		s.Plugins = append(s.Plugins, navigation.links(pluginsdk.ScopeTenant, pluginsdk.RouteHostTenant, pluginsdk.RouteAccessAdmin, tenantRoles(r), "/plugins/")...)
 	}
@@ -256,12 +263,14 @@ func (h *handler) platformPluginNavigation(r *http.Request) []ui.PluginLink {
 }
 
 // pluginNavigator resolves the plugin entries of one page, reading the grants
-// of a plugin once per set of roles.
+// of a plugin once per set of roles. enabled holds the tenant plugins the
+// tenant of the page enabled; a tenant plugin outside it gets no entry.
 type pluginNavigator struct {
 	h       *handler
 	r       *http.Request
 	plugins []PluginInfo
 	grants  map[string][]string
+	enabled map[string]bool
 }
 
 // links lists the navigation entries of the plugins of scope that lead to a
@@ -273,7 +282,7 @@ func (n *pluginNavigator) links(scope pluginsdk.Scope, host pluginsdk.RouteHost,
 	ctx := n.r.Context()
 	var links []ui.PluginLink
 	for _, plugin := range n.plugins {
-		if !plugin.HasUI || plugin.Manifest.Scope != scope || len(plugin.Manifest.Navigation) == 0 {
+		if !plugin.HasUI || plugin.Manifest.Scope != scope || len(plugin.Manifest.Navigation) == 0 || (scope == pluginsdk.ScopeTenant && !n.enabled[plugin.Name]) {
 			continue
 		}
 		key := plugin.Name + "\x00" + strings.Join(roles, ",")

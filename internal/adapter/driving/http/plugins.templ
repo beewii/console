@@ -1,14 +1,33 @@
 package httpadapter
 
-import "github.com/beewii/console/internal/adapter/driving/http/ui"
+import (
+	"github.com/axadrn/shadcn-templ/v2/components/button"
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
+)
 
-templ adminPluginsMain(plugins []pluginRow) {
+// adminPluginsMain lists the plugins the platform offers to the tenant, each
+// with a control to turn it on or off and, when it is on, its console.
+templ adminPluginsMain(state adminPluginsState) {
 	@pageHeader(t(ctx, "nav.plugins"), t(ctx, "plugins.lead"))
-	if len(plugins) == 0 {
-		@ui.EmptyState(t(ctx, "plugins.empty.title"), t(ctx, "plugins.empty.description"))
+	if state.NoticeTitle != "" {
+		@ui.Notice("success") {
+			if state.Notice == "enabled" {
+				{ t(ctx, "plugins.notice.enabled", state.NoticeTitle) }
+			} else {
+				{ t(ctx, "plugins.notice.disabled", state.NoticeTitle) }
+			}
+		}
+	}
+	if state.Error != "" {
+		@ui.Notice("danger") {
+			{ state.Error }
+		}
+	}
+	if len(state.Rows) == 0 {
+		@ui.EmptyState(t(ctx, "plugins.none_offered.title"), t(ctx, "plugins.none_offered.description"))
 	} else {
 		<ul class="divide-y rounded-xl border bg-card shadow-xs">
-			for _, plugin := range plugins {
+			for _, plugin := range state.Rows {
 				<li class="flex flex-wrap items-start justify-between gap-4 p-4">
 					<div class="flex min-w-0 items-start gap-3">
 						@ui.AppTile(plugin.Title, "")
@@ -20,13 +39,38 @@ templ adminPluginsMain(plugins []pluginRow) {
 							<p class="mt-1 flex gap-3 font-mono text-xs text-muted-foreground"><span>{ plugin.Name }</span><span>{ t(ctx, "plugins.version", plugin.Version) }</span></p>
 						</div>
 					</div>
-					if plugin.Link.Href != "" {
-						<a href={ templ.SafeURL(plugin.Link.Href) } { pluginLinkBoost(plugin.Link)... } class="text-sm font-medium underline underline-offset-4 focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{ t(ctx, "plugins.open", plugin.Title) }</a>
-					} else if !plugin.HasUI {
-						<span class="text-sm text-muted-foreground">{ t(ctx, "plugins.no_ui") }</span>
-					}
+					<div class="flex flex-wrap items-center gap-3">
+						if plugin.Enabled {
+							if plugin.Link.Href != "" {
+								<a href={ templ.SafeURL(plugin.Link.Href) } { pluginLinkBoost(plugin.Link)... } class="text-sm font-medium underline underline-offset-4 focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{ t(ctx, "plugins.open", plugin.Title) }</a>
+							} else if !plugin.HasUI {
+								<span class="text-sm text-muted-foreground">{ t(ctx, "plugins.no_ui") }</span>
+							}
+						}
+						@pluginToggle(plugin)
+					</div>
 				</li>
 			}
 		</ul>
 	}
+}
+
+// pluginToggle turns one plugin on or off for the tenant.
+templ pluginToggle(plugin pluginRow) {
+	<form method="post" action="/admin/plugins" class="flex items-center gap-2">
+		<input type="hidden" name="plugin" value={ plugin.Name }/>
+		if plugin.Enabled {
+			<span class="text-xs text-muted-foreground">{ t(ctx, "plugins.state.enabled") }</span>
+			<input type="hidden" name="action" value="disable"/>
+			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm, Attributes: templ.Attributes{"aria-label": t(ctx, "plugins.disable_named", plugin.Title)}}) {
+				{ t(ctx, "plugins.disable") }
+			}
+		} else {
+			<span class="text-xs text-muted-foreground">{ t(ctx, "plugins.state.disabled") }</span>
+			<input type="hidden" name="action" value="enable"/>
+			@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm, Attributes: templ.Attributes{"aria-label": t(ctx, "plugins.enable_named", plugin.Title)}}) {
+				{ t(ctx, "plugins.enable") }
+			}
+		}
+	</form>
 }

@@ -43,6 +43,9 @@ type Options struct {
 	// their permissions are granted to, none without it.
 	Plugins      PluginHost
 	PluginGrants PluginGrants
+	// PluginActivation offers tenant plugins and turns them on per tenant;
+	// without it every tenant plugin is off.
+	PluginActivation PluginActivation
 	// Applications reads the declared applications for /platform/applications.
 	// Nil means none are declared.
 	Applications applicationDirectory
@@ -93,6 +96,7 @@ type handler struct {
 	platformAccess         platformAccess
 	plugins                PluginHost
 	pluginGrants           PluginGrants
+	pluginActivation       PluginActivation
 	pluginTransport        http.RoundTripper
 	applications           applicationDirectory
 	authOrigin             *url.URL
@@ -154,7 +158,7 @@ func NewHandler(options Options) http.Handler {
 		tenancy = newCachedTenancyResolver(tenancy, options.TenantCacheTTL)
 	}
 	h := &handler{
-		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform, platformAccess: options.PlatformAccess, applications: options.Applications, plugins: options.Plugins, pluginGrants: options.PluginGrants, pluginTransport: newPluginTransport(),
+		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform, platformAccess: options.PlatformAccess, applications: options.Applications, plugins: options.Plugins, pluginGrants: options.PluginGrants, pluginActivation: options.PluginActivation, pluginTransport: newPluginTransport(),
 		authOrigin:       authOrigin,
 		privacyNoticeURL: options.PrivacyNoticeURL, sourceURL: options.SourceURL, deletionRetention: options.DeletionRetention, baseHostname: baseHostname,
 		sessionTTL: options.SessionTTL, authRequestTTL: options.AuthRequestTTL, authHandoffTTL: options.AuthHandoffTTL,
@@ -233,6 +237,9 @@ func NewHandler(options Options) http.Handler {
 		// Registered without plugins too, so the console link never leads to a
 		// 404; only a platform plugin opens under it.
 		h.baseMux.HandleFunc("GET /platform/plugins", h.requirePlatformPermission(platformdomain.PermissionPluginsUse, h.platformPlugins))
+		if h.plugins != nil && h.pluginActivation != nil && h.platform != nil {
+			h.baseMux.HandleFunc("POST /platform/plugins", h.requirePlatformPermission(platformdomain.PermissionPluginsOffer, h.platformOfferPlugin))
+		}
 		if h.plugins != nil {
 			h.baseMux.HandleFunc("/platform/plugins/{plugin}/{path...}", h.requirePlatformPermission(platformdomain.PermissionPluginsUse, h.platformPluginProxy))
 		}
@@ -346,6 +353,9 @@ func (h *handler) registerApplicationRoutes(mux *http.ServeMux, authLimiter *aut
 	// 404. Plugin settings are not a resource an external control plane owns,
 	// so the plugin pages are gated by the permission alone.
 	mux.HandleFunc("GET /admin/plugins", h.requirePermission(tenantdomain.PermissionManagePlugins, h.adminPlugins))
+	if h.plugins != nil && h.pluginActivation != nil {
+		mux.HandleFunc("POST /admin/plugins", h.requirePermission(tenantdomain.PermissionManagePlugins, h.adminSetPlugin))
+	}
 	if h.plugins != nil {
 		mux.HandleFunc("/plugins/{plugin}/{path...}", h.requirePluginPermission(h.pluginProxy))
 		mux.HandleFunc("/o/{organizationSlug}/plugins/{plugin}/{path...}", h.requireAuth(h.memberPluginProxy))

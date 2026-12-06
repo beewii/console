@@ -668,49 +668,156 @@ func TestTeamActSeesARevocationCommittedWhileItWaits(t *testing.T) {
 	}
 }
 
-// A fold, at the first sign-in of the person, moves the console grant to the
-// survivor and queues it the notice the pending principal was owed: the
-// sign-in may still be refused, on a tenant host without an account.
-func TestFoldMovesTheGrantAndItsNotice(t *testing.T) {
-	f := newPlatformStoreFixture(t)
-	ctx := t.Context()
-	known, _, err := f.userStore.ResolvePrincipal(ctx, memberClaims("known", "old@example.com"), authdomain.PlatformSources{IdP: platformdomain.RoleOperator}, true, time.Now())
+// appMail is the outbox as the worker reads it.
+func appMail(t *testing.T, f platformStoreFixture) *AccessEmailStore {
+	t.Helper()
+	pool, err := Open(t.Context(), roleDatabaseURL(t, f.databaseURL, "console_app", "console_app"), 4)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The survivor's own notice of an earlier grant was delivered.
-	if _, err := f.owner.Exec(`INSERT INTO access_email_outbox (message_type, principal_id, status, sent_at) VALUES ('platform_access.send.v1', $1, 'sent', now())`, known.ID); err != nil {
+	t.Cleanup(pool.Close)
+	return NewAccessEmailStore(pool)
+}
+
+// foldPending signs in, as known's identity, with the address a manager just
+// added as a pending member: the pending principal folds into known.
+func foldPending(t *testing.T, f platformStoreFixture) {
+	t.Helper()
+	if _, _, err := f.userStore.ResolvePrincipal(t.Context(), memberClaims("known", "new-address@example.com"), authdomain.PlatformSources{IdP: platformdomain.RoleOperator}, true, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	delivered := platformNoticeID(t, f, known.ID)
+}
+
+func knownPrincipal(t *testing.T, f platformStoreFixture) string {
+	t.Helper()
+	known, _, err := f.userStore.ResolvePrincipal(t.Context(), memberClaims("known", "old@example.com"), authdomain.PlatformSources{IdP: platformdomain.RoleOperator}, true, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return known.ID
+}
+
+// A fold, at the first sign-in of the person, moves the console grant and the
+// notice the pending principal was owed to the survivor: the sign-in may still
+// be refused, on a tenant host without an account.
+func TestFoldMovesTheGrantAndItsNotice(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	known := knownPrincipal(t, f)
+	// The survivor's own notice of an earlier grant was delivered.
+	if _, err := f.owner.Exec(`INSERT INTO access_email_outbox (message_type, principal_id, status, sent_at) VALUES ('platform_access.send.v1', $1, 'sent', now())`, known); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.store.AddMember(ctx, platformTeamActor(f), "new-address@example.com", platformdomain.RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
-	pending := principalByEmail(t, f, "new-address@example.com")
-	if _, _, rows := platformNotice(t, f, pending); rows != 1 {
-		t.Fatalf("notice rows=%d", rows)
-	}
-	if _, _, err := f.userStore.ResolvePrincipal(ctx, memberClaims("known", "new-address@example.com"), authdomain.PlatformSources{IdP: platformdomain.RoleOperator}, true, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if got := grantsOf(t, f, known.ID); got["console"] != platformdomain.RoleAdmin {
+	owed := platformNoticeID(t, f, principalByEmail(t, f, "new-address@example.com"))
+	foldPending(t, f)
+	if got := grantsOf(t, f, known); got["console"] != platformdomain.RoleAdmin {
 		t.Fatalf("survivor grants=%v", got)
 	}
 	var notices int
 	if err := f.owner.QueryRow(`SELECT count(*) FROM access_email_outbox WHERE message_type = 'platform_access.send.v1'`).Scan(&notices); err != nil || notices != 1 {
 		t.Fatalf("notices=%d err=%v", notices, err)
 	}
-	if status, attempts, _ := platformNotice(t, f, known.ID); status != "pending" || attempts != 0 || platformNoticeID(t, f, known.ID) == delivered {
-		t.Fatalf("survivor notice status=%q attempts=%d", status, attempts)
+	if status, _, _ := platformNotice(t, f, known); status != "pending" || platformNoticeID(t, f, known) != owed {
+		t.Fatalf("survivor notice status=%q", status)
 	}
-	appPool, err := Open(ctx, roleDatabaseURL(t, f.databaseURL, "console_app", "console_app"), 2)
+	claimed, err := appMail(t, f).Claim(ctx, time.Now(), time.Minute, 5)
+	if err != nil || claimed.ID != owed || claimed.PrincipalID != known || claimed.Recipient != "new-address@example.com" {
+		t.Fatalf("claimed=%+v err=%v", claimed, err)
+	}
+}
+
+// A notice a worker is sending when the fold runs moves as it is: the worker
+// completes it, and nothing is queued to send it again.
+func TestFoldOfANoticeBeingSentDeliversItOnce(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	known := knownPrincipal(t, f)
+	if err := f.store.AddMember(ctx, platformTeamActor(f), "new-address@example.com", platformdomain.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	mail := appMail(t, f)
+	claimed, err := mail.Claim(ctx, time.Now(), time.Minute, 5)
+	if err != nil || claimed.Recipient != "new-address@example.com" {
+		t.Fatalf("claimed=%+v err=%v", claimed, err)
+	}
+	foldPending(t, f)
+	if err := mail.Complete(ctx, claimed.ID, time.Now()); err != nil {
+		t.Fatalf("complete the notice sent across the fold: %v", err)
+	}
+	if status, _, rows := platformNotice(t, f, known); rows != 1 || status != "sent" {
+		t.Fatalf("survivor notice status=%q rows=%d", status, rows)
+	}
+	if again, err := mail.Claim(ctx, time.Now().Add(time.Hour), time.Minute, 5); !errors.Is(err, accessmaildomain.ErrNotFound) {
+		t.Fatalf("a second delivery: %+v %v", again, err)
+	}
+}
+
+// The survivor's notice of an earlier, revoked grant may still be on its way
+// to the old address when the fold runs: it gives way, and the notice of the
+// new grant reaches the new address.
+func TestFoldReplacesTheSurvivorsNoticeBeingSent(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	actor := platformTeamActor(f)
+	known := knownPrincipal(t, f)
+	if err := f.store.AddMember(ctx, actor, "old@example.com", platformdomain.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	mail := appMail(t, f)
+	earlier, err := mail.Claim(ctx, time.Now(), time.Minute, 5)
+	if err != nil || earlier.Recipient != "old@example.com" {
+		t.Fatalf("claimed=%+v err=%v", earlier, err)
+	}
+	if err := f.store.RevokeMember(ctx, actor, known, "old@example.com", bothRoles); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AddMember(ctx, actor, "new-address@example.com", platformdomain.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	foldPending(t, f)
+	// The earlier mail went out to the old address; its row is gone.
+	if err := mail.Complete(ctx, earlier.ID, time.Now()); !errors.Is(err, accessmaildomain.ErrNotFound) {
+		t.Fatalf("complete the replaced notice: %v", err)
+	}
+	claimed, err := mail.Claim(ctx, time.Now().Add(time.Hour), time.Minute, 5)
+	if err != nil || claimed.PrincipalID != known || claimed.Recipient != "new-address@example.com" {
+		t.Fatalf("claimed=%+v err=%v", claimed, err)
+	}
+}
+
+// A fold between the claim of a notice and the read of its recipient sends it
+// to the survivor, rather than finding the pending principal gone.
+func TestNoticeMovedBetweenClaimAndRecipient(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	known := knownPrincipal(t, f)
+	if err := f.store.AddMember(ctx, platformTeamActor(f), "new-address@example.com", platformdomain.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	hold, err := f.owner.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(appPool.Close)
-	claimed, err := NewAccessEmailStore(appPool).Claim(ctx, time.Now(), time.Minute, 5)
-	if err != nil || claimed.PrincipalID != known.ID || claimed.Recipient != "new-address@example.com" {
-		t.Fatalf("claimed=%+v err=%v", claimed, err)
+	defer func() { _ = hold.Rollback() }()
+	if _, err := hold.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('platform-team', 0))`); err != nil {
+		t.Fatal(err)
+	}
+	var claimed accessmaildomain.Message
+	var claimErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { claimed, claimErr = appMail(t, f).Claim(ctx, time.Now(), time.Minute, 5) })
+	// The claim has committed and waits to read the recipient.
+	waitForLockWaiters(t, f, 1)
+	foldPending(t, f)
+	if err := hold.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if claimErr != nil || claimed.PrincipalID != known || claimed.Recipient != "new-address@example.com" {
+		t.Fatalf("claimed=%+v err=%v", claimed, claimErr)
 	}
 }
 

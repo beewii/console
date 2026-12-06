@@ -131,7 +131,8 @@ func (s *AccessEmailStore) Retry(ctx context.Context, id, code string, available
 // gets nothing, and the row is finished. Principals are global, outside
 // tenant row security. The read and the finish take the platform-team lock,
 // so a grant made meanwhile is either seen here or finds the row finished and
-// queues it again.
+// queues it again. The principal is the row's current one: a fold since the
+// claim moved the notice to the survivor.
 func (s *AccessEmailStore) resolvePlatformNotice(ctx context.Context, message domain.Message, now time.Time) (domain.Message, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -142,10 +143,10 @@ func (s *AccessEmailStore) resolvePlatformNotice(ctx context.Context, message do
 		return domain.Message{}, fmt.Errorf("lock platform team: %w", err)
 	}
 	err = tx.QueryRow(ctx, `
-		SELECT p.email FROM principals p
-		WHERE p.id=$1 AND p.email IS NOT NULL
+		SELECT p.id, p.email FROM access_email_outbox q JOIN principals p ON p.id = q.principal_id
+		WHERE q.id=$1 AND q.status='processing' AND p.email IS NOT NULL
 		  AND EXISTS (SELECT 1 FROM platform_role_assignments a WHERE a.principal_id=p.id AND a.source='console')`,
-		message.PrincipalID).Scan(&message.Recipient)
+		message.ID).Scan(&message.PrincipalID, &message.Recipient)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, err := tx.Exec(ctx, `UPDATE access_email_outbox SET status='failed', available_at=$2, lease_expires_at=NULL, last_error_code='account_missing', updated_at=now() WHERE id=$1 AND status='processing'`, message.ID, now); err != nil {
 			return domain.Message{}, fmt.Errorf("finish platform notice without grant: %w", err)

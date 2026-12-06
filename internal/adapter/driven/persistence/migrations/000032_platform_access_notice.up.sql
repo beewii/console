@@ -21,8 +21,8 @@ ALTER TABLE access_email_outbox ADD CONSTRAINT access_email_outbox_shape_check C
 CREATE UNIQUE INDEX access_email_outbox_principal_idx
     ON access_email_outbox (message_type, principal_id) WHERE principal_id IS NOT NULL;
 
--- A fold deletes the pending principal, and with it its notice: the survivor
--- is queued one in its place.
+-- A fold deletes the pending principal, and with it its notice: the notice
+-- moves to the survivor first.
 CREATE OR REPLACE FUNCTION fold_pending_principal(pending uuid, survivor uuid)
 RETURNS void
 LANGUAGE plpgsql
@@ -46,19 +46,20 @@ BEGIN
     SELECT survivor, source, builtin_role, granted_by, granted_at
     FROM public.platform_role_assignments WHERE principal_id = pending
     ON CONFLICT (principal_id, source) DO NOTHING;
-    -- The notice the pending principal is still owed goes to the survivor, which
-    -- takes its console grant at the same verified address: the sign-in that
-    -- folds may still be refused, on a tenant host without an account.
+    -- The notice the pending principal is still owed moves to the survivor,
+    -- which takes its console grant at the same verified address: the sign-in
+    -- that folds may still be refused, on a tenant host without an account.
+    -- The row keeps its id, status and lease, so a worker already sending it
+    -- completes it and nothing is sent twice. The survivor's own notice, of an
+    -- earlier grant, gives way; one being sent still reaches its old address.
     IF EXISTS (SELECT 1 FROM public.access_email_outbox
                WHERE message_type = 'platform_access.send.v1' AND principal_id = pending
                  AND status IN ('pending', 'processing'))
        AND EXISTS (SELECT 1 FROM public.platform_role_assignments WHERE principal_id = pending AND source = 'console') THEN
-        INSERT INTO public.access_email_outbox (message_type, principal_id)
-        VALUES ('platform_access.send.v1', survivor)
-        ON CONFLICT (message_type, principal_id) WHERE principal_id IS NOT NULL DO UPDATE SET
-            id = gen_random_uuid(), status = 'pending', attempts = 0, available_at = now(),
-            lease_expires_at = NULL, last_error_code = NULL, sent_at = NULL, updated_at = now()
-        WHERE public.access_email_outbox.status NOT IN ('pending', 'processing');
+        DELETE FROM public.access_email_outbox
+        WHERE message_type = 'platform_access.send.v1' AND principal_id = survivor;
+        UPDATE public.access_email_outbox SET principal_id = survivor, updated_at = now()
+        WHERE message_type = 'platform_access.send.v1' AND principal_id = pending;
     END IF;
     DELETE FROM public.principals WHERE id = pending;
 END

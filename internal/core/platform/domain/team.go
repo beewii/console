@@ -28,14 +28,15 @@ const (
 	ActionMemberRevoked     = "platform_member.revoked"
 )
 
-// Grant is the platform role one source gives a member. GrantedBy is the
-// current address of the person who made a console grant, empty for the
-// other sources, when that person has no address, or when they are gone,
-// which GrantorGone tells.
+// Grant is the platform role one source gives a member. Role is the role's
+// reference, and RoleName the current name of a custom role, empty for a
+// built-in one. GrantedBy is the current address of the person who made a
+// console grant, empty for the other sources, when that person has no
+// address, or when they are gone, which GrantorGone tells.
 type Grant struct {
-	Source, Role, GrantedBy string
-	GrantorGone             bool
-	GrantedAt               time.Time
+	Source, Role, RoleName, GrantedBy string
+	GrantorGone                       bool
+	GrantedAt                         time.Time
 }
 
 // Member is a principal holding at least one platform grant. Pending means

@@ -35,7 +35,7 @@ A principal holds the platform roles of three sources, kept apart in
 |---|---|---|
 | `config` | `admin:platform` | a verified sign-in, and `serve` at startup, from `CONSOLE_PLATFORM_ADMIN_EMAILS` |
 | `idp` | `admin:platform` or `operator:platform` | a sign-in, from the provider claim |
-| `console` | `admin:platform` or `operator:platform` | the platform console only |
+| `console` | `admin:platform`, `operator:platform` or a custom role | the platform console only |
 
 The roles are the union of every source. Pages and acts ask for a permission,
 never for a role name (see [Console shells](../concepts/console-shells.md)).
@@ -53,6 +53,10 @@ never for a role name (see [Console shells](../concepts/console-shells.md)).
   carry the same list: replicas with different lists undo each other at
   startup.
 - **Console grants** are never written or removed by a sign-in or a startup.
+- **Custom roles** are defined on the Roles page and held by console grants
+  only. A grant references one as `custom:<id>`, never by name. The session
+  reads the role references and the permissions of each custom role on every
+  request, so an edit to a role reaches its holders at their next request.
 
 A pending principal is linked by the first sign-in that returns its address
 verified, and keeps its ID; an unverified address links nothing. When a known

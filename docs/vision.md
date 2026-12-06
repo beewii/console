@@ -82,7 +82,9 @@ it already has. On restart the console catches up from its own change feed.
   (`CONSOLE_PLATFORM_ADMIN_EMAILS`), managed by the identity provider, or granted in
   the console. Only a console grant changes here. A team manager adds a person by
   email with a role, changes it and revokes it by typing the address again, and only
-  for a role whose permissions they hold themselves. The instance always keeps an
+  for a role whose permissions they hold themselves. Beside the built-in roles, the
+  team defines custom ones from the permission matrix on `/platform/roles`, again
+  only within the permissions each editor holds. The instance always keeps an
   `admin:platform`. The person receives a notice with the sign-in link and no tenant
   name, and gets the role at their first sign-in with that verified address.
 - Plugins: out-of-process programs extend the console itself. A platform plugin

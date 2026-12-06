@@ -197,7 +197,7 @@ func TestLocaleSwitchIsOfferedEverywhere(t *testing.T) {
 
 // dynamicPrefixes are the key groups completed at runtime, from a state word,
 // a role or a date part; the other keys must appear literally in the code.
-var dynamicPrefixes = []string{"contact.function.", "status.", "role.", "role_label.", "role_help.", "date.weekday.", "date.month.", "locale.", "email.", "platform.permission."}
+var dynamicPrefixes = []string{"contact.function.", "status.", "role.", "role_label.", "role_help.", "date.weekday.", "date.month.", "locale.", "email.", "platform.permission.", "platform.resource."}
 
 var (
 	translateCall  = regexp.MustCompile(`\bt\((?:ctx|r\.Context\(\)), "([^"]*)"`)
@@ -206,27 +206,36 @@ var (
 )
 
 // TestEveryPlatformPermissionHasALabel covers the labels the platform pages
-// build from a permission key, which the unused-key check cannot see.
+// build from a permission key and its resource, which the unused-key check
+// cannot see, in every catalog.
 func TestEveryPlatformPermissionHasALabel(t *testing.T) {
-	data, err := os.ReadFile(sourceCatalogs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var catalog map[string]any
-	if err := json.Unmarshal(data, &catalog); err != nil {
-		t.Fatal(err)
+	paths, err := filepath.Glob(filepath.Join(filepath.Dir(sourceCatalogs), "*.json"))
+	if err != nil || len(paths) < 2 {
+		t.Fatalf("catalogs %v: %v", paths, err)
 	}
 	known := map[string]bool{}
 	for _, permission := range platformdomain.Permissions() {
-		key := "platform.permission." + string(permission)
-		known[key] = true
-		if _, ok := catalog[key]; !ok {
-			t.Errorf("no label for %s", permission)
-		}
+		known["platform.permission."+string(permission)] = true
+		known["platform.resource."+platformdomain.PermissionResource(permission)] = true
 	}
-	for key := range catalog {
-		if strings.HasPrefix(key, "platform.permission.") && !known[key] {
-			t.Errorf("label %q names no platform permission", key)
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var catalog map[string]any
+		if err := json.Unmarshal(data, &catalog); err != nil {
+			t.Fatal(err)
+		}
+		for key := range known {
+			if _, ok := catalog[key]; !ok {
+				t.Errorf("%s: no label %q", filepath.Base(path), key)
+			}
+		}
+		for key := range catalog {
+			if (strings.HasPrefix(key, "platform.permission.") || strings.HasPrefix(key, "platform.resource.")) && !known[key] {
+				t.Errorf("%s: label %q names no platform permission or resource", filepath.Base(path), key)
+			}
 		}
 	}
 }

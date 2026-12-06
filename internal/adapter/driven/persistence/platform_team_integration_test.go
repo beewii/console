@@ -15,7 +15,7 @@ import (
 	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 )
 
-var bothRoles = []string{platformdomain.RoleAdmin, platformdomain.RoleOperator}
+var bothRoles = []platformdomain.AssignableRole{{Ref: platformdomain.RoleAdmin}, {Ref: platformdomain.RoleOperator}}
 
 func platformTeamActor(f platformStoreFixture) platformdomain.Actor {
 	return adminActor(f.actor.ID)
@@ -77,7 +77,7 @@ func TestAddMemberCommitsGrantAuditAndNoticeTogether(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
 	actor := platformTeamActor(f)
-	if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleOperator); err != nil {
+	if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	member := principalByEmail(t, f, "new@example.com")
@@ -104,8 +104,8 @@ func TestAddMemberCommitsGrantAuditAndNoticeTogether(t *testing.T) {
 
 	// A principal holds one console grant: adding it again is refused.
 	for _, role := range bothRoles {
-		if err := f.store.AddMember(ctx, actor, "new@example.com", role); !errors.Is(err, platformdomain.ErrConflict) {
-			t.Fatalf("add %s again: %v", role, err)
+		if err := f.store.AddMember(ctx, actor, "new@example.com", role.Ref, bothRoles); !errors.Is(err, platformdomain.ErrConflict) {
+			t.Fatalf("add %s again: %v", role.Ref, err)
 		}
 	}
 	if memberEvents(t, f, member, platformdomain.ActionMemberGranted) != 1 {
@@ -136,7 +136,7 @@ func TestAddMemberCommitsGrantAuditAndNoticeTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 	delivered := platformNoticeID(t, f, member)
-	if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleOperator); err != nil {
+	if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	// The new notice needs its own Message-ID, which the sender takes from the id.
@@ -159,7 +159,7 @@ func TestAddMemberCommitsGrantAuditAndNoticeTogether(t *testing.T) {
 		if status, code := noticeOutcome(t, f, member); status != "failed" || code != "grant_revoked" {
 			t.Fatalf("%s notice after revocation: %s %s", live, status, code)
 		}
-		if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleOperator); err != nil {
+		if err := f.store.AddMember(ctx, actor, "new@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
 			t.Fatal(err)
 		}
 		if status, attempts, rows := platformNotice(t, f, member); rows != 1 || status != "pending" || attempts != 0 || platformNoticeID(t, f, member) == withdrawn {
@@ -189,7 +189,7 @@ func TestAddMemberRollsBackWhenTheNoticeCannotBeQueued(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = f.owner.Exec(`DROP TRIGGER refuse_platform_notice ON access_email_outbox; DROP FUNCTION refuse_platform_notice()`)
 	})
-	if err := f.store.AddMember(ctx, platformTeamActor(f), "rolled-back@example.com", platformdomain.RoleOperator); err == nil {
+	if err := f.store.AddMember(ctx, platformTeamActor(f), "rolled-back@example.com", platformdomain.RoleOperator, bothRoles); err == nil {
 		t.Fatal("the grant committed without its notice")
 	}
 	var principals, events int
@@ -232,7 +232,7 @@ func TestTeamActsGuardSourcesConfirmationAndEscalation(t *testing.T) {
 		}
 	}
 
-	if err := f.store.AddMember(ctx, actor, "admin2@example.com", platformdomain.RoleAdmin); err != nil {
+	if err := f.store.AddMember(ctx, actor, "admin2@example.com", platformdomain.RoleAdmin, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	admin2 := principalByEmail(t, f, "admin2@example.com")
@@ -241,7 +241,7 @@ func TestTeamActsGuardSourcesConfirmationAndEscalation(t *testing.T) {
 		t.Fatalf("wrong confirmation: %v", err)
 	}
 	// An actor who may touch operators only cannot change or revoke an admin.
-	operatorOnly := []string{platformdomain.RoleOperator}
+	operatorOnly := []platformdomain.AssignableRole{{Ref: platformdomain.RoleOperator}}
 	if err := f.store.ChangeMemberRole(ctx, actor, admin2, platformdomain.RoleOperator, operatorOnly); !errors.Is(err, platformdomain.ErrForbidden) {
 		t.Fatalf("change beyond the actor: %v", err)
 	}
@@ -262,7 +262,7 @@ func TestLastAdminSurvivesConcurrentTeamActs(t *testing.T) {
 	ctx := t.Context()
 	actor := platformTeamActor(f)
 	for _, email := range []string{"a@example.com", "b@example.com"} {
-		if err := f.store.AddMember(ctx, actor, email, platformdomain.RoleAdmin); err != nil {
+		if err := f.store.AddMember(ctx, actor, email, platformdomain.RoleAdmin, bothRoles); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -324,7 +324,7 @@ func TestLastAdminSurvivesConcurrentTeamActs(t *testing.T) {
 func TestTeamActsRecheckTheActorUnderTheLock(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
-	if err := f.store.AddMember(ctx, platformTeamActor(f), "manager@example.com", platformdomain.RoleAdmin); err != nil {
+	if err := f.store.AddMember(ctx, platformTeamActor(f), "manager@example.com", platformdomain.RoleAdmin, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	manager := principalByEmail(t, f, "manager@example.com")
@@ -332,7 +332,7 @@ func TestTeamActsRecheckTheActorUnderTheLock(t *testing.T) {
 	if err := f.store.ChangeMemberRole(ctx, platformTeamActor(f), manager, platformdomain.RoleOperator, bothRoles); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.AddMember(ctx, stale, "escalated@example.com", platformdomain.RoleAdmin); !errors.Is(err, platformdomain.ErrForbidden) {
+	if err := f.store.AddMember(ctx, stale, "escalated@example.com", platformdomain.RoleAdmin, bothRoles); !errors.Is(err, platformdomain.ErrForbidden) {
 		t.Fatalf("an act of a demoted actor: %v", err)
 	}
 	var principals int
@@ -340,16 +340,16 @@ func TestTeamActsRecheckTheActorUnderTheLock(t *testing.T) {
 		t.Fatalf("a refused act left principals=%d err=%v", principals, err)
 	}
 	for _, actor := range []platformdomain.Actor{{PrincipalID: manager, Permissions: platformdomain.Permissions()}, adminActor("00000000-0000-0000-0000-000000000999")} {
-		if err := f.store.AddMember(ctx, actor, "escalated@example.com", platformdomain.RoleOperator); !errors.Is(err, platformdomain.ErrForbidden) {
+		if err := f.store.AddMember(ctx, actor, "escalated@example.com", platformdomain.RoleOperator, bothRoles); !errors.Is(err, platformdomain.ErrForbidden) {
 			t.Fatalf("actor %+v: %v", actor, err)
 		}
 	}
 	// An actor whose roles only grew keeps its permissions.
 	grown := platformdomain.Actor{PrincipalID: f.actor.ID, Roles: []string{platformdomain.RoleAdmin}, Permissions: platformdomain.Permissions()}
-	if err := f.store.AddMember(ctx, platformTeamActor(f), f.actor.Email, platformdomain.RoleOperator); err != nil {
+	if err := f.store.AddMember(ctx, platformTeamActor(f), f.actor.Email, platformdomain.RoleOperator, bothRoles); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.AddMember(ctx, grown, "later@example.com", platformdomain.RoleOperator); err != nil {
+	if err := f.store.AddMember(ctx, grown, "later@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
 		t.Fatalf("an actor with more roles: %v", err)
 	}
 }
@@ -382,7 +382,7 @@ func TestTeamReadsMembersSourcesAndJournal(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
 	actor := platformTeamActor(f)
-	if err := f.store.AddMember(ctx, actor, "late@example.com", platformdomain.RoleOperator); err != nil {
+	if err := f.store.AddMember(ctx, actor, "late@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	members, err := f.store.Team(ctx)
@@ -457,7 +457,7 @@ func TestClaimDeliversEveryMessageShape(t *testing.T) {
 	if _, err := f.owner.Exec(`INSERT INTO access_email_outbox (message_type, tenant_id, user_id) SELECT 'tenant_notice.send.v1', tenant_id, user_id FROM access_email_outbox WHERE tenant_id = $1`, tenant.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.AddMember(ctx, actor, "staff@example.com", platformdomain.RoleOperator); err != nil {
+	if err := f.store.AddMember(ctx, actor, "staff@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	staff := principalByEmail(t, f, "staff@example.com")
@@ -467,14 +467,14 @@ func TestClaimDeliversEveryMessageShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.AddMember(ctx, actor, "gone@example.com", platformdomain.RoleOperator); err != nil {
+	if err := f.store.AddMember(ctx, actor, "gone@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.store.RevokeMember(ctx, actor, gone.ID, "gone@example.com", bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	// A member whose address is gone cannot be told: the notice fails.
-	if err := f.store.AddMember(ctx, actor, "lost@example.com", platformdomain.RoleOperator); err != nil {
+	if err := f.store.AddMember(ctx, actor, "lost@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	lost := principalByEmail(t, f, "lost@example.com")
@@ -600,7 +600,10 @@ func TestPlatformAccessNoticeMigration(t *testing.T) {
 	if journalIndex(t, f) != 1 {
 		t.Fatal("000033 does not build the journal index")
 	}
-	if err := f.store.AddMember(ctx, platformTeamActor(f), "after@example.com", platformdomain.RoleOperator); err != nil {
+	if err := engine.Up(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AddMember(ctx, platformTeamActor(f), "after@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
 		t.Fatalf("up again: %v", err)
 	}
 }
@@ -615,7 +618,7 @@ func TestRegrantWhileTheRevokedNoticeIsSent(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
 	actor := platformTeamActor(f)
-	if err := f.store.AddMember(ctx, actor, "again@example.com", platformdomain.RoleOperator); err != nil {
+	if err := f.store.AddMember(ctx, actor, "again@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	member := principalByEmail(t, f, "again@example.com")
@@ -630,7 +633,7 @@ func TestRegrantWhileTheRevokedNoticeIsSent(t *testing.T) {
 	if _, err := f.owner.Exec(`UPDATE principals SET email = 'moved@example.com' WHERE id = $1`, member); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.AddMember(ctx, actor, "moved@example.com", platformdomain.RoleOperator); err != nil {
+	if err := f.store.AddMember(ctx, actor, "moved@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	if err := mail.Complete(ctx, sending.ID, time.Now()); !errors.Is(err, accessmaildomain.ErrNotFound) {
@@ -648,7 +651,7 @@ func TestRetryAfterARevocationKeepsTheNoticeWithdrawn(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
 	actor := platformTeamActor(f)
-	if err := f.store.AddMember(ctx, actor, "bounce@example.com", platformdomain.RoleOperator); err != nil {
+	if err := f.store.AddMember(ctx, actor, "bounce@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	member := principalByEmail(t, f, "bounce@example.com")
@@ -689,7 +692,7 @@ func TestTeamActSeesARevocationCommittedWhileItWaits(t *testing.T) {
 	var addErr error
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		addErr = f.store.AddMember(ctx, platformTeamActor(f), "late-admin@example.com", platformdomain.RoleAdmin)
+		addErr = f.store.AddMember(ctx, platformTeamActor(f), "late-admin@example.com", platformdomain.RoleAdmin, bothRoles)
 	})
 	// The act holds the team lock and waits on the actor's principal.
 	waitForLockWaiters(t, f, 1)
@@ -746,7 +749,7 @@ func TestFoldMovesTheGrantAndItsNotice(t *testing.T) {
 	if _, err := f.owner.Exec(`INSERT INTO access_email_outbox (message_type, principal_id, status, sent_at) VALUES ('platform_access.send.v1', $1, 'sent', now())`, known); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.AddMember(ctx, platformTeamActor(f), "new-address@example.com", platformdomain.RoleAdmin); err != nil {
+	if err := f.store.AddMember(ctx, platformTeamActor(f), "new-address@example.com", platformdomain.RoleAdmin, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	owed := platformNoticeID(t, f, principalByEmail(t, f, "new-address@example.com"))
@@ -773,7 +776,7 @@ func TestFoldOfANoticeBeingSentDeliversItOnce(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
 	known := knownPrincipal(t, f)
-	if err := f.store.AddMember(ctx, platformTeamActor(f), "new-address@example.com", platformdomain.RoleAdmin); err != nil {
+	if err := f.store.AddMember(ctx, platformTeamActor(f), "new-address@example.com", platformdomain.RoleAdmin, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	mail := appMail(t, f)
@@ -803,7 +806,7 @@ func TestFoldReplacesTheSurvivorsEarlierNotice(t *testing.T) {
 			ctx := t.Context()
 			actor := platformTeamActor(f)
 			known := knownPrincipal(t, f)
-			if err := f.store.AddMember(ctx, actor, "old@example.com", platformdomain.RoleOperator); err != nil {
+			if err := f.store.AddMember(ctx, actor, "old@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
 				t.Fatal(err)
 			}
 			mail := appMail(t, f)
@@ -819,7 +822,7 @@ func TestFoldReplacesTheSurvivorsEarlierNotice(t *testing.T) {
 			if err := f.store.RevokeMember(ctx, actor, known, "old@example.com", bothRoles); err != nil {
 				t.Fatal(err)
 			}
-			if err := f.store.AddMember(ctx, actor, "new-address@example.com", platformdomain.RoleAdmin); err != nil {
+			if err := f.store.AddMember(ctx, actor, "new-address@example.com", platformdomain.RoleAdmin, bothRoles); err != nil {
 				t.Fatal(err)
 			}
 			owed := platformNoticeID(t, f, principalByEmail(t, f, "new-address@example.com"))
@@ -855,7 +858,7 @@ func TestFoldKeepsADeliveredNotice(t *testing.T) {
 	ctx := t.Context()
 	actor := platformTeamActor(f)
 	known := knownPrincipal(t, f)
-	if err := f.store.AddMember(ctx, actor, "old@example.com", platformdomain.RoleOperator); err != nil {
+	if err := f.store.AddMember(ctx, actor, "old@example.com", platformdomain.RoleOperator, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	mail := appMail(t, f)
@@ -869,7 +872,7 @@ func TestFoldKeepsADeliveredNotice(t *testing.T) {
 	if err := f.store.RevokeMember(ctx, actor, known, "old@example.com", bothRoles); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.AddMember(ctx, actor, "new-address@example.com", platformdomain.RoleAdmin); err != nil {
+	if err := f.store.AddMember(ctx, actor, "new-address@example.com", platformdomain.RoleAdmin, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	delivered, err := mail.Claim(ctx, time.Now(), time.Minute, 5)
@@ -894,7 +897,7 @@ func TestFoldKeepsADeliveredNotice(t *testing.T) {
 func TestLastAdminSurvivesASignInRemovingTheOtherAdmin(t *testing.T) {
 	f := newPlatformStoreFixture(t)
 	ctx := t.Context()
-	if err := f.store.AddMember(ctx, platformTeamActor(f), "console-admin@example.com", platformdomain.RoleAdmin); err != nil {
+	if err := f.store.AddMember(ctx, platformTeamActor(f), "console-admin@example.com", platformdomain.RoleAdmin, bothRoles); err != nil {
 		t.Fatal(err)
 	}
 	admin := principalByEmail(t, f, "console-admin@example.com")

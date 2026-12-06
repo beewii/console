@@ -1,7 +1,6 @@
 package httpadapter
 
 import (
-	"slices"
 	"strconv"
 
 	"github.com/axadrn/shadcn-templ/v2/components/alertdialog"
@@ -47,7 +46,7 @@ templ platformTeamMain(state teamPageState) {
 							<ul class="grid gap-1 text-sm">
 								for _, grant := range member.Grants {
 									<li class="flex flex-wrap items-center gap-x-2">
-										<span class="rounded-full bg-secondary px-2 text-xs">{ platformRoleLabel(ctx, grant.Role) }</span>
+										<span class="rounded-full bg-secondary px-2 text-xs">{ platformRoleLabel(ctx, grant.Role, grant.RoleName) }</span>
 										<span class="text-muted-foreground">{ teamSourceLabel(ctx, grant.Source) }</span>
 										if grant.Source == platformdomain.SourceConsole {
 											<span class="text-xs text-muted-foreground">{ t(ctx, "platform.team.granted", grantorLabel(ctx, grant), ago(ctx, grant.GrantedAt)) }</span>
@@ -60,7 +59,7 @@ templ platformTeamMain(state teamPageState) {
 							} else {
 								<p class="text-xs text-muted-foreground">{ t(ctx, "platform.team.last_sign_in", ago(ctx, member.LastSignInAt)) }</p>
 							}
-							if grant, ok := member.ConsoleGrant(); ok && slices.Contains(state.Roles, grant.Role) {
+							if grant, ok := member.ConsoleGrant(); ok && assignable(state.Roles, grant.Role) {
 								<details class="text-sm">
 									<summary class="cursor-pointer font-medium">{ t(ctx, "platform.team.manage") }</summary>
 									<div class="mt-3 flex flex-wrap items-end gap-4">
@@ -69,7 +68,7 @@ templ platformTeamMain(state teamPageState) {
 												{ t(ctx, "platform.team.role") }
 												<select name="role" class="h-9 rounded-md border bg-background px-2 text-sm">
 													for _, role := range state.Roles {
-														<option value={ role } selected?={ role == grant.Role }>{ platformRoleLabel(ctx, role) }</option>
+														<option value={ role.Ref } selected?={ role.Ref == grant.Role }>{ platformRoleLabel(ctx, role.Ref, role.Name) }</option>
 													}
 												</select>
 											</label>
@@ -95,10 +94,10 @@ templ platformTeamMain(state teamPageState) {
 					</label>
 					<fieldset class="grid gap-1 text-sm">
 						<legend class="mb-1">{ t(ctx, "platform.team.role") }</legend>
-						for i, role := range state.Roles {
+						for _, role := range state.Roles {
 							<label class="flex items-center gap-2">
-								<input type="radio" name="role" value={ role } required checked?={ role == state.Form.Role || state.Form.Role == "" && i == len(state.Roles)-1 } class="accent-brand"/>
-								{ platformRoleLabel(ctx, role) }
+								<input type="radio" name="role" value={ role.Ref } required checked?={ role.Ref == defaultTeamRole(state) } class="accent-brand"/>
+								{ platformRoleLabel(ctx, role.Ref, role.Name) }
 							</label>
 						}
 					</fieldset>

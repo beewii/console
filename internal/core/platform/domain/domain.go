@@ -31,11 +31,14 @@ func (e *ValidationError) Error() string { return fmt.Sprintf("%s: %s", e.Field,
 
 // Actor is the platform administrator asking, with the platform permissions
 // their roles grant, already closed over the catalog's implications. Roles are
-// the platform roles those permissions were resolved from: a team act checks,
-// under its lock, that the actor still holds every one of them.
+// the references of the platform roles those permissions were resolved from,
+// and RoleGrants the explicit permissions of each custom one among them, as
+// the request read them: a team act checks, under its lock, that the actor
+// still holds every one of those roles with at least those permissions.
 type Actor struct {
 	PrincipalID, RequestID string
 	Roles                  []string
+	RoleGrants             map[string][]Permission
 	Permissions            []Permission
 }
 

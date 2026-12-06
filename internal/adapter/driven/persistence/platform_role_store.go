@@ -154,8 +154,19 @@ func syncPlatformRoles(ctx context.Context, tx pgx.Tx, principalID string, at ti
 	return roles, nil
 }
 
-// platformRolesColumn selects the sorted, distinct roles of principal p.
-const platformRolesColumn = `ARRAY(SELECT DISTINCT a.builtin_role FROM platform_role_assignments a WHERE a.principal_id = p.id ORDER BY 1)`
+// platformRolesColumn selects the sorted, distinct role references of
+// principal p: a built-in role's name, or custom: and a custom role's ID.
+const platformRolesColumn = `ARRAY(SELECT DISTINCT ` + roleRefExpr + ` FROM platform_role_assignments a WHERE a.principal_id = p.id ORDER BY 1)`
+
+// roleRefExpr is the reference of the role assignment a holds.
+const roleRefExpr = `COALESCE(a.builtin_role, 'custom:' || a.custom_role_id)`
+
+// platformRoleGrantsColumn selects, as a JSON object, the explicit
+// permissions of each custom role principal p holds, keyed by reference. A
+// role without any permission maps to an empty list.
+const platformRoleGrantsColumn = `COALESCE((
+	SELECT jsonb_object_agg('custom:' || r.id, ARRAY(SELECT rp.permission FROM access_role_permissions rp WHERE rp.role_id = r.id ORDER BY 1))
+	FROM access_roles r WHERE r.id IN (SELECT a.custom_role_id FROM platform_role_assignments a WHERE a.principal_id = p.id)), '{}'::jsonb)`
 
 // SyncConfiguredAdmins makes the config grants match CONSOLE_PLATFORM_ADMIN_EMAILS:
 // a listed address without a principal gets a pending one, which its first

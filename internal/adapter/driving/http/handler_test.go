@@ -122,16 +122,50 @@ func (fakePlatform) TeamEvents(context.Context, platformdomain.Actor) ([]platfor
 	return []platformdomain.TeamEvent{{Action: platformdomain.ActionMemberGranted, Actor: "root@example.com", Subject: "operator@example.com", OccurredAt: time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)}}, nil
 }
 
-// AssignableRoles gives a team manager both built-in roles, and an actor
-// holding only some of the catalog the operator role.
-func (fakePlatform) AssignableRoles(actor platformdomain.Actor) []string {
+// httpCustomRole is the custom role the fake platform defines.
+const httpCustomRole = "00000000-0000-0000-0000-000000000601"
+
+// AssignableRoles gives a team manager both built-in roles and the custom
+// one, and an actor holding only some of the catalog the operator role.
+func (fakePlatform) AssignableRoles(_ context.Context, actor platformdomain.Actor) ([]platformdomain.AssignableRole, error) {
 	switch {
 	case !actor.Can(platformdomain.PermissionTeamManage):
-		return nil
+		return nil, nil
 	case len(actor.Permissions) == len(platformdomain.Permissions()):
-		return []string{platformdomain.RoleAdmin, platformdomain.RoleOperator}
+		return []platformdomain.AssignableRole{{Ref: platformdomain.RoleAdmin}, {Ref: platformdomain.RoleOperator}, {Ref: "custom:" + httpCustomRole, Name: "Support desk", Version: 2}}, nil
 	}
-	return []string{platformdomain.RoleOperator}
+	return []platformdomain.AssignableRole{{Ref: platformdomain.RoleOperator}}, nil
+}
+
+// RoleMatrix shows the built-in roles and a custom one that grants
+// tenants.edit, and so tenants.read through it.
+func (fakePlatform) RoleMatrix(_ context.Context, actor platformdomain.Actor) ([]platformdomain.RoleColumn, error) {
+	if !actor.Can(platformdomain.PermissionTeamRead) {
+		return nil, platformdomain.ErrForbidden
+	}
+	all := map[platformdomain.Permission]bool{}
+	through := map[platformdomain.Permission][]platformdomain.Permission{}
+	for _, permission := range platformdomain.Permissions() {
+		all[permission], through[permission] = true, nil
+	}
+	support := platformdomain.CustomRole{ID: httpCustomRole, Name: "Support desk", Description: "Edits tenant records.", Version: 2, Members: 1, Permissions: []platformdomain.Permission{platformdomain.PermissionTenantsEdit}}
+	return []platformdomain.RoleColumn{
+		{Ref: platformdomain.RoleAdmin, Builtin: true, Explicit: all, Through: through},
+		{Ref: platformdomain.RoleOperator, Builtin: true, Explicit: map[platformdomain.Permission]bool{platformdomain.PermissionTenantsRead: true}, Through: map[platformdomain.Permission][]platformdomain.Permission{platformdomain.PermissionTenantsRead: nil}},
+		{Ref: support.Ref(), Name: support.Name, Role: support, Editable: actor.Can(platformdomain.PermissionRolesManage),
+			Explicit: map[platformdomain.Permission]bool{platformdomain.PermissionTenantsEdit: true},
+			Through:  map[platformdomain.Permission][]platformdomain.Permission{platformdomain.PermissionTenantsEdit: nil, platformdomain.PermissionTenantsRead: {platformdomain.PermissionTenantsEdit}}},
+	}, nil
+}
+func (fakePlatform) CreateRole(context.Context, platformdomain.Actor, string, string) (platformdomain.CustomRole, error) {
+	return platformdomain.CustomRole{}, nil
+}
+func (fakePlatform) UpdateRole(context.Context, platformdomain.Actor, string, int64, string, string) error {
+	return nil
+}
+func (fakePlatform) DeleteRole(context.Context, platformdomain.Actor, string) error { return nil }
+func (fakePlatform) SetRolePermission(context.Context, platformdomain.Actor, string, platformdomain.Permission, bool) error {
+	return nil
 }
 func (fakePlatform) AddMember(context.Context, platformdomain.Actor, string, string) error {
 	return nil
@@ -441,7 +475,7 @@ func (f *fakeTenancy) SetOwnLocale(_ context.Context, actor tenantdomain.Actor, 
 // access engine and its implications, as the composition root does.
 type builtinPlatformAccess struct{}
 
-func (builtinPlatformAccess) PlatformPermissions(roles []string) []platformdomain.Permission {
+func (builtinPlatformAccess) PlatformPermissions(roles []string, grants map[string][]string) []platformdomain.Permission {
 	catalog := access.Catalog{Scope: "platform", Implications: map[string][]string{}}
 	for _, permission := range platformdomain.Permissions() {
 		catalog.Permissions = append(catalog.Permissions, string(permission))
@@ -457,6 +491,11 @@ func (builtinPlatformAccess) PlatformPermissions(roles []string) []platformdomai
 			granted.Permissions = append(granted.Permissions, string(permission))
 		}
 		catalog.Roles = append(catalog.Roles, granted)
+	}
+	for ref, keys := range grants {
+		if _, ok := platformdomain.CustomRoleID(ref); ok {
+			catalog.Roles = append(catalog.Roles, access.Role{Name: ref, Permissions: keys})
+		}
 	}
 	var permissions []platformdomain.Permission
 	for _, key := range access.Resolve(catalog, roles).Keys() {

@@ -220,6 +220,11 @@ func NewHandler(options Options) http.Handler {
 		h.baseMux.HandleFunc("POST /platform/team", h.requirePlatformPermission(platformdomain.PermissionTeamManage, h.platformAddMember))
 		h.baseMux.HandleFunc("POST /platform/team/{principalID}/role", h.requirePlatformPermission(platformdomain.PermissionTeamManage, h.platformChangeMemberRole))
 		h.baseMux.HandleFunc("POST /platform/team/{principalID}/revoke", h.requirePlatformPermission(platformdomain.PermissionTeamManage, h.platformRevokeMember))
+		h.baseMux.HandleFunc("GET /platform/roles", h.requirePlatformPermission(platformdomain.PermissionTeamRead, h.platformRoles))
+		h.baseMux.HandleFunc("POST /platform/roles", h.requirePlatformPermission(platformdomain.PermissionRolesManage, h.platformCreateRole))
+		h.baseMux.HandleFunc("POST /platform/roles/{roleID}/update", h.requirePlatformPermission(platformdomain.PermissionRolesManage, h.platformUpdateRole))
+		h.baseMux.HandleFunc("POST /platform/roles/{roleID}/delete", h.requirePlatformPermission(platformdomain.PermissionRolesManage, h.platformDeleteRole))
+		h.baseMux.HandleFunc("POST /platform/roles/{roleID}/permissions", h.requirePlatformPermission(platformdomain.PermissionRolesManage, h.platformSetRolePermission))
 	}
 	if h.platformPluginsConsole {
 		// Registered without plugins too, so the console link never leads to a

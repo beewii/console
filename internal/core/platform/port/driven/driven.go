@@ -66,29 +66,57 @@ type Store interface {
 	// shared by every team act. They write the console grant, the
 	// platform_member audit record and, for the first console grant, the
 	// platform access notice together. assignable lists the roles the actor
-	// may touch: a stored console role outside it returns ErrForbidden. They
+	// may touch: a stored or requested console role outside it returns
+	// ErrForbidden, and a custom one whose version changed since returns
+	// ErrStale. They
 	// return ErrNotFound for a principal without a console grant, and
 	// ErrRefused for one whose only grants come from configuration or the
 	// identity provider, which stay read-only. Removing the last admin:platform
 	// of the instance, counted over every source, returns ErrLastAdmin.
 	//
 	// Every act returns ErrForbidden when the actor no longer holds every
-	// role in domain.Actor.Roles.
+	// role in domain.Actor.Roles, or a custom one among them no longer grants
+	// every permission in domain.Actor.RoleGrants.
 	//
 	// AddMember gives the principal of email, created pending when nobody
 	// holds the address, a console grant of role. A principal that already
 	// holds a console grant returns ErrConflict.
-	AddMember(ctx context.Context, actor domain.Actor, email, role string) error
-	ChangeMemberRole(ctx context.Context, actor domain.Actor, principalID, role string, assignable []string) error
+	AddMember(ctx context.Context, actor domain.Actor, email, role string, assignable []domain.AssignableRole) error
+	ChangeMemberRole(ctx context.Context, actor domain.Actor, principalID, role string, assignable []domain.AssignableRole) error
 	// RevokeMember removes the console grant only when email is the member's
 	// current address, and otherwise returns a ValidationError on confirm.
-	RevokeMember(ctx context.Context, actor domain.Actor, principalID, email string, assignable []string) error
+	RevokeMember(ctx context.Context, actor domain.Actor, principalID, email string, assignable []domain.AssignableRole) error
+	// CustomRoles reads every custom platform role with its explicit
+	// permissions and the number of grants holding it, by name.
+	CustomRoles(ctx context.Context) ([]domain.CustomRole, error)
+	// CustomRole reads one custom role, or returns domain.ErrNotFound.
+	CustomRole(ctx context.Context, roleID string) (domain.CustomRole, error)
+	// The role acts below run under the team lock, like the team acts, and
+	// write their platform_role audit record in the same transaction. They
+	// return ErrForbidden as the team acts do when the actor lost a role.
+	// version is the definition the caller checked: another one returns
+	// ErrStale, and a role since deleted ErrNotFound. A name another role of
+	// the scope holds, whatever its case, returns ErrConflict.
+	CreateRole(ctx context.Context, actor domain.Actor, name, description string) (domain.CustomRole, error)
+	UpdateRole(ctx context.Context, actor domain.Actor, roleID string, version int64, name, description string) error
+	// DeleteRole returns ErrRoleInUse while a grant holds the role.
+	DeleteRole(ctx context.Context, actor domain.Actor, roleID string, version int64) error
+	// SetRolePermission makes the role grant permission explicitly or not.
+	// A role already in that state changes nothing and records nothing.
+	SetRolePermission(ctx context.Context, actor domain.Actor, roleID string, version int64, permission domain.Permission, granted bool) error
 }
 
-// Roles answers which platform roles an actor may assign, so the platform
-// context never resolves a role itself.
+// Roles resolves platform roles, so the platform context never closes a
+// permission set itself.
 type Roles interface {
-	// AssignableRoles returns the roles whose every permission, implications
-	// included, is in held.
-	AssignableRoles(held []domain.Permission) []string
+	// AssignableRoles returns the references of the built-in roles, then of
+	// the custom ones, whose every permission, implications included, is in
+	// held.
+	AssignableRoles(held []domain.Permission, custom []domain.CustomRole) []string
+	// Closure returns permissions closed over the catalog's implications, in
+	// catalog order; a key the catalog does not declare is dropped.
+	Closure(permissions []domain.Permission) []domain.Permission
+	// ImpliedBy returns the permissions of explicit, in their order, through
+	// which permission is implied, permission itself excluded.
+	ImpliedBy(explicit []domain.Permission, permission domain.Permission) []domain.Permission
 }

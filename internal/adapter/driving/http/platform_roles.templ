@@ -1,0 +1,239 @@
+package httpadapter
+
+import (
+	"strconv"
+
+	"github.com/axadrn/shadcn-templ/v2/components/alertdialog"
+	"github.com/axadrn/shadcn-templ/v2/components/button"
+	"github.com/axadrn/shadcn-templ/v2/components/input"
+	"github.com/axadrn/shadcn-templ/v2/components/textarea"
+	"github.com/beewii/console/internal/adapter/driving/http/ui"
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
+)
+
+templ platformRolesMain(state rolesPageState) {
+	@pageHeader(t(ctx, "nav.roles"), t(ctx, "platform.roles.lead"))
+	switch state.Notice {
+		case "role-created":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.roles.notice.created") }
+			}
+		case "role-updated":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.roles.notice.updated") }
+			}
+		case "role-deleted":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.roles.notice.deleted") }
+			}
+		case "permission-changed":
+			@ui.Notice("success") {
+				{ t(ctx, "platform.roles.notice.permission") }
+			}
+	}
+	if state.Error != "" {
+		<p role="alert" class="bw-veil-danger mb-6 rounded-xl border px-4 py-3 text-sm">{ state.Error }</p>
+	}
+	<div class="grid gap-6">
+		@roleMatrix(state)
+		@ui.Section("roles-custom-title", t(ctx, "platform.roles.custom")) {
+			if len(state.Columns) == len(platformdomain.BuiltinRoles()) {
+				<p class="text-sm text-muted-foreground">{ t(ctx, "platform.roles.none") }</p>
+			} else {
+				<ul class="divide-y">
+					for index, column := range state.Columns {
+						if !column.Builtin {
+							<li class="grid gap-2 py-3 first:pt-0 last:pb-0">
+								<div class="flex flex-wrap items-baseline gap-x-2">
+									<span class="font-medium">{ column.Name }</span>
+									<span class="text-xs text-muted-foreground">{ t(ctx, "platform.roles.members", column.Role.Members) }</span>
+								</div>
+								if column.Role.Description != "" {
+									<p class="whitespace-pre-line text-sm text-muted-foreground">{ column.Role.Description }</p>
+								}
+								if state.Manage && column.Editable {
+									<details class="text-sm" open?={ state.Error != "" && state.Form.Ref == column.Ref }>
+										<summary class="cursor-pointer font-medium">{ t(ctx, "platform.roles.edit") }</summary>
+										<div class="mt-3 grid gap-4">
+											@roleFields(state, "/platform/roles/"+column.Role.ID+"/update", state.formFor(column), column.Role.Version, "role-"+strconv.Itoa(index), t(ctx, "platform.roles.save"))
+											@deleteRoleDialog(state, column, index)
+										</div>
+									</details>
+								}
+							</li>
+						}
+					}
+				</ul>
+			}
+		}
+		if state.Manage {
+			@ui.Section("roles-create-title", t(ctx, "platform.roles.create_heading")) {
+				@roleFields(state, "/platform/roles", state.createForm(), 0, "role-new", t(ctx, "platform.roles.create_save"))
+				<p class="mt-3 text-xs text-muted-foreground">{ t(ctx, "platform.roles.create_help") }</p>
+			}
+		}
+	</div>
+}
+
+// roleMatrix lists every permission, grouped by resource, against every
+// role. A cell says whether the role grants the permission itself, through
+// other permissions, or both. A custom role the viewer may change has a
+// button per cell that sets the permission to the opposite state.
+templ roleMatrix(state rolesPageState) {
+	<section id="role-matrix" aria-labelledby="roles-matrix-title" class="rounded-xl border bg-card shadow-xs">
+		<h2 id="roles-matrix-title" class="border-b px-4 py-3 text-sm font-semibold">{ t(ctx, "platform.roles.matrix") }</h2>
+		<form method="get" action="/platform/roles" class="flex flex-wrap items-end gap-3 border-b px-4 py-3 text-sm">
+			<label class="grid gap-1">
+				{ t(ctx, "platform.roles.filter.resource") }
+				<select name="resource" class="h-9 rounded-md border bg-background px-2 text-sm">
+					<option value="" selected?={ state.Resource == "" }>{ t(ctx, "platform.roles.filter.all_resources") }</option>
+					for _, resource := range state.Resources {
+						<option value={ resource } selected?={ resource == state.Resource }>{ t(ctx, "platform.resource."+resource) }</option>
+					}
+				</select>
+			</label>
+			<label class="grid gap-1">
+				{ t(ctx, "platform.roles.filter.role") }
+				<select name="role" class="h-9 rounded-md border bg-background px-2 text-sm">
+					<option value="" selected?={ state.Role == "" }>{ t(ctx, "platform.roles.filter.all_roles") }</option>
+					for _, column := range state.Columns {
+						<option value={ column.Ref } selected?={ column.Ref == state.Role }>{ roleColumnLabel(ctx, column) }</option>
+					}
+				</select>
+			</label>
+			@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantOutline, Size: button.SizeSm}) {
+				{ t(ctx, "platform.roles.filter.apply") }
+			}
+		</form>
+		<div class="overflow-x-auto">
+			<table class="w-full text-left text-sm">
+				<thead class="border-b text-muted-foreground">
+					<tr>
+						<th scope="col" class="px-4 py-2 font-medium">{ t(ctx, "platform.roles.permission") }</th>
+						for _, column := range state.Shown {
+							<th scope="col" class="px-4 py-2 font-medium">
+								{ roleColumnLabel(ctx, column) }
+								if column.Builtin {
+									<span class="block text-xs font-normal">{ t(ctx, "platform.roles.builtin_label") }</span>
+								}
+							</th>
+						}
+					</tr>
+				</thead>
+				for _, resource := range state.Resources {
+					if state.Resource == "" || state.Resource == resource {
+						<tbody class="border-b last:border-b-0">
+							<tr class="bg-muted/40">
+								<th scope="rowgroup" colspan={ strconv.Itoa(len(state.Shown) + 1) } class="px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{ t(ctx, "platform.resource."+resource) }</th>
+							</tr>
+							for _, permission := range state.Permissions {
+								if platformdomain.PermissionResource(permission) == resource {
+									<tr>
+										<th scope="row" class="px-4 py-2 font-normal">
+											{ permissionLabel(ctx, permission) }
+											<code class="block text-xs text-muted-foreground">{ string(permission) }</code>
+										</th>
+										for _, column := range state.Shown {
+											<td class="px-4 py-2 align-top">
+												@roleCell(state, column, permission)
+											</td>
+										}
+									</tr>
+								}
+							}
+						</tbody>
+					}
+				}
+			</table>
+		</div>
+	</section>
+}
+
+templ roleCell(state rolesPageState, column platformdomain.RoleColumn, permission platformdomain.Permission) {
+	if state.Manage && column.Editable {
+		<form method="post" action={ templ.SafeURL("/platform/roles/" + column.Role.ID + "/permissions") } hx-boost="false">
+			<input type="hidden" name="permission" value={ string(permission) }/>
+			<input type="hidden" name="granted" value={ strconv.FormatBool(!column.Explicit[permission]) }/>
+			<input type="hidden" name="resource" value={ state.Resource }/>
+			<input type="hidden" name="role" value={ state.Role }/>
+			@button.Button(button.Props{Type: button.TypeSubmit, Variant: cellVariant(column.Explicit[permission]), Size: button.SizeSm, Attributes: templ.Attributes{"aria-pressed": strconv.FormatBool(column.Explicit[permission]), "aria-label": t(ctx, "platform.roles.toggle", permissionLabel(ctx, permission), roleColumnLabel(ctx, column))}}) {
+				if column.Explicit[permission] {
+					{ t(ctx, "platform.roles.granted") }
+				} else {
+					{ t(ctx, "platform.roles.grant") }
+				}
+			}
+		</form>
+	} else if column.Explicit[permission] {
+		<span class="font-medium">{ t(ctx, "platform.roles.granted") }</span>
+	} else if !column.Holds(permission) {
+		<span class="text-muted-foreground">{ t(ctx, "platform.roles.not_granted") }</span>
+	}
+	if through := column.Through[permission]; len(through) > 0 {
+		<span class="mt-1 block text-xs text-muted-foreground">{ impliedLabel(ctx, through) }</span>
+	}
+}
+
+// roleFields is the create form, or the edit form of one role, which carries
+// the version it shows.
+templ roleFields(state rolesPageState, action string, form roleForm, version int64, id, save string) {
+	<form method="post" action={ templ.SafeURL(action) } hx-boost="false" class="grid gap-3">
+		<input type="hidden" name="resource" value={ state.Resource }/>
+		<input type="hidden" name="role" value={ state.Role }/>
+		if form.Ref != "" {
+			<input type="hidden" name="version" value={ strconv.FormatInt(version, 10) }/>
+		}
+		<label class="grid gap-1 text-sm">
+			{ t(ctx, "platform.roles.name") }
+			@input.Input(input.Props{ID: id + "-name", Name: "name", Value: form.Name, Required: true, Attributes: templ.Attributes{"maxlength": strconv.Itoa(platformdomain.MaxRoleNameLength), "autocomplete": "off"}})
+		</label>
+		<label class="grid gap-1 text-sm">
+			{ t(ctx, "platform.roles.description") }
+			@textarea.Textarea(textarea.Props{ID: id + "-description", Name: "description", Value: form.Description, Rows: 2, Attributes: templ.Attributes{"maxlength": strconv.Itoa(platformdomain.MaxRoleDescriptionLength)}})
+		</label>
+		<div>
+			@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeSm}) {
+				{ save }
+			}
+		</div>
+	</form>
+}
+
+// deleteRoleDialog confirms a deletion. A role a grant holds cannot be
+// deleted: the dialog says so and offers no action, and the store refuses it
+// under its lock whatever the page showed.
+templ deleteRoleDialog(state rolesPageState, column platformdomain.RoleColumn, index int) {
+	@alertdialog.AlertDialog(alertdialog.Props{ID: "delete-role-" + strconv.Itoa(index)}) {
+		@button.Button(button.Props{Variant: button.VariantDestructive, Size: button.SizeSm, Attributes: alertdialog.Trigger(ctx)}) {
+			{ t(ctx, "platform.roles.delete") }
+		}
+		@alertdialog.Content() {
+			<form method="post" action={ templ.SafeURL("/platform/roles/" + column.Role.ID + "/delete") } hx-boost="false">
+				<input type="hidden" name="resource" value={ state.Resource }/>
+				<input type="hidden" name="role" value={ state.Role }/>
+				@alertdialog.Header() {
+					@alertdialog.Title() {
+						{ t(ctx, "platform.roles.delete_title", column.Name) }
+					}
+					@alertdialog.Description() {
+						if column.Role.Members > 0 {
+							{ t(ctx, "platform.roles.delete_in_use", column.Role.Members) }
+						} else {
+							{ t(ctx, "platform.roles.delete_description") }
+						}
+					}
+				}
+				@alertdialog.Footer() {
+					@alertdialog.Cancel() {
+						{ t(ctx, "platform.cancel") }
+					}
+					if column.Role.Members == 0 {
+						@alertdialog.Action(alertdialog.ActionProps{Variant: button.VariantDestructive, Attributes: templ.Attributes{"type": "submit"}}) {
+							{ t(ctx, "platform.roles.delete") }
+						}
+					}
+				}
+			</form>
+		}
+	}
+}

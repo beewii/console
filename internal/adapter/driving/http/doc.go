@@ -69,7 +69,8 @@
 //
 // Local administration additionally mounts /platform. Each route is behind
 // requirePlatformPermission with one platform permission, which the
-// Options.PlatformAccess resolver derives from the session's platform roles;
+// Options.PlatformAccess resolver derives from the session's platform roles and
+// the permissions of its custom ones;
 // without a resolver nobody holds any. GET /platform renders Operations to a
 // viewer who may read tenants and redirects anyone else to the first platform
 // page they may open, or refuses. The sidebar, the Ctrl K commands and the
@@ -106,6 +107,14 @@
 // actor demoted meanwhile, gets the plain 403 without the roster. An act on one's
 // own grant redirects to /tenants. The team is the console's own, so these routes
 // need no console-writes ownership.
+// /platform/roles shows every role against every permission to holders of
+// team.read, filtered by the resource and role query parameters. With
+// roles.manage it creates a role, and on a custom role the service lets the
+// viewer change it renames it (with the version the form showed), deletes it and
+// sets one permission to the state the form asks for. A refusal renders the page
+// again with its reason: 409 for a taken name, a role in use, a built-in role or
+// a role changed meanwhile, 400 for invalid input. Each act redirects to the
+// matrix with its filters.
 // An owner's own page offers to remove their role only while another active owner
 // exists, and doing so redirects to / because the admin pages close to them. The store's
 // last-owner guard still decides. /admin/organizations/{slug}/members appoints an owner

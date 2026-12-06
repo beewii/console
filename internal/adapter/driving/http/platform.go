@@ -46,27 +46,33 @@ type platformManager interface {
 	RequeueContactEmail(context.Context, platformdomain.Actor, string, string) error
 	Team(context.Context, platformdomain.Actor) ([]platformdomain.Member, error)
 	TeamEvents(context.Context, platformdomain.Actor) ([]platformdomain.TeamEvent, error)
-	AssignableRoles(platformdomain.Actor) []string
+	AssignableRoles(context.Context, platformdomain.Actor) ([]platformdomain.AssignableRole, error)
 	AddMember(context.Context, platformdomain.Actor, string, string) error
 	ChangeMemberRole(context.Context, platformdomain.Actor, string, string) error
 	RevokeMember(context.Context, platformdomain.Actor, string, string) error
+	RoleMatrix(context.Context, platformdomain.Actor) ([]platformdomain.RoleColumn, error)
+	CreateRole(context.Context, platformdomain.Actor, string, string) (platformdomain.CustomRole, error)
+	UpdateRole(context.Context, platformdomain.Actor, string, int64, string, string) error
+	DeleteRole(context.Context, platformdomain.Actor, string) error
+	SetRolePermission(context.Context, platformdomain.Actor, string, platformdomain.Permission, bool) error
 }
 
 // platformAccess resolves the platform roles a principal holds into the
 // union of the permissions they grant, closed over the catalog's
-// implications. An unknown role grants none.
+// implications. A custom role grants the explicit permissions grants holds
+// for its reference; an unknown role grants none.
 type platformAccess interface {
-	PlatformPermissions(roles []string) []platformdomain.Permission
+	PlatformPermissions(roles []string, grants map[string][]string) []platformdomain.Permission
 }
 
 // platformPermissions are the platform permissions of the principal asking.
 // Outside local administration, or without a resolver, nobody holds any.
 func (h *handler) platformPermissions(r *http.Request) []platformdomain.Permission {
-	roles := identityFromRequest(r).PlatformRoles
-	if !h.standalone || h.platformAccess == nil || len(roles) == 0 {
+	identity := identityFromRequest(r)
+	if !h.standalone || h.platformAccess == nil || len(identity.PlatformRoles) == 0 {
 		return nil
 	}
-	return h.platformAccess.PlatformPermissions(roles)
+	return h.platformAccess.PlatformPermissions(identity.PlatformRoles, identity.PlatformRoleGrants)
 }
 
 // platformCan reports whether the principal asking holds permission.
@@ -77,7 +83,13 @@ func (h *handler) platformCan(r *http.Request, permission platformdomain.Permiss
 func (h *handler) platformActor(r *http.Request) platformdomain.Actor {
 	identity := identityFromRequest(r)
 	requestID, _ := r.Context().Value(requestIDKey).(string)
-	return platformdomain.Actor{RequestID: requestID, PrincipalID: identity.PrincipalID, Roles: identity.PlatformRoles, Permissions: h.platformPermissions(r)}
+	grants := make(map[string][]platformdomain.Permission, len(identity.PlatformRoleGrants))
+	for ref, keys := range identity.PlatformRoleGrants {
+		for _, key := range keys {
+			grants[ref] = append(grants[ref], platformdomain.Permission(key))
+		}
+	}
+	return platformdomain.Actor{RequestID: requestID, PrincipalID: identity.PrincipalID, Roles: identity.PlatformRoles, RoleGrants: grants, Permissions: h.platformPermissions(r)}
 }
 
 // requirePlatformPermission serves next to a signed-in principal holding

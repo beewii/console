@@ -89,3 +89,47 @@ func TestPermissionSetHas(t *testing.T) {
 		t.Fatal("the zero set holds nothing")
 	}
 }
+
+func TestStoredRolesResolveLikeBuiltIns(t *testing.T) {
+	catalog := Catalog{
+		Scope:        "test",
+		Permissions:  []string{"team.read", "team.manage", "tenants.read", "tenants.edit"},
+		Implications: map[string][]string{"team.manage": {"team.read"}, "tenants.edit": {"tenants.read"}},
+		Roles: []Role{
+			{Name: "admin", Permissions: []string{"team.manage", "tenants.edit"}},
+			{Name: "custom:editor", Permissions: []string{"tenants.edit", "removed.key"}},
+			{Name: "custom:empty"},
+		},
+	}
+	if got := Resolve(catalog, []string{"custom:editor"}).Keys(); !reflect.DeepEqual(got, []string{"tenants.edit", "tenants.read"}) {
+		t.Fatalf("a stored role resolves to %v", got)
+	}
+	if got := Resolve(catalog, []string{"custom:gone"}).Keys(); len(got) != 0 {
+		t.Fatalf("a missing reference grants %v", got)
+	}
+	// A known empty role grants nothing, yet anyone may assign it; a missing
+	// reference is never assignable.
+	if got := Assignable(catalog, []string{"tenants.read", "tenants.edit"}); !reflect.DeepEqual(got, []string{"custom:editor", "custom:empty"}) {
+		t.Fatalf("Assignable = %v", got)
+	}
+}
+
+func TestCloseAndImpliedBy(t *testing.T) {
+	catalog := Catalog{
+		Scope:        "test",
+		Permissions:  []string{"a.read", "a.write", "b.read", "b.write"},
+		Implications: map[string][]string{"a.write": {"a.read"}, "b.write": {"b.read", "a.write"}, "ghost.write": {"a.read"}},
+	}
+	if got := Close(catalog, []string{"b.write", "ghost.write"}).Keys(); !reflect.DeepEqual(got, []string{"a.read", "a.write", "b.read", "b.write"}) {
+		t.Fatalf("Close = %v", got)
+	}
+	if got := Close(catalog, []string{"ghost.write"}).Keys(); len(got) != 0 {
+		t.Fatalf("an unknown key implied %v", got)
+	}
+	if got := ImpliedBy(catalog, []string{"a.read", "a.write", "b.write", "ghost.write"}, "a.read"); !reflect.DeepEqual(got, []string{"a.write", "b.write"}) {
+		t.Fatalf("ImpliedBy = %v", got)
+	}
+	if got := ImpliedBy(catalog, []string{"a.read"}, "a.read"); got != nil {
+		t.Fatalf("a key implies itself: %v", got)
+	}
+}

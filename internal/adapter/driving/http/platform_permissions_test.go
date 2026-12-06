@@ -28,7 +28,7 @@ const staffPrincipal = "00000000-0000-0000-0000-000000000305"
 // catalog's implications, so a test opens one permission at a time.
 type roleAccess map[string][]platformdomain.Permission
 
-func (a roleAccess) PlatformPermissions(roles []string) []platformdomain.Permission {
+func (a roleAccess) PlatformPermissions(roles []string, _ map[string][]string) []platformdomain.Permission {
 	var permissions []platformdomain.Permission
 	for _, role := range roles {
 		permissions = append(permissions, a[role]...)
@@ -85,6 +85,11 @@ var platformRoutes = map[string]platformRoute{
 	"POST /platform/team":                                              {permission: platformdomain.PermissionTeamManage, body: "email=new@example.com&role=operator:platform", status: http.StatusSeeOther, location: "/platform/team?notice=member-added"},
 	"POST /platform/team/{principalID}/role":                           {permission: platformdomain.PermissionTeamManage, body: "role=operator:platform", status: http.StatusSeeOther, location: "/platform/team?notice=role-changed"},
 	"POST /platform/team/{principalID}/revoke":                         {permission: platformdomain.PermissionTeamManage, body: "confirm=operator@example.com", status: http.StatusSeeOther, location: "/platform/team?notice=member-revoked"},
+	"GET /platform/roles":                                              {permission: platformdomain.PermissionTeamRead, status: http.StatusOK},
+	"POST /platform/roles":                                             {permission: platformdomain.PermissionRolesManage, body: "name=Support", status: http.StatusSeeOther, location: "/platform/roles?notice=role-created"},
+	"POST /platform/roles/{roleID}/update":                             {permission: platformdomain.PermissionRolesManage, body: "name=Support&version=2", status: http.StatusSeeOther, location: "/platform/roles?notice=role-updated"},
+	"POST /platform/roles/{roleID}/delete":                             {permission: platformdomain.PermissionRolesManage, status: http.StatusSeeOther, location: "/platform/roles?notice=role-deleted"},
+	"POST /platform/roles/{roleID}/permissions":                        {permission: platformdomain.PermissionRolesManage, body: "permission=tenants.read&granted=true", status: http.StatusSeeOther, location: "/platform/roles?notice=permission-changed"},
 	"GET /platform/plugins":                                            {permission: platformdomain.PermissionPluginsUse, status: http.StatusOK},
 	"/platform/plugins/{plugin}/{path...}":                             {permission: platformdomain.PermissionPluginsUse, status: http.StatusOK},
 }
@@ -118,7 +123,7 @@ func TestEveryPlatformRouteAsksForItsPermission(t *testing.T) {
 	upstream := newPluginUpstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "plugin page") })
 	grants := &fakePluginGrants{grants: map[string][]string{"admin:platform": {"billing.manage", "billing.operate"}}}
 	directory := fakeDirectory{states: []appsyncdomain.AppState{{App: appsyncdomain.App{ID: "app", Name: "App"}, Status: appsyncdomain.StatusReachable}}}
-	replacer := strings.NewReplacer("{tenantID}", httpTenantID, "{appID}", "app", "{hostname}", "demo.localhost", "{userID}", httpUserID, "{plugin}", "billing", "{path...}", "", "{principalID}", httpMemberID)
+	replacer := strings.NewReplacer("{tenantID}", httpTenantID, "{appID}", "app", "{hostname}", "demo.localhost", "{userID}", httpUserID, "{plugin}", "billing", "{path...}", "", "{principalID}", httpMemberID, "{roleID}", httpCustomRole)
 	for pattern, route := range platformRoutes {
 		method, path, found := strings.Cut(pattern, " ")
 		if !found {
@@ -297,7 +302,7 @@ func TestPlatformPluginsFollowPluginsUse(t *testing.T) {
 			withoutPlugins = append(withoutPlugins, permission)
 		}
 	}
-	options.PlatformAccess = roleAccess{platformdomain.RoleOperator: builtinPlatformAccess{}.PlatformPermissions([]string{platformdomain.RoleOperator}), "no-plugins": withoutPlugins}
+	options.PlatformAccess = roleAccess{platformdomain.RoleOperator: builtinPlatformAccess{}.PlatformPermissions([]string{platformdomain.RoleOperator}, nil), "no-plugins": withoutPlugins}
 	handler := NewHandler(options)
 	// An operator holds plugins.use: plugins see the platform administrator,
 	// their only platform role.
@@ -330,7 +335,7 @@ func TestPlatformPluginNavigationFollowsPluginsUse(t *testing.T) {
 	auth, tenancy := staffFakes(platformdomain.RoleOperator)
 	grants := &fakePluginGrants{grants: map[string][]string{"admin:platform": {"site.manage"}}}
 	options := pluginHandlerOptions(auth, tenancy, navigationPlugins(upstream.port(t)), grants, true)
-	options.PlatformAccess = roleAccess{platformdomain.RoleOperator: builtinPlatformAccess{}.PlatformPermissions([]string{platformdomain.RoleOperator}), "no-plugins": {platformdomain.PermissionTenantsRead}}
+	options.PlatformAccess = roleAccess{platformdomain.RoleOperator: builtinPlatformAccess{}.PlatformPermissions([]string{platformdomain.RoleOperator}, nil), "no-plugins": {platformdomain.PermissionTenantsRead}}
 	handler := NewHandler(options)
 	for role, want := range map[string]bool{platformdomain.RoleOperator: true, "no-plugins": false} {
 		auth.identity.PlatformRoles = []string{role}

@@ -166,7 +166,7 @@ func TestAdminHTTPCreatesTenantAndAccountWithCache(t *testing.T) {
 // adminPlatformAccess grants admin:platform the whole platform catalog.
 type adminPlatformAccess struct{}
 
-func (adminPlatformAccess) PlatformPermissions(roles []string) []platformdomain.Permission {
+func (adminPlatformAccess) PlatformPermissions(roles []string, _ map[string][]string) []platformdomain.Permission {
 	if slices.Contains(roles, platformdomain.RoleAdmin) {
 		return platformdomain.Permissions()
 	}

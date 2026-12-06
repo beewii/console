@@ -24,9 +24,12 @@ in [Authentication](../reference/authentication.md). What is left open:
    `internal/core/tenancy/domain`, used by both `Permits` and provisioning
    discovery. Platform roles resolve through the `access` context: add a
    platform permission to `internal/core/platform/domain`, give it a label in
-   every catalog, classify it for `operator:platform` (a test fails until you
-   do), and gate its route with `requirePlatformPermission` and its service
-   method with `Authorize`.
+   every catalog, and its resource one when it is new, classify it for
+   `operator:platform` (a test fails until you do), and gate its route with
+   `requirePlatformPermission` and its service method with `Authorize`. The
+   Roles page lists it and custom roles may grant it without further change.
+   Removing a permission leaves its stored key in custom roles, where it grants
+   nothing.
 5. Keep `http.CrossOriginProtection`; authentication does not replace protection
    for state-changing requests.
 6. Add tests for session fixation, sign-out, expiration, and access control.

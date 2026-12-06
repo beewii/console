@@ -30,6 +30,10 @@ type platformStore struct {
 	cancelled string
 	deletion  domain.Deletion
 	team      teamCall
+	// customRoles are the custom roles the store holds, and role the last
+	// role act it received.
+	customRoles []domain.CustomRole
+	role        roleCall
 }
 
 func (s *platformStore) ScheduleTenantDeletion(_ context.Context, _ domain.Actor, tenantID string, retention time.Duration) error {

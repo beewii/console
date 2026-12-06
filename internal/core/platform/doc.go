@@ -66,4 +66,15 @@
 // stored role again. Grants declared in configuration or by the identity provider
 // are read-only (ErrRefused), and the instance keeps one admin:platform of any
 // source (ErrLastAdmin). A revocation needs the member's address typed again.
+// Custom roles are stored roles a console grant may hold, referenced as
+// custom:<id>. RoleMatrix reads every role against the catalog under team.read.
+// CreateRole, UpdateRole, DeleteRole and SetRolePermission need roles.manage and,
+// for an existing role, every permission it grants before and after the act,
+// implications included, so an editor never grants or takes away more than they
+// hold; built-in roles are code and refused (ErrRefused). Each act passes down the
+// version it checked: the store refuses another one (ErrStale) under the team
+// lock, which every writer of a role definition holds, as it refuses to delete a
+// role a grant holds (ErrRoleInUse). Actor.RoleGrants carries the explicit
+// permissions of each custom role the request resolved, which the store checks
+// again under that lock. Only admin:platform counts for ErrLastAdmin.
 package platform

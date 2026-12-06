@@ -178,7 +178,8 @@ offer, so two editors never overwrite each other. In either mode, managed
 included, where that page is absent, `console plugins offer <name>` with
 `--none`, `--all` or `--tenant <id>` (repeated) replaces the offer from its
 current revision; it starts the plugin alone to check it is a tenant plugin
-and to send the withdrawal notices. The offer is not recorded in the
+and to send the withdrawal notices. `--none` withdraws a plugin that does not
+start too, without the notices, which it logs. The offer is not recorded in the
 platform journal.
 
 The tenant owner (`manage_plugins`) lists the plugins offered to the tenant on
@@ -235,16 +236,19 @@ The purge worker starts its own plugin processes, as `serve` does, when
 again that the deletion is confirmed and due, calls `OnTenantPurge`, then
 purges, all in one transaction, so a deletion cancelled meanwhile gets no
 notice. Tenant writes, enables included, wait for the hooks of that purge:
-one start timeout bounds each, a restart of the plugin included, except
-that a restart in progress completes under its own bound first.
+one start timeout bounds each, the wait for a restart of the plugin
+included; a restart that outlives it goes on in the background, and the
+hook fails.
 
-`console plugins uninstall <name>` starts the plugin alone, with
-`PLUGIN_LIFECYCLE=uninstall` and its own variables, as the database owner
-(`CONSOLE_DATABASE_MIGRATION_URL`), and calls `OnUninstall`. Once it
-succeeds, it deletes the offer, the activations and their audit, the role
-grants and every configuration and secret of the plugin; its schema and role
-stay. Stop the servers and remove the binary from `CONSOLE_PLUGINS_DIR`
-afterwards. Any other start sets `PLUGIN_LIFECYCLE` empty.
+To uninstall a plugin, stop every server and worker first: a running plugin
+keeps its Host connection and could write its settings back after they are
+deleted. Keep the binary, run `console plugins uninstall <name>`, then remove
+the binary from `CONSOLE_PLUGINS_DIR` before restarting them. The command
+starts the plugin alone, with `PLUGIN_LIFECYCLE=uninstall` and its own
+variables, as the database owner (`CONSOLE_DATABASE_MIGRATION_URL`), and
+calls `OnUninstall`. Once it succeeds, it deletes the offer, the activations
+and their audit, the role grants and every configuration and secret of the
+plugin; its schema and role stay. Any other start sets `PLUGIN_LIFECYCLE` empty.
 
 ## Settings
 

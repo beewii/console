@@ -153,3 +153,34 @@ func TestStartAloneTellsATenantPluginItIsOff(t *testing.T) {
 		t.Fatalf("hooks = %q", got)
 	}
 }
+
+// A hook waiting for a restart that another caller holds fails once its
+// start timeout expires, instead of waiting for the restart.
+func TestManagerBoundsAHookWaitingForARestart(t *testing.T) {
+	manager, _, _ := startHooksManager(t, map[string]string{}, time.Second)
+	manager.mu.Lock()
+	loaded := manager.entries["hooks-plugin"]
+	manager.mu.Unlock()
+	loaded.restart.Lock()
+	released := false
+	defer func() {
+		if !released {
+			loaded.restart.Unlock()
+		}
+	}()
+	started := time.Now()
+	err := manager.OnTenantPurge(t.Context(), "hooks-plugin", hookTenant)
+	elapsed := time.Since(started)
+	loaded.restart.Unlock()
+	released = true
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a hook behind a restart: error = %v, want a deadline", err)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("a hook behind a restart took %v", elapsed)
+	}
+	// The plugin serves the next hook.
+	if err := manager.OnTenantPurge(t.Context(), "hooks-plugin", hookTenant); err != nil {
+		t.Fatal(err)
+	}
+}

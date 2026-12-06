@@ -123,6 +123,11 @@ func (s *Service) Enable(ctx context.Context, tenantID, plugin, userID string) e
 	}
 	unlock := s.hooks.lock(tenantID + "|" + plugin)
 	defer unlock()
+	// A frozen or unknown tenant is refused before any hook; the activation
+	// checks again, for a deletion scheduled while OnEnable runs.
+	if err := s.store.Writable(ctx, tenantID); err != nil {
+		return fmt.Errorf("enable plugin: %w", err)
+	}
 	enabled, err := s.store.Enabled(ctx, tenantID)
 	if err != nil {
 		return fmt.Errorf("enable plugin: %w", err)

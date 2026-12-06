@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/beewii/console/internal/adapter/driven/persistence/migrations"
 	pluginsdomain "github.com/beewii/console/internal/core/plugins/domain"
 	"github.com/beewii/console/internal/core/tenancy/domain"
 )
@@ -54,7 +55,7 @@ func activationEvents(t *testing.T, f platformStoreFixture, tenantID string) []s
 }
 
 func TestPluginOfferRevisions(t *testing.T) {
-	_, store := activationFixture(t)
+	f, store := activationFixture(t)
 	ctx := t.Context()
 	if _, err := store.ReplaceOffer(ctx, pluginsdomain.Offer{Plugin: "example", Audience: pluginsdomain.AudienceAll}); err != nil {
 		t.Fatal(err)
@@ -72,6 +73,21 @@ func TestPluginOfferRevisions(t *testing.T) {
 	if _, err := store.ReplaceOffer(ctx, pluginsdomain.Offer{Plugin: "example", Audience: pluginsdomain.AudienceListed, Tenants: []string{"93000000-0000-0000-0000-0000000000ff"}, Revision: 2}); !errors.Is(err, pluginsdomain.ErrNotFound) {
 		t.Fatalf("offer to an unknown tenant: %v", err)
 	}
+	// The down migration refuses while an offer remains, the audit of
+	// another tenant's activations included.
+	owner := journalPool(t, f, "console")
+	down, err := migrations.Files.ReadFile("000036_plugin_activation.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, string(down)); err == nil || !strings.Contains(err.Error(), "plugin offers or activations exist") {
+		t.Fatalf("down migration with an offer: %v", err)
+	}
+	_ = tx.Rollback(ctx)
 	offers, err := store.Offers(ctx)
 	if err != nil || len(offers) != 1 || offers[0].Audience != pluginsdomain.AudienceListed || offers[0].Revision != 2 || !slices.Equal(offers[0].Tenants, []string{activationTenantA}) {
 		t.Fatalf("offers = %+v, %v", offers, err)
@@ -241,6 +257,15 @@ func TestPluginActivationOfATenantPendingDeletionAndItsPurge(t *testing.T) {
 	deletion, err := life.ScheduleDeletion(ctx, journalActor, "tenant", activationTenantB, activationTenantB, nil, time.Second)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := store.Writable(ctx, activationTenantB); !errors.Is(err, pluginsdomain.ErrDeleted) {
+		t.Fatalf("writable tenant pending deletion: %v", err)
+	}
+	if err := store.Writable(ctx, activationTenantA); err != nil {
+		t.Fatalf("writable live tenant: %v", err)
+	}
+	if err := store.Writable(ctx, "93000000-0000-0000-0000-0000000000ff"); !errors.Is(err, pluginsdomain.ErrNotFound) {
+		t.Fatalf("writable unknown tenant: %v", err)
 	}
 	if _, err := store.Enable(ctx, activationTenantB, "other", ""); !errors.Is(err, pluginsdomain.ErrDeleted) {
 		t.Fatalf("enable for a tenant pending deletion: %v", err)

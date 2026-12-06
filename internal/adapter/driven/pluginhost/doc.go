@@ -82,8 +82,9 @@
 // progress, and refuses later starts and restarts.
 //
 // OnEnable, OnDisable and OnTenantPurge call a lifecycle hook of the live
-// process, restarted first like a UI request, under the start timeout; the
-// first two reach tenant plugins only. Unimplemented is success, and a
+// process, restarted first like a UI request; one start timeout bounds the
+// call and the wait for a restart, which goes on in the background past it.
+// The first two reach tenant plugins only. Unimplemented is success, and a
 // plugin's own error keeps its message. StartAlone starts one plugin alone,
 // with the checks of Start, the given PLUGIN_LIFECYCLE and no grants, for a
 // command that sends it OnDisable or OnUninstall; Uninstall starts it with

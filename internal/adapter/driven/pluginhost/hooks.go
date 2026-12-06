@@ -55,18 +55,33 @@ func (m *Manager) OnTenantPurge(ctx context.Context, plugin, tenantID string) er
 func isTenantPlugin(plugin Plugin) bool { return plugin.Manifest.Scope == pluginsdk.ScopeTenant }
 
 // hook calls a lifecycle hook of the live process of a plugin that accepts
-// serves, restarting it first like a UI request. One start timeout covers the
-// wait for the process and the call: a restart in progress when it expires
-// completes for the next caller, under its own bound, and the hook fails.
-// Unimplemented means a plugin without the hook, which succeeds.
+// serves, restarting it first like a UI request. One start timeout bounds
+// the whole call, the wait for a restart included: a restart outliving it
+// goes on in the background for the next caller, and the hook fails, so a
+// caller holding a lock, such as the purge, holds it no longer. Unimplemented
+// means a plugin without the hook, which succeeds.
 func (m *Manager) hook(ctx context.Context, name string, accepts func(Plugin) bool, call func(context.Context, pluginv1.PluginClient) error) error {
 	ctx, cancel := context.WithTimeout(ctx, m.options.StartTimeout)
 	defer cancel()
-	_, client, _, err := m.acquire(ctx, name, func(Plugin) bool { return true }, accepts)
-	if err != nil {
-		return fmt.Errorf("plugin %s: %w", name, err)
+	type acquired struct {
+		client pluginv1.PluginClient
+		err    error
 	}
-	return callHook(ctx, client, call)
+	ready := make(chan acquired, 1)
+	go func() {
+		_, client, _, err := m.acquire(ctx, name, func(Plugin) bool { return true }, accepts)
+		ready <- acquired{client, err}
+	}()
+	var got acquired
+	select {
+	case got = <-ready:
+	case <-ctx.Done():
+		return fmt.Errorf("plugin %s: hook not called: %w", name, ctx.Err())
+	}
+	if got.err != nil {
+		return fmt.Errorf("plugin %s: %w", name, got.err)
+	}
+	return callHook(ctx, got.client, call)
 }
 
 func callHook(ctx context.Context, client pluginv1.PluginClient, call func(context.Context, pluginv1.PluginClient) error) error {

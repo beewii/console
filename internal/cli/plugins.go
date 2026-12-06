@@ -96,7 +96,7 @@ func startPlugins(ctx context.Context, cfg config.Config, logger *slog.Logger, p
 
 func newPluginsCommand(options Options) *cobra.Command {
 	command := &cobra.Command{Use: "plugins", Short: "Manage installed plugins"}
-	command.AddCommand(&cobra.Command{Use: "uninstall <name>", Short: "Call a plugin's OnUninstall, then delete its offer, activations, audit, grants and settings", Long: "Call a plugin's OnUninstall, then delete its offer, activations, audit, grants and settings.\nIts schema and role stay; remove its binary from CONSOLE_PLUGINS_DIR afterwards.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	command.AddCommand(&cobra.Command{Use: "uninstall <name>", Short: "Call a plugin's OnUninstall, then delete its offer, activations, audit, grants and settings", Long: "Call a plugin's OnUninstall, then delete its offer, activations, audit, grants and settings.\nStop every server and worker first, keep the binary for OnUninstall, then remove it before restarting them.\nThe plugin's schema and role stay.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := options.LoadConfig()
 		if err != nil {
 			return err
@@ -104,7 +104,7 @@ func newPluginsCommand(options Options) *cobra.Command {
 		if err := options.UninstallPlugin(cmd.Context(), cfg, newLogger(cfg, options.Err), args[0]); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(options.Out, "Plugin %s uninstalled; remove its binary from CONSOLE_PLUGINS_DIR.\n", args[0])
+		_, err = fmt.Fprintf(options.Out, "Plugin %s uninstalled; remove its binary from CONSOLE_PLUGINS_DIR before restarting the servers and workers.\n", args[0])
 		return err
 	}})
 	command.AddCommand(newPluginsOfferCommand(options))
@@ -143,7 +143,8 @@ func newPluginsOfferCommand(options Options) *cobra.Command {
 // offerPlugin replaces the offer of a tenant plugin from its current
 // revision. It starts the plugin alone, to check it is a tenant plugin and to
 // tell the tenants the offer withdraws with OnDisable, then stops it once
-// they are told.
+// they are told. A plugin that does not start can still be withdrawn from
+// every tenant, without the notices.
 func offerPlugin(ctx context.Context, cfg config.Config, logger *slog.Logger, offer pluginsdomain.Offer) error {
 	if cfg.PluginsDir == "" {
 		return errors.New("plugins offer requires CONSOLE_PLUGINS_DIR")
@@ -162,14 +163,18 @@ func offerPlugin(ctx context.Context, cfg config.Config, logger *slog.Logger, of
 	options := pluginOptions(cfg, logger)
 	options.Settings, options.Activations = settings, service
 	lone, err := pluginhost.StartAlone(ctx, options, offer.Plugin, "")
-	if err != nil {
+	switch {
+	case err != nil && offer.Audience != pluginsdomain.AudienceNone:
 		return err
+	case err != nil:
+		logger.WarnContext(ctx, "plugin not started; the tenants it is withdrawn from are not told", "plugin", offer.Plugin, "error", err)
+	default:
+		defer lone.Close()
+		if lone.Plugin().Manifest.Scope != pluginsdk.ScopeTenant {
+			return fmt.Errorf("plugin %s is not a tenant plugin", offer.Plugin)
+		}
+		runtime.lone = lone
 	}
-	defer lone.Close()
-	if lone.Plugin().Manifest.Scope != pluginsdk.ScopeTenant {
-		return fmt.Errorf("plugin %s is not a tenant plugin", offer.Plugin)
-	}
-	runtime.lone = lone
 	offers, err := service.Offers(ctx)
 	if err != nil {
 		return err
@@ -188,7 +193,7 @@ func offerPlugin(ctx context.Context, cfg config.Config, logger *slog.Logger, of
 }
 
 // lonePluginRuntime tells the one plugin a command started alone that it is
-// off for a tenant; the command calls no other hook.
+// off for a tenant, when it started; the command calls no other hook.
 type lonePluginRuntime struct {
 	lone *pluginhost.Lone
 }
@@ -196,6 +201,9 @@ type lonePluginRuntime struct {
 func (r *lonePluginRuntime) PlatformPlugins() []string { return nil }
 
 func (r *lonePluginRuntime) OnDisable(ctx context.Context, _, tenantID string) error {
+	if r.lone == nil {
+		return errors.New("the plugin did not start")
+	}
 	return r.lone.OnDisable(ctx, tenantID)
 }
 

@@ -123,6 +123,16 @@ func (s *PluginActivationStore) Enabled(ctx context.Context, tenantID string) ([
 	return plugins, nil
 }
 
+func (s *PluginActivationStore) Writable(ctx context.Context, tenantID string) error {
+	err := withTenantReadOnly(ctx, s.pool, tenantID, func(tx pgx.Tx) error {
+		return checkTenant(ctx, tx, tenantID, true)
+	})
+	if err != nil {
+		return fmt.Errorf("read tenant: %w", activationError(err))
+	}
+	return nil
+}
+
 func (s *PluginActivationStore) Enable(ctx context.Context, tenantID, plugin, userID string) (bool, error) {
 	var enabled bool
 	err := withTenant(ctx, s.pool, tenantID, func(tx pgx.Tx) error {

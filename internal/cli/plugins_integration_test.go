@@ -263,6 +263,13 @@ func TestServeRunsPluginsWithoutTheHostEnvironment(t *testing.T) {
 		if out, err := unknown.CombinedOutput(); err == nil {
 			t.Fatalf("offer of an unknown plugin succeeded:\n%s", out)
 		}
+		// A plugin that does not start can still be withdrawn from every
+		// tenant, untold.
+		withdraw := exec.Command(binary, "plugins", "offer", "missing", "--none")
+		withdraw.Env = commandEnv
+		if out, err := withdraw.CombinedOutput(); err != nil || !strings.Contains(string(out), "plugin not started") {
+			t.Fatalf("withdrawal of a plugin that does not start: %v\n%s", err, out)
+		}
 		uninstall := exec.Command(binary, "plugins", "uninstall", "example")
 		uninstall.Env = commandEnv
 		if out, err := uninstall.CombinedOutput(); err != nil || !strings.Contains(string(out), "Plugin example uninstalled") {

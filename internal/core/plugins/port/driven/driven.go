@@ -22,6 +22,9 @@ type Store interface {
 	OfferedTo(ctx context.Context, tenantID string) ([]string, error)
 	// Enabled lists the plugins tenantID enabled, by name, as committed.
 	Enabled(ctx context.Context, tenantID string) ([]string, error)
+	// Writable returns domain.ErrNotFound for an unknown tenant and
+	// domain.ErrDeleted for a tenant pending deletion, as committed.
+	Writable(ctx context.Context, tenantID string) error
 	// Enable activates plugin for tenantID and audits it under userID, unless
 	// it is already active. It returns whether it activated,
 	// domain.ErrNotOffered when the plugin is not offered to the tenant,

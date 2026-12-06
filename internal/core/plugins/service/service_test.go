@@ -85,6 +85,15 @@ func (s *fakeStore) Enabled(_ context.Context, tenantID string) ([]string, error
 	return slices.Clone(s.active[tenantID]), nil
 }
 
+func (s *fakeStore) Writable(_ context.Context, tenantID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deleted[tenantID] {
+		return domain.ErrDeleted
+	}
+	return nil
+}
+
 func (s *fakeStore) Enable(_ context.Context, tenantID, plugin, user string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -229,19 +238,40 @@ func TestEnableRunsTheHookBeforeTheCommitAndKeepsThePluginOffOnFailure(t *testin
 	}
 }
 
-// An activation refused after OnEnable, here for a tenant pending deletion,
-// is followed by OnDisable, so the plugin undoes what it prepared.
-func TestEnableRefusedAfterItsHookIsUndone(t *testing.T) {
-	service, store, _, trace := newTestService()
+// A tenant pending deletion is refused before any hook, enabled or not; one
+// scheduled while OnEnable runs refuses the activation, which is followed by
+// OnDisable, so the plugin undoes what it prepared.
+func TestEnableOfATenantPendingDeletion(t *testing.T) {
+	service, store, runtime, trace := newTestService()
 	ctx := context.Background()
 	if err := service.Offer(ctx, domain.Offer{Plugin: "billing", Audience: domain.AudienceAll}); err != nil {
 		t.Fatal(err)
 	}
-	store.deleted[tenantA] = true
-	*trace = nil
-	if err := service.Enable(ctx, tenantA, "billing", userID); !errors.Is(err, domain.ErrDeleted) {
-		t.Fatalf("enable on a deleted tenant: error = %v", err)
+	if err := service.Enable(ctx, tenantB, "billing", userID); err != nil {
+		t.Fatal(err)
 	}
+	store.deleted[tenantA], store.deleted[tenantB] = true, true
+	*trace = nil
+	for _, tenant := range []string{tenantA, tenantB} {
+		if err := service.Enable(ctx, tenant, "billing", userID); !errors.Is(err, domain.ErrDeleted) {
+			t.Fatalf("enable on a deleted tenant: error = %v", err)
+		}
+	}
+	if len(*trace) != 0 {
+		t.Fatalf("hooks called for a frozen tenant: %v", *trace)
+	}
+	store.deleted[tenantA] = false
+	runtime.during = func(name, _, tenantID string) {
+		if name == "OnEnable" {
+			store.mu.Lock()
+			store.deleted[tenantID] = true
+			store.mu.Unlock()
+		}
+	}
+	if err := service.Enable(ctx, tenantA, "billing", userID); !errors.Is(err, domain.ErrDeleted) {
+		t.Fatalf("enable across a deletion: error = %v", err)
+	}
+	runtime.during = nil
 	if want := []string{"OnEnable billing " + tenantA, "OnDisable billing " + tenantA}; !slices.Equal(*trace, want) {
 		t.Fatalf("trace = %v, want %v", *trace, want)
 	}

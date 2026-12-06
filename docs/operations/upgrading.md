@@ -46,9 +46,11 @@ loses the sources and every operator role.
 
 Migration 000032 lets an `access_email_outbox` row address a principal instead
 of a tenant account, for the notice the Team page queues. A `worker` of an
-earlier release cannot read such a row: it fails to claim it and logs the
-failure on every poll, without sending anything. Replace every `worker` before
-anyone adds a member on the Team page. The down migration deletes the platform
+earlier release cannot read such a row: its claim fails and rolls back, so the
+row stays first in the queue, and the worker takes it again on every poll and
+logs the failure. From then on that worker sends no access email at all, tenant
+mail included, until it is replaced. Replace every `worker` before anyone adds a
+member on the Team page. The down migration deletes the platform
 access notices and keeps every tenant message.
 
 ## Source URL requirement

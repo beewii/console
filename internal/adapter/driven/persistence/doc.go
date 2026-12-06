@@ -30,7 +30,8 @@
 // platform access notice in one transaction. Under that lock they check that
 // the actor, share-locked, still holds every role of the request, recheck the
 // stored role against the roles the actor may touch, keep config and idp rows
-// read-only, and refuse to take the last admin:platform of any source. An act
+// read-only, and refuse to take the last admin:platform of any source,
+// share-locking the grant they rely on against a concurrent sign-in. An act
 // aborted as a deadlock with startup or a fold runs again once, as they do. Sign-in
 // and startup do not take that lock: their sources stay authoritative. The
 // outbox addresses a tenant account or, for the platform notice, a principal,

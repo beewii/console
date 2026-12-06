@@ -55,11 +55,15 @@ func (s *PlatformStore) Team(ctx context.Context) ([]platformdomain.Member, erro
 func (s *PlatformStore) TeamEvents(ctx context.Context, limit int) ([]platformdomain.TeamEvent, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT e.action, COALESCE(actor.email, ''), COALESCE(subject.email, ''), e.actor_principal_id IS NULL, subject.id IS NULL, e.occurred_at
-		FROM platform_events e
+		FROM (
+			SELECT id, action, actor_principal_id, subject_id, occurred_at FROM platform_events
+			WHERE subject_type = 'platform_member'
+			ORDER BY occurred_at DESC, id DESC LIMIT $1
+		) e
 		LEFT JOIN principals actor ON actor.id = e.actor_principal_id
-		LEFT JOIN principals subject ON subject.id::text = e.subject_id
-		WHERE e.subject_type = 'platform_member'
-		ORDER BY e.occurred_at DESC, e.id DESC LIMIT $1`, limit)
+		-- Every platform_member record names a principal ID.
+		LEFT JOIN principals subject ON subject.id = e.subject_id::uuid
+		ORDER BY e.occurred_at DESC, e.id DESC`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query platform team events: %w", err)
 	}
@@ -252,16 +256,21 @@ func requireActorRoles(ctx context.Context, tx pgx.Tx, actor platformdomain.Acto
 
 // keepAnAdmin refuses to take a console admin:platform from principalID when
 // no other grant of any source, on any principal, keeps one. The team lock
-// makes the count current for every other team act.
+// orders it against every other team act; sign-in and startup remove config
+// and idp rows outside that lock, so the grant it relies on is share-locked
+// until the act commits. A row removed while the lock waits is skipped, and
+// the next one is tried.
 func keepAnAdmin(ctx context.Context, tx pgx.Tx, principalID string) error {
-	var others bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM platform_role_assignments
-			WHERE builtin_role = 'admin:platform' AND NOT (principal_id = $1 AND source = 'console'))`, principalID).Scan(&others); err != nil {
-		return fmt.Errorf("count platform admins: %w", err)
-	}
-	if !others {
+	var holder string
+	err := tx.QueryRow(ctx, `
+		SELECT principal_id FROM platform_role_assignments
+		WHERE builtin_role = 'admin:platform' AND NOT (principal_id = $1 AND source = 'console')
+		LIMIT 1 FOR SHARE`, principalID).Scan(&holder)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return platformdomain.ErrLastAdmin
+	}
+	if err != nil {
+		return fmt.Errorf("lock another platform admin: %w", err)
 	}
 	return nil
 }

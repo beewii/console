@@ -672,3 +672,44 @@ func TestFoldMovesTheGrantAndDropsTheNotice(t *testing.T) {
 		t.Fatalf("notices=%d err=%v", notices, err)
 	}
 }
+
+// A sign-in removing the identity provider admin the guard counts on, while
+// the guard waits for it, leaves that admin to the guard: the revocation of
+// the other one is refused.
+func TestLastAdminSurvivesASignInRemovingTheOtherAdmin(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	if err := f.store.AddMember(ctx, platformTeamActor(f), "console-admin@example.com", platformdomain.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	admin := principalByEmail(t, f, "console-admin@example.com")
+	signIn, err := f.owner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = signIn.Rollback() }()
+	if _, err := signIn.Exec(`SELECT 1 FROM principals WHERE id = $1 FOR UPDATE`, f.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := signIn.Exec(`DELETE FROM platform_role_assignments WHERE principal_id = $1 AND source = 'idp'`, f.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	var revokeErr error
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		revokeErr = f.store.RevokeMember(ctx, adminActor(admin), admin, "console-admin@example.com", bothRoles)
+	})
+	// The revocation waits on the identity provider row the sign-in deletes.
+	waitForLockWaiters(t, f, 1)
+	if err := signIn.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if !errors.Is(revokeErr, platformdomain.ErrLastAdmin) {
+		t.Fatalf("revoke the last admin during a sign-in: %v", revokeErr)
+	}
+	var admins int
+	if err := f.owner.QueryRow(`SELECT count(*) FROM platform_role_assignments WHERE builtin_role = 'admin:platform'`).Scan(&admins); err != nil || admins != 1 {
+		t.Fatalf("admins=%d err=%v", admins, err)
+	}
+}

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/beewii/console/internal/adapter/driven/persistence/migrations"
 	httpadapter "github.com/beewii/console/internal/adapter/driving/http"
 	"github.com/beewii/console/internal/core/access"
@@ -206,16 +208,18 @@ func TestCustomPlatformRolesMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, statement := range []string{
-		`INSERT INTO platform_role_assignments (principal_id, source, builtin_role, custom_role_id, granted_at) VALUES ($1, 'console', 'operator:platform', '` + role.ID + `', now())`,
-		`INSERT INTO platform_role_assignments (principal_id, source, granted_at) VALUES ($1, 'console', now())`,
-		`INSERT INTO platform_role_assignments (principal_id, source, custom_role_id, granted_at) VALUES ($1, 'config', '` + role.ID + `', now())`,
-		`INSERT INTO platform_role_assignments (principal_id, source, custom_role_id, granted_at) VALUES ($1, 'idp', '` + role.ID + `', now())`,
-		`INSERT INTO access_roles (scope, name) VALUES ('tenant', 'Elsewhere')`,
-		`INSERT INTO access_roles (scope, name) VALUES ('platform', '')`,
+	for _, test := range []struct{ statement, constraint string }{
+		{`INSERT INTO platform_role_assignments (principal_id, source, builtin_role, custom_role_id, granted_at) VALUES ($1, 'console', 'operator:platform', '` + role.ID + `', now())`, "platform_role_assignments_one_role"},
+		{`INSERT INTO platform_role_assignments (principal_id, source, granted_at) VALUES ($1, 'console', now())`, "platform_role_assignments_one_role"},
+		{`INSERT INTO platform_role_assignments (principal_id, source, custom_role_id, granted_at) VALUES ($1, 'config', '` + role.ID + `', now())`, "platform_role_assignments_custom_console"},
+		{`INSERT INTO platform_role_assignments (principal_id, source, custom_role_id, granted_at) VALUES ($1, 'idp', '` + role.ID + `', now())`, "platform_role_assignments_custom_console"},
+		{`INSERT INTO access_roles (scope, name) SELECT 'tenant', 'Elsewhere' WHERE $1::uuid IS NOT NULL`, "access_roles_scope_check"},
+		{`INSERT INTO access_roles (scope, name) SELECT 'platform', '' WHERE $1::uuid IS NOT NULL`, "access_roles_name_check"},
 	} {
-		if _, err := f.owner.Exec(statement, f.actor.ID); err == nil {
-			t.Fatalf("accepted %s", statement)
+		_, err := f.owner.Exec(test.statement, f.actor.ID)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23514" || pgErr.ConstraintName != test.constraint {
+			t.Fatalf("%s: %v, want %s", test.statement, err, test.constraint)
 		}
 	}
 	engine, _, err := newMigrationEngine(ctx, f.databaseURL)
@@ -250,6 +254,40 @@ func TestCustomPlatformRolesMigration(t *testing.T) {
 	}
 	if _, err := f.store.CreateRole(ctx, platformTeamActor(f), "Support", ""); err != nil {
 		t.Fatalf("up again: %v", err)
+	}
+}
+
+// A role created while the down migration runs is never dropped with its
+// table: the down migration waits for it, then refuses.
+func TestCustomRolesDownWaitsForARoleBeingCreated(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	ctx := t.Context()
+	down, err := migrations.Files.ReadFile("000034_custom_platform_roles.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.owner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`INSERT INTO access_roles (scope, name) VALUES ('platform', 'Created meanwhile')`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.owner.Exec(string(down))
+		done <- err
+	}()
+	waitForLockWaiters(t, f, 1)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "custom platform roles exist") {
+		t.Fatalf("down while a role is created: %v", err)
+	}
+	var roles int
+	if err := f.owner.QueryRow(`SELECT count(*) FROM access_roles`).Scan(&roles); err != nil || roles != 1 {
+		t.Fatalf("roles=%d err=%v", roles, err)
 	}
 }
 

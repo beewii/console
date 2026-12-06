@@ -154,7 +154,8 @@ func (fakePlatform) RoleMatrix(_ context.Context, actor platformdomain.Actor) ([
 		{Ref: platformdomain.RoleOperator, Builtin: true, Explicit: map[platformdomain.Permission]bool{platformdomain.PermissionTenantsRead: true}, Through: map[platformdomain.Permission][]platformdomain.Permission{platformdomain.PermissionTenantsRead: nil}},
 		{Ref: support.Ref(), Name: support.Name, Role: support, Editable: actor.Can(platformdomain.PermissionRolesManage),
 			Explicit: map[platformdomain.Permission]bool{platformdomain.PermissionTenantsEdit: true},
-			Through:  map[platformdomain.Permission][]platformdomain.Permission{platformdomain.PermissionTenantsEdit: nil, platformdomain.PermissionTenantsRead: {platformdomain.PermissionTenantsEdit}}},
+			Through:  map[platformdomain.Permission][]platformdomain.Permission{platformdomain.PermissionTenantsEdit: nil, platformdomain.PermissionTenantsRead: {platformdomain.PermissionTenantsEdit}},
+			Settable: map[platformdomain.Permission]bool{platformdomain.PermissionTenantsEdit: true, platformdomain.PermissionTenantsRead: true, platformdomain.PermissionTeamRead: true}},
 	}, nil
 }
 func (fakePlatform) CreateRole(context.Context, platformdomain.Actor, string, string) (platformdomain.CustomRole, error) {

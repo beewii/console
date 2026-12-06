@@ -111,12 +111,16 @@ against every role, with filters by resource and by role kept in the URL. The
 built-in roles are read-only. A custom role grants exactly the permissions ticked
 for it, and each brings the ones it implies; a cell held through an implication
 names the permissions it comes through. A new role grants nothing until its
-permissions are set, and the Team page offers it like a built-in role. A grant
+permissions are set, and the Team page offers it like a built-in role, its name
+marked as custom so that it cannot pass for a built-in role. A grant
 names a custom role by its ID, as `custom:<id>`, so a rename changes no grant;
 a role a grant holds cannot be deleted (409). A viewer changes, renames or
 deletes a role only when they hold every permission it grants, before and after
-the change, implications included; anything else is refused with 403. A cell
-form asks for a state, granted or not, so sending it twice changes nothing more;
+the change, implications included; anything else is refused with 403, and a cell
+they may not set shows no button. Each cell posts through HTMX and gets the
+matrix back, its refusal included, or posts as a plain form without HTMX. A cell
+form asks for a state, granted or not, so sending it twice changes nothing more,
+and a cell decided while another act changed the role is decided again once;
 the edit form carries the role's version, and a role changed since the page was
 loaded is refused with 409 rather than overwritten. Every role act takes the team
 lock, records `platform_role.*` in the platform audit, outside the team journal,

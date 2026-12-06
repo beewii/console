@@ -144,7 +144,9 @@ func NormalizeRoleDescription(description string) (string, error) {
 // role holds to the explicit ones that imply it, so a permission may be both
 // explicit and implied. Editable says whether the actor may change the role:
 // a custom role whose every permission the actor holds, to an actor holding
-// roles.manage.
+// roles.manage. Settable holds, on such a role, the permissions the actor may
+// set: every explicit one, which they may revoke, and every other one whose
+// implications they hold.
 type RoleColumn struct {
 	Ref, Name string
 	Builtin   bool
@@ -152,6 +154,7 @@ type RoleColumn struct {
 	Explicit  map[Permission]bool
 	Through   map[Permission][]Permission
 	Editable  bool
+	Settable  map[Permission]bool
 }
 
 // Holds reports whether the role grants permission, explicitly or not.

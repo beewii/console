@@ -32,6 +32,12 @@ func (s *Service) RoleMatrix(ctx context.Context, actor domain.Actor) ([]domain.
 	for _, role := range custom {
 		column := s.roleColumn(domain.RoleColumn{Ref: role.Ref(), Name: role.Name, Role: role}, role.Permissions)
 		column.Editable = s.mayEdit(actor, role) == nil
+		if column.Editable {
+			column.Settable = map[domain.Permission]bool{}
+			for _, permission := range domain.Permissions() {
+				column.Settable[permission] = column.Explicit[permission] || s.mayEdit(actor, withPermission(role, permission)) == nil
+			}
+		}
 		columns = append(columns, column)
 	}
 	return columns, nil
@@ -146,23 +152,36 @@ func (s *Service) DeleteRole(ctx context.Context, actor domain.Actor, ref string
 // SetRolePermission makes a custom role grant permission explicitly or not.
 // The actor must hold the role's permissions before and after the change,
 // implications included, so nobody grants or takes away more than they hold.
+// The form asks for a state, not for a version: when another act changed the
+// role between the read and the store's lock, the act is decided again once
+// on the new definition.
 func (s *Service) SetRolePermission(ctx context.Context, actor domain.Actor, ref string, permission domain.Permission, granted bool) error {
 	if !domain.KnownPermission(permission) {
 		return &domain.ValidationError{Field: "permission", Message: "is not in the platform catalog"}
 	}
-	role, err := s.editableRole(ctx, actor, ref)
-	if err != nil {
-		return err
-	}
-	if granted {
-		next := role
-		next.Permissions = append(slices.Clone(role.Permissions), permission)
-		if err := s.mayEdit(actor, next); err != nil {
+	for attempt := 0; ; attempt++ {
+		role, err := s.editableRole(ctx, actor, ref)
+		if err != nil {
 			return err
 		}
+		if granted {
+			if err := s.mayEdit(actor, withPermission(role, permission)); err != nil {
+				return err
+			}
+		}
+		err = s.store.SetRolePermission(ctx, actor, role.ID, role.Version, permission, granted)
+		if errors.Is(err, domain.ErrStale) && attempt == 0 {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("set platform role permission: %w", err)
+		}
+		return nil
 	}
-	if err := s.store.SetRolePermission(ctx, actor, role.ID, role.Version, permission, granted); err != nil {
-		return fmt.Errorf("set platform role permission: %w", err)
-	}
-	return nil
+}
+
+// withPermission returns role granting permission explicitly as well.
+func withPermission(role domain.CustomRole, permission domain.Permission) domain.CustomRole {
+	role.Permissions = append(slices.Clone(role.Permissions), permission)
+	return role
 }

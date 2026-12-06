@@ -46,6 +46,11 @@ func (s *platformStore) DeleteRole(_ context.Context, _ domain.Actor, roleID str
 	return s.err
 }
 func (s *platformStore) SetRolePermission(_ context.Context, _ domain.Actor, roleID string, version int64, permission domain.Permission, granted bool) error {
+	s.permissionActs++
+	if s.stale > 0 {
+		s.stale--
+		return domain.ErrStale
+	}
 	s.role = roleCall{act: "permission", roleID: roleID, version: version, permission: permission, granted: granted}
 	return s.err
 }
@@ -171,5 +176,38 @@ func TestRoleMatrixExplainsImpliedPermissions(t *testing.T) {
 	}
 	if _, err := service.RoleMatrix(ctx, domain.Actor{PrincipalID: platformPrincipal, Permissions: []domain.Permission{domain.PermissionTenantsRead}}); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("without team.read: %v", err)
+	}
+}
+
+func TestSetRolePermissionDecidesAgainOnceAfterAConcurrentChange(t *testing.T) {
+	ctx := context.Background()
+	store := &platformStore{customRoles: []domain.CustomRole{{ID: customRoleID, Name: "Reader", Version: 1}}, stale: 1}
+	service := New(store, builtinHeldRoles)
+	actor := rolesActor(domain.PermissionTenantsRead)
+	ref := "custom:" + customRoleID
+	if err := service.SetRolePermission(ctx, actor, ref, domain.PermissionTenantsRead, true); err != nil || store.permissionActs != 2 || !store.role.granted {
+		t.Fatalf("after one concurrent change: acts=%d err=%v", store.permissionActs, err)
+	}
+	store.stale, store.permissionActs = 2, 0
+	if err := service.SetRolePermission(ctx, actor, ref, domain.PermissionTenantsRead, true); !errors.Is(err, domain.ErrStale) || store.permissionActs != 2 {
+		t.Fatalf("after two concurrent changes: acts=%d err=%v", store.permissionActs, err)
+	}
+}
+
+func TestRoleMatrixOffersOnlyTheCellsTheActorMaySet(t *testing.T) {
+	store := &platformStore{customRoles: []domain.CustomRole{{ID: customRoleID, Name: "Empty", Version: 1}}}
+	columns, err := New(store, builtinHeldRoles).RoleMatrix(context.Background(), rolesActor(domain.PermissionTenantsRead, domain.PermissionTenantsEdit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := columns[2]
+	if !empty.Editable || !empty.Settable[domain.PermissionTenantsEdit] || !empty.Settable[domain.PermissionTeamRead] {
+		t.Fatalf("held permissions are not settable: %+v", empty.Settable)
+	}
+	if empty.Settable[domain.PermissionTenantsDelete] || empty.Settable[domain.PermissionTeamManage] {
+		t.Fatalf("a permission beyond the actor is settable: %+v", empty.Settable)
+	}
+	if columns[0].Settable != nil {
+		t.Fatal("a built-in role has settable cells")
 	}
 }

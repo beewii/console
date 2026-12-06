@@ -144,7 +144,8 @@ func (h *handler) platformRevokeMember(w http.ResponseWriter, r *http.Request) {
 }
 
 // platformRoleLabel names a platform role: a built-in one in the viewer's
-// language, a custom one by its name, and any other by its reference.
+// language, a custom one by its name marked as custom, so that a role named
+// like a built-in one cannot pass for it, and any other by its reference.
 func platformRoleLabel(ctx context.Context, role, name string) string {
 	switch {
 	case role == platformdomain.RoleAdmin:
@@ -152,7 +153,7 @@ func platformRoleLabel(ctx context.Context, role, name string) string {
 	case role == platformdomain.RoleOperator:
 		return t(ctx, "platform.role.operator")
 	case name != "":
-		return name
+		return t(ctx, "platform.role.custom", name)
 	}
 	return role
 }

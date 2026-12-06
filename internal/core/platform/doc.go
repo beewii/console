@@ -74,7 +74,9 @@
 // hold; built-in roles are code and refused (ErrRefused). Each act passes down the
 // version it checked: the store refuses another one (ErrStale) under the team
 // lock, which every writer of a role definition holds, as it refuses to delete a
-// role a grant holds (ErrRoleInUse). Actor.RoleGrants carries the explicit
+// role a grant holds (ErrRoleInUse). SetRolePermission, which acts on a wanted
+// state rather than a version, decides once more on ErrStale. RoleMatrix marks
+// the cells an editor may set. Actor.RoleGrants carries the explicit
 // permissions of each custom role the request resolved, which the store checks
 // again under that lock. Only admin:platform counts for ErrLastAdmin.
 package platform

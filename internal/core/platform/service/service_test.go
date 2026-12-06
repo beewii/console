@@ -34,6 +34,9 @@ type platformStore struct {
 	// role act it received.
 	customRoles []domain.CustomRole
 	role        roleCall
+	// stale answers that many role permission acts with ErrStale first, and
+	// permissionActs counts them.
+	stale, permissionActs int
 }
 
 func (s *platformStore) ScheduleTenantDeletion(_ context.Context, _ domain.Actor, tenantID string, retention time.Duration) error {

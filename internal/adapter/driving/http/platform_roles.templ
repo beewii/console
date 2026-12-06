@@ -77,11 +77,17 @@ templ platformRolesMain(state rolesPageState) {
 
 // roleMatrix lists every permission, grouped by resource, against every
 // role. A cell says whether the role grants the permission itself, through
-// other permissions, or both. A custom role the viewer may change has a
-// button per cell that sets the permission to the opposite state.
+// other permissions, or both. On a custom role the viewer may change, a cell
+// they may set has a button that sets the permission to the opposite state,
+// posted through HTMX, which swaps the matrix, or as a plain form without it.
 templ roleMatrix(state rolesPageState) {
 	<section id="role-matrix" aria-labelledby="roles-matrix-title" class="rounded-xl border bg-card shadow-xs">
 		<h2 id="roles-matrix-title" class="border-b px-4 py-3 text-sm font-semibold">{ t(ctx, "platform.roles.matrix") }</h2>
+		if state.Cell && state.Error != "" {
+			<p role="alert" class="bw-veil-danger border-b px-4 py-3 text-sm">{ state.Error }</p>
+		} else if state.Cell && state.Notice != "" {
+			<p role="status" class="bw-veil-success border-b px-4 py-3 text-sm">{ t(ctx, "platform.roles.notice.permission") }</p>
+		}
 		<form method="get" action="/platform/roles" class="flex flex-wrap items-end gap-3 border-b px-4 py-3 text-sm">
 			<label class="grid gap-1">
 				{ t(ctx, "platform.roles.filter.resource") }
@@ -150,13 +156,13 @@ templ roleMatrix(state rolesPageState) {
 }
 
 templ roleCell(state rolesPageState, column platformdomain.RoleColumn, permission platformdomain.Permission) {
-	if state.Manage && column.Editable {
-		<form method="post" action={ templ.SafeURL("/platform/roles/" + column.Role.ID + "/permissions") } hx-boost="false">
+	if state.Manage && column.Editable && column.Settable[permission] {
+		<form method="post" action={ templ.SafeURL("/platform/roles/" + column.Role.ID + "/permissions") } hx-post={ "/platform/roles/" + column.Role.ID + "/permissions" } hx-target="#role-matrix" hx-swap="outerHTML">
 			<input type="hidden" name="permission" value={ string(permission) }/>
 			<input type="hidden" name="granted" value={ strconv.FormatBool(!column.Explicit[permission]) }/>
 			<input type="hidden" name="resource" value={ state.Resource }/>
 			<input type="hidden" name="role" value={ state.Role }/>
-			@button.Button(button.Props{Type: button.TypeSubmit, Variant: cellVariant(column.Explicit[permission]), Size: button.SizeSm, Attributes: templ.Attributes{"aria-pressed": strconv.FormatBool(column.Explicit[permission]), "aria-label": t(ctx, "platform.roles.toggle", permissionLabel(ctx, permission), roleColumnLabel(ctx, column))}}) {
+			@button.Button(button.Props{ID: cellID(column, permission), Type: button.TypeSubmit, Variant: cellVariant(column.Explicit[permission]), Size: button.SizeSm, Attributes: templ.Attributes{"aria-pressed": strconv.FormatBool(column.Explicit[permission]), "aria-label": t(ctx, "platform.roles.toggle", permissionLabel(ctx, permission), roleColumnLabel(ctx, column))}}) {
 				if column.Explicit[permission] {
 					{ t(ctx, "platform.roles.granted") }
 				} else {

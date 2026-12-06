@@ -823,6 +823,7 @@
   "nav.team": "Équipe",
   "platform.role.admin": "Administrateur",
   "platform.role.operator": "Opérateur",
+  "platform.role.custom": "%s (personnalisé)",
   "platform.team.lead": "Les personnes qui exploitent cette plateforme, et l'origine de l'accès de chacune. Un accès déclaré dans la configuration ou géré par le fournisseur d'identité se modifie là-bas, pas ici.",
   "platform.team.members": "Membres",
   "platform.team.none": "Personne ne détient de rôle de plateforme.",

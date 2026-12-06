@@ -1,4 +1,7 @@
--- Custom roles cannot become built-in ones: their grants would be lost.
+-- Custom roles cannot become built-in ones: their grants would be lost. The
+-- table lock waits for a role being created and keeps new ones out until the
+-- table is dropped.
+LOCK TABLE access_roles IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM access_roles) THEN

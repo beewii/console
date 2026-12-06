@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/axadrn/shadcn-templ/v2/components/button"
 
@@ -31,6 +32,9 @@ type rolesPageState struct {
 	Manage        bool
 	Notice, Error string
 	Form          roleForm
+	// Cell marks the matrix answered alone to a cell posted through HTMX,
+	// which then carries the notice or the refusal itself.
+	Cell bool
 }
 
 // filterQuery carries the matrix filters through a role act, dropping a
@@ -130,9 +134,29 @@ func roleRefusal(ctx context.Context, err error) (int, string) {
 
 // finishRoleAct answers one role act: back to the matrix, its filters kept,
 // with a notice, or the page again with the refusal and what was typed. A
-// refused permission or a role since deleted shows the plain refusal.
+// refused permission or a role since deleted shows the plain refusal. A cell
+// posted through HTMX gets the matrix alone, refusal included, with 200:
+// HTMX swaps a successful answer only.
 func (h *handler) finishRoleAct(w http.ResponseWriter, r *http.Request, err error, notice string, form roleForm) {
 	resource, role := r.PostFormValue("resource"), r.PostFormValue("role")
+	if cell := isHTMX(r) && r.Header.Get("HX-Target") == "role-matrix"; cell {
+		status, message := roleRefusal(r.Context(), err)
+		if err != nil && message == "" {
+			h.platformFailure(w, r, "change platform role", err)
+			return
+		}
+		state, readErr := h.rolesPage(r, resource, role)
+		if readErr != nil {
+			h.platformFailure(w, r, "read platform roles", readErr)
+			return
+		}
+		state.Cell, state.Notice, state.Error = true, notice, message
+		if status != 0 {
+			state.Notice = ""
+		}
+		h.render(w, r, http.StatusOK, roleMatrix(state))
+		return
+	}
 	if err == nil {
 		query := filterQuery(resource, role)
 		query.Set("notice", notice)
@@ -161,8 +185,14 @@ func (h *handler) parsePlatformRoleForm(w http.ResponseWriter, r *http.Request) 
 	return true
 }
 
-// roleRef is the reference of the custom role the path names.
-func roleRef(r *http.Request) string { return "custom:" + r.PathValue("roleID") }
+// roleRef is the reference of the role the path names: a built-in reference
+// as it is, which the service refuses, else the custom role of that ID.
+func roleRef(r *http.Request) string {
+	if id := r.PathValue("roleID"); platformdomain.IsBuiltinRole(id) {
+		return id
+	}
+	return "custom:" + r.PathValue("roleID")
+}
 
 func (h *handler) platformCreateRole(w http.ResponseWriter, r *http.Request) {
 	if !h.parsePlatformRoleForm(w, r) {
@@ -222,6 +252,12 @@ func cellVariant(explicit bool) button.Variant {
 		return button.VariantSecondary
 	}
 	return button.VariantGhost
+}
+
+// cellID identifies a cell's button, so HTMX gives it the focus back after
+// the matrix is swapped.
+func cellID(column platformdomain.RoleColumn, permission platformdomain.Permission) string {
+	return "cell-" + column.Role.ID + "-" + strings.ReplaceAll(string(permission), ".", "-")
 }
 
 // permissionLabel names a permission in the viewer's language.

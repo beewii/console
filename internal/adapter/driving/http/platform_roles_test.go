@@ -3,6 +3,7 @@ package httpadapter
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -63,6 +64,22 @@ func TestPlatformRolesPageShowsTheMatrix(t *testing.T) {
 	}
 	if !cell("tenants.read", "true").MatchString(body) {
 		t.Fatal("an implied cell does not offer to grant explicitly")
+	}
+	// A permission the viewer may not set offers no button.
+	if strings.Contains(body, `name="permission" value="tenants.delete"`) {
+		t.Fatal("a cell beyond the viewer offers a button")
+	}
+	// Each cell posts through HTMX and swaps the matrix.
+	form := regexp.MustCompile(`<form[^>]*action="/platform/roles/` + httpCustomRole + `/permissions"[^>]*>`).FindString(body)
+	if !strings.Contains(form, `hx-post="/platform/roles/`+httpCustomRole+`/permissions"`) || !strings.Contains(form, `hx-target="#role-matrix"`) || !strings.Contains(form, `hx-swap="outerHTML"`) {
+		t.Fatalf("cell form=%q", form)
+	}
+	if !strings.Contains(body, `id="cell-`+httpCustomRole+`-tenants-edit"`) {
+		t.Fatal("a cell button has no stable id")
+	}
+	// A custom role named like a built-in one cannot pass for it.
+	if !strings.Contains(body, "Support desk (custom)") {
+		t.Fatal("a custom role is not marked as custom")
 	}
 }
 
@@ -193,5 +210,55 @@ func TestPlatformTeamOffersCustomRoles(t *testing.T) {
 	checked := regexp.MustCompile(`<input type="radio" name="role" value="([^"]+)" required checked`).FindStringSubmatch(body)
 	if checked == nil || checked[1] != platformdomain.RoleOperator {
 		t.Fatalf("checked=%v", checked)
+	}
+}
+
+// postCell posts a matrix cell the way HTMX does.
+func postCell(t *testing.T, handler http.Handler, form string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "http://app.localhost:8080/platform/roles/"+httpCustomRole+"/permissions", strings.NewReader(form))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-Target", "role-matrix")
+	req.AddCookie(session())
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestPlatformRoleCellAnswersTheMatrix(t *testing.T) {
+	auth, tenancy := platformFakes()
+	platform := &rolesPlatform{}
+	handler := newStandaloneTestHandler(auth, tenancy, platform)
+	response := postCell(t, handler, "permission=tenants.read&granted=true&resource=tenants")
+	body := response.Body.String()
+	if response.Code != http.StatusOK || !strings.HasPrefix(strings.TrimSpace(body), `<section id="role-matrix"`) || strings.Contains(body, `id="main-content"`) {
+		t.Fatalf("cell: %d %.200s", response.Code, body)
+	}
+	if !strings.Contains(body, `role="status"`) || !strings.Contains(body, "The permission is changed") || strings.Contains(body, "Read the platform team") {
+		t.Fatal("the matrix lacks its notice or its filter")
+	}
+	if !platform.granted || platform.permission != platformdomain.PermissionTenantsRead {
+		t.Fatalf("act %+v", platform)
+	}
+	// A refusal HTMX can show is answered in the matrix, with 200.
+	platform.actErr = platformdomain.ErrStale
+	response = postCell(t, handler, "permission=tenants.read&granted=false")
+	if body := response.Body.String(); response.Code != http.StatusOK || !strings.Contains(body, `role="alert"`) || !strings.Contains(body, "This role changed") || strings.Contains(body, `role="status"`) {
+		t.Fatalf("refused cell: %d", response.Code)
+	}
+	platform.actErr = platformdomain.ErrForbidden
+	if response := postCell(t, handler, "permission=tenants.read&granted=false"); response.Code != http.StatusForbidden {
+		t.Fatalf("forbidden cell: %d", response.Code)
+	}
+}
+
+func TestPlatformRoleActsPassABuiltinReferenceThrough(t *testing.T) {
+	auth, tenancy := platformFakes()
+	platform := &rolesPlatform{}
+	handler := newStandaloneTestHandler(auth, tenancy, platform)
+	postTeam(t, handler, "/platform/roles/"+platformdomain.RoleAdmin+"/permissions", "permission=tenants.read&granted=false", false)
+	if platform.ref != platformdomain.RoleAdmin {
+		t.Fatalf("ref=%q", platform.ref)
 	}
 }

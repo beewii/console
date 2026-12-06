@@ -19,8 +19,9 @@ import (
 // of its label, and the resource it is grouped under.
 type auditAction struct{ Code, Label, Group string }
 
-// auditActions are the actions the platform writes today, in the order the
-// filter lists them. A record of an older action still shows, by its code.
+// auditActions are the actions of the platform journal, in the order the
+// filter lists them: those written today, and tenant.owner_corrected, which
+// older releases wrote. An action missing here still shows, by its code.
 var auditActions = []auditAction{
 	{"tenant.created", "platform.event.tenant_created", "tenants"},
 	{"tenant.updated", "platform.event.tenant_updated", "tenants"},
@@ -35,6 +36,7 @@ var auditActions = []auditAction{
 	{"tenant.contact_corrected", "platform.event.contact_corrected", "contacts"},
 	{"tenant.contact_status_changed", "platform.event.contact_status_changed", "contacts"},
 	{"tenant.contact_email_resent", "platform.event.contact_email_resent", "contacts"},
+	{"tenant.owner_corrected", "platform.event.owner_corrected", "contacts"},
 	{"tenant_domain.created", "platform.audit.action.domain_created", "domains"},
 	{"tenant_domain.status_changed", "platform.audit.action.domain_status_changed", "domains"},
 	{platformdomain.ActionMemberGranted, "platform.audit.action.member_granted", "team"},
@@ -95,11 +97,15 @@ func auditHref(path string, query auditQuery, page int) string {
 const auditDate = "2006-01-02"
 
 // parseAuditQuery reads the filters of the URL. The period is made of whole
-// UTC days, the last one included. It reports false for an action the
-// filter does not offer or a day it cannot read; the service checks the actor
-// and the order of the days.
+// UTC days, the last one included. It reports false for a query it cannot
+// decode, an action the filter does not offer or a day it cannot read, so a
+// filter is never dropped; the service checks the actor and the order of the
+// days.
 func parseAuditQuery(r *http.Request) (auditQuery, platformdomain.AuditFilter, bool) {
-	values := r.URL.Query()
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return auditQuery{}, platformdomain.AuditFilter{}, false
+	}
 	query := auditQuery{
 		Actor:  strings.TrimSpace(values.Get("actor")),
 		Action: strings.TrimSpace(values.Get("action")),
@@ -110,7 +116,6 @@ func parseAuditQuery(r *http.Request) (auditQuery, platformdomain.AuditFilter, b
 	if query.Action != "" && !slices.ContainsFunc(auditActions, func(action auditAction) bool { return action.Code == query.Action }) {
 		return query, filter, false
 	}
-	var err error
 	if query.From != "" {
 		if filter.From, err = time.Parse(auditDate, query.From); err != nil {
 			return query, filter, false

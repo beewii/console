@@ -761,6 +761,7 @@
   "platform.event.contact_corrected": "Contact corrigé",
   "platform.event.contact_status_changed": "Statut du contact modifié",
   "platform.event.contact_email_resent": "E-mail d'accès du contact renvoyé",
+  "platform.event.owner_corrected": "Adresse du propriétaire corrigée",
   "platform.signal.owner_missing.next_control_plane": "attendez que le plan de contrôle rétablisse un compte propriétaire.",
   "platform.signal.owner_email.next_resend": "renvoyez-le depuis les contacts du tenant.",
   "platform.signal.owner_email.next_control_plane": "attendez que le plan de contrôle le renvoie ou corrige l'adresse.",

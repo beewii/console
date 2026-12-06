@@ -805,6 +805,8 @@ func platformEventSentence(ctx context.Context, event platformdomain.Event) stri
 		return t(ctx, "platform.event.contact_status_changed")
 	case "tenant.contact_email_resent":
 		return t(ctx, "platform.event.contact_email_resent")
+	case "tenant.owner_corrected":
+		return t(ctx, "platform.event.owner_corrected")
 	case "tenant_domain.created":
 		return t(ctx, "platform.event.domain_created", hostname)
 	case "tenant_domain.status_changed":

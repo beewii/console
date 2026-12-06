@@ -133,7 +133,9 @@ lock, records `platform_role.*` in the platform audit, outside the team journal,
 and reaches the sessions of the role's holders at their next request.
 
 The Audit page (`/platform/audit`) reads `platform_events`, every subject together,
-newest first, 50 records a page with previous and next links. Each record is a
+newest first, 50 records a page with previous and next links. Pages are counted
+from the newest record, so one written meanwhile pushes the others down: the next
+page may repeat a row, and never skips one. Each record is a
 sentence: the date, the actor's current address (or "Console configuration" for a
 record the configuration wrote, "A former member" for an actor since deleted), what
 happened, and its subject's current name. A tenant links to its page for a viewer
@@ -147,7 +149,8 @@ columns (the date in RFC 3339 UTC) and nothing more: no identifier, no action co
 Cells that a spreadsheet could read as a formula are quoted. An export holds at most
 10,000 records: past that it is refused, never cut short, and the page asks to narrow
 the filters. Reading the page or exporting writes nothing; the journal stays
-append-only.
+append-only. The page keeps no htmx history snapshot (`hx-history="false"`), so
+Back asks the server again, which checks `audit.read`.
 
 An owner hands a tenant over in two steps. They appoint another owner from that person's
 page, then remove their own role from their own page, which offers this only while

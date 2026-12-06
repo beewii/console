@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -92,7 +93,15 @@ func TestPlatformAuditPageWritesTheJournalInSentences(t *testing.T) {
 		"new@example.com was declared in configuration", "Console configuration",
 		"A former member",
 		`value="`+auditActorID+`"`, `<optgroup label="Roles">`, `value="tenant.contacts_read"`,
-		`href="/platform/audit.csv"`, `hx-boost="false"`)
+		`href="/platform/audit.csv"`, `hx-boost="false"`, `hx-history="false"`)
+	// The export is a plain navigation: a refusal lands on the page, not in a file.
+	if body := get(t, handler, "http://app.localhost:8080/platform/audit", true).Body.String(); regexp.MustCompile(`<a[^>]*\sdownload[\s=>]`).MatchString(body) {
+		t.Fatal("the export link asks the browser to save whatever answers")
+	}
+	ctx := englishContext(t)
+	if got := auditSentence(ctx, platformdomain.AuditEvent{Action: "tenant.owner_corrected", SubjectType: platformdomain.SubjectTenant, SubjectID: httpTenantID}, false); got != "Owner address corrected" {
+		t.Fatalf("an older action reads %q", got)
+	}
 }
 
 func TestPlatformAuditWithholdsWhatTheViewerMayNotOpen(t *testing.T) {
@@ -151,6 +160,7 @@ func TestPlatformAuditRefusesFiltersItCannotRead(t *testing.T) {
 		"unknown action": "action=tenant.dropped",
 		"malformed day":  "from=2026-13-01",
 		"time of day":    "to=2026-12-01T10:00",
+		"bad encoding":   "actor=%ZZ&action=tenant.created",
 	} {
 		t.Run(name, func(t *testing.T) {
 			platform := &auditPlatform{}

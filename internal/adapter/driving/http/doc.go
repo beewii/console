@@ -129,7 +129,9 @@
 // every record of the same filters with the same four columns, cells that could
 // read as a formula quoted, and refuses past platformdomain.MaxAuditExport by
 // redirecting to the page with a notice rather than cutting the export short.
-// Neither route writes.
+// A query that does not decode answers 400 rather than losing a filter. Offset
+// paging may repeat a row written meanwhile, never skip one. The page sets
+// hx-history="false", so Back asks the server again. Neither route writes.
 // An owner's own page offers to remove their role only while another active owner
 // exists, and doing so redirects to / because the admin pages close to them. The store's
 // last-owner guard still decides. /admin/organizations/{slug}/members appoints an owner

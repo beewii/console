@@ -761,6 +761,7 @@
   "platform.event.contact_corrected": "Contact corrected",
   "platform.event.contact_status_changed": "Contact status changed",
   "platform.event.contact_email_resent": "Contact's access email sent again",
+  "platform.event.owner_corrected": "Owner address corrected",
   "platform.signal.owner_missing.next_control_plane": "wait for the control plane to restore an owner account.",
   "platform.signal.owner_email.next_resend": "resend it from the tenant's contacts.",
   "platform.signal.owner_email.next_control_plane": "wait for the control plane to send it again or correct the address.",

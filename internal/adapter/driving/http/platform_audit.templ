@@ -10,9 +10,13 @@ import (
 	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 )
 
+// platformAuditMain keeps no htmx history snapshot: Back asks the server
+// again, which checks audit.read, rather than restoring the journal and its
+// addresses from the browser's storage.
 templ platformAuditMain(state auditPageState) {
+	<div hx-history="false">
 	@pageHeader(t(ctx, "nav.audit"), t(ctx, "platform.audit.lead")) {
-		@button.Button(button.Props{Href: auditHref("/platform/audit.csv", state.Query, 1), Variant: button.VariantOutline, Attributes: templ.Attributes{"hx-boost": "false", "download": ""}}) {
+		@button.Button(button.Props{Href: auditHref("/platform/audit.csv", state.Query, 1), Variant: button.VariantOutline, Attributes: templ.Attributes{"hx-boost": "false"}}) {
 			@icon.Download()
 			{ t(ctx, "platform.audit.export") }
 		}
@@ -124,4 +128,5 @@ templ platformAuditMain(state auditPageState) {
 			</span>
 		</nav>
 	}
+	</div>
 }

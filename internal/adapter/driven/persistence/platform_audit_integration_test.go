@@ -225,3 +225,25 @@ func TestPlatformAuditActorsAreThoseWhoActed(t *testing.T) {
 		t.Fatalf("actors = %+v, want %+v", actors, want)
 	}
 }
+
+// A record written between two page reads pushes the older ones down: the
+// next page repeats a row, and none is skipped.
+func TestPlatformAuditOffsetPagingRepeatsRatherThanSkips(t *testing.T) {
+	f := newPlatformStoreFixture(t)
+	journal := seedAuditJournal(t, f)
+	before := readAudit(t, f, platformdomain.AuditFilter{}, 0, 100)
+	first := readAudit(t, f, platformdomain.AuditFilter{}, 0, 2)
+	if _, err := f.owner.Exec(`INSERT INTO platform_events (actor_principal_id, action, subject_type, subject_id) VALUES ($1, 'tenant.updated', 'tenant', $2)`, f.actor.ID, journal.tenantID); err != nil {
+		t.Fatal(err)
+	}
+	second := readAudit(t, f, platformdomain.AuditFilter{}, 2, 100)
+	if len(second) == 0 || second[0] != first[1] {
+		t.Fatalf("the next page starts with %+v, want the repeated %+v", second, first[1])
+	}
+	seen := slices.Concat(first, second)
+	for _, event := range before {
+		if !slices.Contains(seen, event) {
+			t.Fatalf("%+v was skipped", event)
+		}
+	}
+}

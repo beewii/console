@@ -188,10 +188,20 @@ func TestPlatformAuditRefusesFiltersItCannotRead(t *testing.T) {
 			}
 		})
 	}
-	// An actor the select cannot show is refused rather than read as anyone.
+	// An actor the select cannot show is refused rather than read as anyone,
+	// by the page and the export alike.
 	platform := &auditPlatform{}
-	if response := get(t, auditHandler(platform, platformdomain.PermissionAuditRead), "http://app.localhost:8080/platform/audit?actor="+httpMemberID, false); response.Code != http.StatusBadRequest || platform.reads != 0 {
-		t.Fatalf("an actor who never acted: status %d, %d reads", response.Code, platform.reads)
+	handler := auditHandler(platform, platformdomain.PermissionAuditRead)
+	for _, path := range []string{"/platform/audit", "/platform/audit.csv"} {
+		if response := get(t, handler, "http://app.localhost:8080"+path+"?actor="+httpMemberID, false); response.Code != http.StatusBadRequest {
+			t.Fatalf("%s with an actor who never acted: status %d", path, response.Code)
+		}
+	}
+	if platform.reads != 0 || platform.exports != 0 {
+		t.Fatalf("an actor who never acted reached the journal: %d reads, %d exports", platform.reads, platform.exports)
+	}
+	if response := get(t, handler, "http://app.localhost:8080/platform/audit.csv?actor="+auditActorID, false); response.Code != http.StatusOK || platform.filter.ActorPrincipalID != auditActorID {
+		t.Fatalf("export for an offered actor: status %d, filter %+v", response.Code, platform.filter)
 	}
 	// The service decides the actor and the order of the days.
 	platform = &auditPlatform{err: &platformdomain.ValidationError{Field: "period", Message: "must end after it starts"}}

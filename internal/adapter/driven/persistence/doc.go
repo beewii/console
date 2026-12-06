@@ -48,8 +48,9 @@
 // the actor and the current name of the subject: a tenant, a custom role or a
 // member. A subject ID is cast to a UUID only once it has the shape of one.
 // AuditActors reads the principals the journal names as actors, a DISTINCT
-// over the whole journal that every audit page view pays; an index would come
-// in its own numbered migration once a query plan shows the need. Neither
+// over the whole journal that every audit page view, and every export filtered
+// by actor, pays; an index would come in its own numbered migration once a
+// query plan shows the need. Neither
 // writes: platform_events stays append-only. TeamEvents and TenantEvents keep
 // their own narrower reads. An act
 // aborted as a deadlock with startup or a fold runs again once, as they do. Sign-in

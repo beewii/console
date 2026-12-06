@@ -166,9 +166,7 @@ func (h *handler) platformAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query, filter, ok := parseAuditQuery(r)
-	// The actor select offers only those who acted: one it cannot show would
-	// read as anyone, and the next filtering would drop it.
-	ok = ok && (query.Actor == "" || slices.ContainsFunc(actors, func(a platformdomain.AuditActor) bool { return a.PrincipalID == query.Actor }))
+	ok = ok && auditActorOffered(actors, query.Actor)
 	state := auditPageState{Query: query, Actors: actors, Page: 1, Notice: r.URL.Query().Get("notice")}
 	var page platformdomain.AuditPage
 	if ok {
@@ -188,6 +186,13 @@ func (h *handler) platformAudit(w http.ResponseWriter, r *http.Request) {
 	h.renderAudit(w, r, http.StatusOK, state)
 }
 
+// auditActorOffered reports whether the actor select can show the actor
+// filter: one it cannot show would read as anyone, and the next filtering
+// would drop it. The page and the export refuse the same filters.
+func auditActorOffered(actors []platformdomain.AuditActor, id string) bool {
+	return id == "" || slices.ContainsFunc(actors, func(a platformdomain.AuditActor) bool { return a.PrincipalID == id })
+}
+
 func (h *handler) renderAudit(w http.ResponseWriter, r *http.Request, status int, state auditPageState) {
 	ctx := r.Context()
 	h.renderPlatform(w, r, status, h.platformShell(r, "audit", t(ctx, "nav.audit"), ui.Crumb{Label: t(ctx, "nav.audit")}), platformAuditMain(state))
@@ -197,13 +202,21 @@ func (h *handler) renderAudit(w http.ResponseWriter, r *http.Request, status int
 // filters, every page of them, with the page's columns and nothing more. An
 // export past the limit is refused, never cut short.
 func (h *handler) platformAuditExport(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	ctx, actor := r.Context(), h.platformActor(r)
 	query, filter, ok := parseAuditQuery(r)
+	if ok && query.Actor != "" {
+		actors, err := h.platform.AuditActors(ctx, actor)
+		if err != nil {
+			h.platformFailure(w, r, "list platform audit actors", err)
+			return
+		}
+		ok = auditActorOffered(actors, query.Actor)
+	}
 	if !ok {
 		h.platformFailure(w, r, "export platform audit", &platformdomain.ValidationError{Field: "filter", Message: "must be one the page offers"})
 		return
 	}
-	events, err := h.platform.AuditExport(ctx, h.platformActor(r), filter)
+	events, err := h.platform.AuditExport(ctx, actor, filter)
 	if errors.Is(err, platformdomain.ErrExportTooLarge) {
 		values := query.values()
 		values.Set("notice", "export-too-large")

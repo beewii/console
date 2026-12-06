@@ -7,8 +7,9 @@
 // (domain.ErrDeleted). Enabling twice, or disabling a plugin that is off,
 // changes nothing and calls no hook.
 //
-// The hooks follow the plugin SDK contract, and none runs while a database
-// connection is held. OnEnable runs before the activation is written, while
+// The hooks follow the plugin SDK contract, and OnEnable and OnDisable never
+// run while a database connection is held; NoticeTenantPurge runs inside the
+// purge transaction of its caller. OnEnable runs before the activation is written, while
 // the plugin still sees the tenant as off: its failure leaves the plugin off
 // (domain.ErrHookFailed), and an activation refused after it is followed by
 // OnDisable. OnDisable runs once a disable, or a withdrawal by a narrower

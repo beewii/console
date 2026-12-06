@@ -263,12 +263,28 @@ func TestServeRunsPluginsWithoutTheHostEnvironment(t *testing.T) {
 		if out, err := unknown.CombinedOutput(); err == nil {
 			t.Fatalf("offer of an unknown plugin succeeded:\n%s", out)
 		}
-		// A plugin that does not start can still be withdrawn from every
-		// tenant, untold.
+		// An unknown name is refused, with no offer stored; an offered plugin
+		// that no longer starts can still be withdrawn from every tenant,
+		// untold.
 		withdraw := exec.Command(binary, "plugins", "offer", "missing", "--none")
 		withdraw.Env = commandEnv
+		if out, err := withdraw.CombinedOutput(); err == nil {
+			t.Fatalf("withdrawal of an unknown plugin succeeded:\n%s", out)
+		}
+		var stray int
+		if err := conn.QueryRow(t.Context(), `SELECT count(*) FROM plugin_offers WHERE plugin_name = 'missing'`).Scan(&stray); err != nil || stray != 0 {
+			t.Fatalf("stray offers = %d, %v", stray, err)
+		}
+		if _, err := conn.Exec(t.Context(), `INSERT INTO plugin_offers (plugin_name, audience, revision) VALUES ('missing', 'all', 1)`); err != nil {
+			t.Fatal(err)
+		}
+		withdraw = exec.Command(binary, "plugins", "offer", "missing", "--none")
+		withdraw.Env = commandEnv
 		if out, err := withdraw.CombinedOutput(); err != nil || !strings.Contains(string(out), "plugin not started") {
-			t.Fatalf("withdrawal of a plugin that does not start: %v\n%s", err, out)
+			t.Fatalf("withdrawal of an offered plugin that does not start: %v\n%s", err, out)
+		}
+		if _, err := conn.Exec(t.Context(), `DELETE FROM plugin_offers WHERE plugin_name = 'missing'`); err != nil {
+			t.Fatal(err)
 		}
 		uninstall := exec.Command(binary, "plugins", "uninstall", "example")
 		uninstall.Env = commandEnv

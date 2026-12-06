@@ -178,8 +178,9 @@ offer, so two editors never overwrite each other. In either mode, managed
 included, where that page is absent, `console plugins offer <name>` with
 `--none`, `--all` or `--tenant <id>` (repeated) replaces the offer from its
 current revision; it starts the plugin alone to check it is a tenant plugin
-and to send the withdrawal notices. `--none` withdraws a plugin that does not
-start too, without the notices, which it logs. The offer is not recorded in the
+and to send the withdrawal notices. `--none` withdraws an offered plugin that
+does not start too, without the notices, which it logs; an unknown name is
+refused. The offer is not recorded in the
 platform journal.
 
 The tenant owner (`manage_plugins`) lists the plugins offered to the tenant on
@@ -214,8 +215,11 @@ a plugin that does not implement one succeeds (`Unimplemented`).
 | `OnTenantPurge` | before a tenant purge, for every plugin the tenant ever enabled and every platform plugin | logged; the purge goes on |
 | `OnUninstall` | `console plugins uninstall <name>` | nothing is deleted |
 
-No hook runs while the host holds a database connection, so a hook's Host
-calls and a restart of its plugin always find one. While `OnEnable` runs,
+`OnEnable` and `OnDisable` never run while the host holds a database
+connection, so their Host calls and a restart of their plugin always find
+one. `OnTenantPurge` runs inside the purge transaction, under the exclusive
+lifecycle lock: a tenant settings write from it waits for that lock until
+the hook times out, so the hook must not rely on one. While `OnEnable` runs,
 the tenant has not enabled the plugin yet: its Host calls for that tenant
 answer `FailedPrecondition`, so a plugin checks a remote account there, not
 its own settings. The activation is then written in a short transaction

@@ -143,8 +143,8 @@ func newPluginsOfferCommand(options Options) *cobra.Command {
 // offerPlugin replaces the offer of a tenant plugin from its current
 // revision. It starts the plugin alone, to check it is a tenant plugin and to
 // tell the tenants the offer withdraws with OnDisable, then stops it once
-// they are told. A plugin that does not start can still be withdrawn from
-// every tenant, without the notices.
+// they are told. An offered plugin that does not start can still be
+// withdrawn from every tenant, without the notices.
 func offerPlugin(ctx context.Context, cfg config.Config, logger *slog.Logger, offer pluginsdomain.Offer) error {
 	if cfg.PluginsDir == "" {
 		return errors.New("plugins offer requires CONSOLE_PLUGINS_DIR")
@@ -162,27 +162,30 @@ func offerPlugin(ctx context.Context, cfg config.Config, logger *slog.Logger, of
 	service := pluginsservice.New(persistence.NewPluginActivationStore(pool), runtime, logger)
 	options := pluginOptions(cfg, logger)
 	options.Settings, options.Activations = settings, service
-	lone, err := pluginhost.StartAlone(ctx, options, offer.Plugin, "")
-	switch {
-	case err != nil && offer.Audience != pluginsdomain.AudienceNone:
+	offers, err := service.Offers(ctx)
+	if err != nil {
 		return err
-	case err != nil:
-		logger.WarnContext(ctx, "plugin not started; the tenants it is withdrawn from are not told", "plugin", offer.Plugin, "error", err)
+	}
+	offered := false
+	for _, current := range offers {
+		if current.Plugin == offer.Plugin {
+			offer.Revision, offered = current.Revision, true
+		}
+	}
+	lone, startErr := pluginhost.StartAlone(ctx, options, offer.Plugin, "")
+	switch {
+	// Only an existing offer is withdrawn without its plugin: a mistyped
+	// name must fail, not store an offer of its own.
+	case startErr != nil && (offer.Audience != pluginsdomain.AudienceNone || !offered):
+		return startErr
+	case startErr != nil:
+		logger.WarnContext(ctx, "plugin not started; the tenants it is withdrawn from are not told", "plugin", offer.Plugin, "error", startErr)
 	default:
 		defer lone.Close()
 		if lone.Plugin().Manifest.Scope != pluginsdk.ScopeTenant {
 			return fmt.Errorf("plugin %s is not a tenant plugin", offer.Plugin)
 		}
 		runtime.lone = lone
-	}
-	offers, err := service.Offers(ctx)
-	if err != nil {
-		return err
-	}
-	for _, current := range offers {
-		if current.Plugin == offer.Plugin {
-			offer.Revision = current.Revision
-		}
 	}
 	err = service.Offer(ctx, offer)
 	service.Wait()

@@ -98,9 +98,10 @@
 // and withTenantContext ensure. A path that locks a user row and then creates
 // or reactivates another account takes lockTenantOwners first, so the trigger's
 // lock never comes after a row lock another writer waits on. Without a limit
-// the trigger locks nothing: a first limit, set while a member write is in
-// flight, does not wait for it, and that write may hold one seat beyond the
-// limit, which then blocks growth as a lowered limit does. Managed ensure operations remain
+// the trigger locks nothing, so SetTenantLimits takes the lifecycle lock
+// exclusively and a first limit waits for the member writes in flight. The
+// tenant export maps a plugin URI to urn:console:actor:platform: it goes to the
+// customer, to whom a platform plugin stays invisible. Managed ensure operations remain
 // independent and never bootstrap implicit organization access. Rejected owner
 // transitions roll back all fields and timestamps and append no audit event.
 //

@@ -3,6 +3,7 @@
 package persistence
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/url"
@@ -416,5 +417,80 @@ func TestPlatformContactsRaceForTheLastSeatUnderRepeatableRead(t *testing.T) {
 			t.Fatalf("round %d: %d writers won, %d active accounts: %v", round, won, active, errs)
 		}
 		f.exec(t, `UPDATE users SET disabled_at = now() WHERE tenant_id = $1 AND id <> $2 AND disabled_at IS NULL`, f.tenantID, f.ownerID)
+	}
+}
+
+// A first limit waits for a member write in flight: the write counts, and the
+// next one is refused.
+func TestAFirstLimitWaitsForAMemberWriteInFlight(t *testing.T) {
+	f := newRecordFixture(t)
+	ctx := t.Context()
+	tenantID, ownerID := f.tenant(t, "inflight", "owner@inflight.test")
+	owner := tenantdomain.Actor{TenantID: tenantID, UserID: ownerID, TenantRole: tenantdomain.TenantRoleOwner}
+	tenancy := NewTenancyStore(f.store.pool)
+	// A product write holds the shared lifecycle lock, as every writer does,
+	// and creates an account under no limit.
+	inFlight, err := f.owner.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = inFlight.Rollback() }()
+	if _, err := inFlight.Exec(`SELECT pg_advisory_xact_lock_shared(1935761755,2)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inFlight.Exec(`INSERT INTO users (tenant_id, email) VALUES ($1, 'inflight@inflight.test')`, tenantID); err != nil {
+		t.Fatal(err)
+	}
+	limited := make(chan error, 1)
+	go func() { limited <- f.store.SetTenantLimits(ctx, pluginActor(), tenantID, 2) }()
+	created := make(chan error, 1)
+	go func() {
+		// Started after the limit, so it queues behind it.
+		time.Sleep(100 * time.Millisecond)
+		_, err := tenancy.CreateAccount(ctx, owner, tenantdomain.AccountCreation{TenantID: tenantID, Email: "late@inflight.test", TenantRole: tenantdomain.TenantRoleMember})
+		created <- err
+	}()
+	select {
+	case err := <-limited:
+		t.Fatalf("the limit did not wait for the write in flight: %v", err)
+	case err := <-created:
+		t.Fatalf("an account went in before the write in flight committed: %v", err)
+	case <-time.After(400 * time.Millisecond):
+	}
+	if err := inFlight.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-limited; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-created; !errors.Is(err, tenantdomain.ErrMemberLimit) {
+		t.Fatalf("an account beyond the first limit: %v", err)
+	}
+	if got := f.count(t, `SELECT count(*) FROM users WHERE tenant_id = $1 AND disabled_at IS NULL AND deleted_at IS NULL`, tenantID); got != 2 {
+		t.Fatalf("active accounts = %d, limit 2", got)
+	}
+}
+
+// The end-of-contract export goes to the customer: a plugin's acts read as the
+// platform operator's.
+func TestTheTenantExportHidesThePlugin(t *testing.T) {
+	f := newRecordFixture(t)
+	ctx := t.Context()
+	created, err := f.store.CreateTenant(ctx, pluginActor(), platformdomain.CreateTenant{Slug: "exported", Name: "Exported", Domain: "exported.console.test", OwnerEmail: "owner@exported.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.ScheduleTenantDeletion(ctx, pluginActor(), created.ID, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	var export bytes.Buffer
+	if _, err := NewProvisioningReadStore(journalPool(t, f.platformStoreFixture, "console_provisioner")).ExportTenant(ctx, created.ID, &export); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(export.Bytes(), []byte("billing")) || bytes.Contains(export.Bytes(), []byte("actor:plugin")) {
+		t.Fatalf("the export names the plugin: %s", export.String())
+	}
+	if !bytes.Contains(export.Bytes(), []byte(`"actor_uri": "urn:console:actor:platform"`)) && !bytes.Contains(export.Bytes(), []byte(`"actor_uri":"urn:console:actor:platform"`)) {
+		t.Fatalf("the export lacks the platform actor: %s", export.String())
 	}
 }

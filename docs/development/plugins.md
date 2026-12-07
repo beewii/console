@@ -324,7 +324,9 @@ Every change goes to applications through the change feed, as an
 administrator's does, never from the plugin. The host records each one under
 the actor `urn:console:actor:plugin:<name>`: in the platform journal, which the
 platform audit shows with that URI, and in the tenant journal for the facts it
-writes there. One request ID connects the records of one call. An unknown
+writes there. What the tenant sees, its activity pages and its end-of-contract
+export, reads those facts as the platform operator's and never names the
+plugin. One request ID connects the records of one call. An unknown
 tenant is `NotFound`, except for `CancelTenantDeletion`, which then changes
 nothing; an invalid argument is `InvalidArgument`, and any other failure
 `Internal` without details.
@@ -337,9 +339,8 @@ platform pages and the provisioning API (`409 member_limit`). A change to an
 account that already counts goes through. The database enforces
 it, so it holds whether the plugin runs or not, and across replicas: two
 writers never both take the last seat. A limit below the current count
-suspends nobody and blocks growth only, and so does a first limit set while
-a member write is in flight, which may let that write hold one seat beyond
-it. The limit is the console's own
+suspends nobody and blocks growth only. A limit change waits for the
+member writes in flight, as a deletion does. The limit is the console's own
 business: `tenant.limits_changed` enters the platform journal only, so it
 reaches no application, no change feed and no view of `plugin_api_v1`.
 

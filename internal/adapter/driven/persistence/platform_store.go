@@ -231,13 +231,19 @@ func (s *PlatformStore) CancelTenantDeletion(ctx context.Context, actor platform
 }
 
 // SetTenantLimits changes no updated_at: the limit is not part of what
-// applications receive, so the tenant's etag stays.
+// applications receive, so the tenant's etag stays. It takes the lifecycle lock
+// exclusively, as deletion does, so it waits for every product write in flight:
+// without a limit the member limit trigger locks nothing, and a first limit
+// must not miss an account a write is creating.
 func (s *PlatformStore) SetTenantLimits(ctx context.Context, actor platformdomain.Actor, tenantID string, maxActiveMembers uint32) error {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return fmt.Errorf("begin tenant limits change: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(1935761755,2)`); err != nil {
+		return fmt.Errorf("lock lifecycle writes: %w", err)
+	}
 	if err := requireLivePlatformTenant(ctx, tx, tenantID); err != nil {
 		if errors.Is(err, tenantdomain.ErrNotFound) {
 			return platformdomain.ErrNotFound

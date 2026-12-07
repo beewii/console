@@ -107,7 +107,8 @@ provisioner's database credentials and the file can make it irreversible.
    `urn:console:actor:platform` and the platform audit records the administrator.
    A platform plugin that declares `ScheduleTenantDeletion` starts it the same way;
    both journals then record `urn:console:actor:plugin:<name>`
-   ([Plugins](../development/plugins.md#tenancy-commands)).
+   ([Plugins](../development/plugins.md#tenancy-commands)), which the export
+   below writes as `urn:console:actor:platform`.
 2. **Export.** `console provision export --tenant <id> --output <new-file>` writes
    the frozen tenant in the `console-tenant-export-v1` format: the seven families, then
    `tenant_record`, `tenant_contact` and `tenant_event`, which the purge destroys. It

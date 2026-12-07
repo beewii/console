@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/cobra"
@@ -13,6 +14,8 @@ import (
 	"github.com/beewii/console/internal/adapter/driven/pluginhost"
 	httpadapter "github.com/beewii/console/internal/adapter/driving/http"
 	"github.com/beewii/console/internal/config"
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
+	platformservice "github.com/beewii/console/internal/core/platform/service"
 	pluginsdomain "github.com/beewii/console/internal/core/plugins/domain"
 	pluginsservice "github.com/beewii/console/internal/core/plugins/service"
 	"github.com/beewii/console/pkg/pluginsdk"
@@ -74,10 +77,41 @@ func pluginOptions(cfg config.Config, logger *slog.Logger) pluginhost.Options {
 	return pluginhost.Options{Dir: cfg.PluginsDir, Env: cfg.PluginEnv, StartTimeout: cfg.PluginsStartTimeout, RestartCooldown: cfg.PluginsRestartCooldown, MemLimit: cfg.PluginsMemLimit, LogLevel: cfg.LogLevel, Logger: logger, SecretsEnabled: len(cfg.PluginsSecretKeyBytes()) > 0}
 }
 
+// pluginTenancy runs the tenancy commands of platform plugins through the
+// platform service, under the actor of the calling plugin. A deletion keeps
+// the retention the deployment configures.
+type pluginTenancy struct {
+	platform  *platformservice.Service
+	retention time.Duration
+}
+
+func (p pluginTenancy) CreateTenant(ctx context.Context, plugin, requestID string, tenant pluginsdk.NewTenant) (string, error) {
+	created, err := p.platform.PluginCreateTenant(ctx, platformdomain.PluginActor(plugin, requestID), tenant.Slug, tenant.Name, tenant.Domain, tenant.OwnerEmail)
+	return created.ID, err
+}
+
+func (p pluginTenancy) SetTenantStatus(ctx context.Context, plugin, requestID, tenantID, status string) error {
+	return p.platform.PluginSetTenantStatus(ctx, platformdomain.PluginActor(plugin, requestID), tenantID, platformdomain.Status(status))
+}
+
+func (p pluginTenancy) ScheduleTenantDeletion(ctx context.Context, plugin, requestID, tenantID string) error {
+	return p.platform.PluginScheduleTenantDeletion(ctx, platformdomain.PluginActor(plugin, requestID), tenantID, p.retention)
+}
+
+func (p pluginTenancy) CancelTenantDeletion(ctx context.Context, plugin, requestID, tenantID string) error {
+	return p.platform.PluginCancelTenantDeletion(ctx, platformdomain.PluginActor(plugin, requestID), tenantID)
+}
+
+func (p pluginTenancy) SetTenantLimits(ctx context.Context, plugin, requestID, tenantID string, maxActiveMembers uint32) error {
+	return p.platform.PluginSetTenantLimits(ctx, platformdomain.PluginActor(plugin, requestID), tenantID, maxActiveMembers)
+}
+
 // startPlugins starts the plugins of cfg.PluginsDir with their settings and
 // activations on pool, and returns them with the service that offers and
-// activates them. The caller shuts the manager down.
-func startPlugins(ctx context.Context, cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, grants pluginhost.Grants) (manager *pluginhost.Manager, activation *pluginsservice.Service, err error) {
+// activates them. platform, when set, runs the tenancy commands platform
+// plugins declare: only the server passes it. The caller shuts the manager
+// down.
+func startPlugins(ctx context.Context, cfg config.Config, logger *slog.Logger, pool *pgxpool.Pool, grants pluginhost.Grants, platform *platformservice.Service) (manager *pluginhost.Manager, activation *pluginsservice.Service, err error) {
 	settings, err := persistence.NewPluginSettingsStore(pool, cfg.PluginsSecretKeyBytes())
 	if err != nil {
 		return nil, nil, err
@@ -86,6 +120,9 @@ func startPlugins(ctx context.Context, cfg config.Config, logger *slog.Logger, p
 	activation = pluginsservice.New(persistence.NewPluginActivationStore(pool), runtime, logger)
 	options := pluginOptions(cfg, logger)
 	options.Settings, options.Grants, options.Activations = settings, grants, activation
+	if platform != nil {
+		options.Tenancy, options.Ownership = pluginTenancy{platform: platform, retention: cfg.DeletionRetention}, cfg.Ownership()
+	}
 	manager = pluginhost.New(options)
 	runtime.Manager = manager
 	if err := manager.Start(ctx); err != nil {

@@ -12,17 +12,17 @@ import (
 
 // AuditEvents reads the platform journal across every subject. The records
 // hold identifiers only: the actor's address and the subject's name are
-// joined when the journal is read. A subject ID is opaque text, so its leading
+// joined when the journal is read, and a plugin actor reads as its URI. A subject ID is opaque text, so its leading
 // UUID is cast only once it has the shape of one.
 func (s *PlatformStore) AuditEvents(ctx context.Context, filter platformdomain.AuditFilter, offset, limit int) ([]platformdomain.AuditEvent, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT e.action, e.subject_type, e.subject_id,
-		       COALESCE(actor.email, ''), e.actor_principal_id IS NULL,
+		       COALESCE(actor.email, e.actor_uri, ''), e.actor_principal_id IS NULL AND e.actor_uri IS NULL,
 		       COALESCE(tenant.name, role.name, member.email, ''),
 		       tenant.id IS NULL AND role.id IS NULL AND member.id IS NULL,
 		       e.occurred_at
 		FROM (
-			SELECT id, action, subject_type, subject_id, actor_principal_id, occurred_at,
+			SELECT id, action, subject_type, subject_id, actor_principal_id, actor_uri, occurred_at,
 			       CASE WHEN split_part(subject_id, ':', 1) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 			            THEN split_part(subject_id, ':', 1)::uuid END AS subject_ref
 			FROM platform_events

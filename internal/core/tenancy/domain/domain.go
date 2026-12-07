@@ -24,6 +24,9 @@ var (
 	// ErrRefused means the record's current state does not allow the act, such
 	// as an address change while its email is being delivered.
 	ErrRefused = errors.New("record does not allow this in its current state")
+	// ErrMemberLimit refuses an account that would take the tenant beyond the
+	// active members its limit allows.
+	ErrMemberLimit = errors.New("tenant reached its active member limit")
 )
 
 type ValidationError struct {

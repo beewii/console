@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -23,6 +24,8 @@ var (
 	ErrOwnAddress = errors.New("platform administrator named their own address")
 	// ErrLastOwner protects a tenant's only active owner.
 	ErrLastOwner = errors.New("platform record is the tenant's last active owner")
+	// ErrMemberLimit refuses an account beyond the tenant's active member limit.
+	ErrMemberLimit = errors.New("platform tenant reached its active member limit")
 )
 
 type ValidationError struct{ Field, Message string }
@@ -35,11 +38,45 @@ func (e *ValidationError) Error() string { return fmt.Sprintf("%s: %s", e.Field,
 // and RoleGrants the explicit permissions of each custom one among them, as
 // the request read them: a team act checks, under its lock, that the actor
 // still holds every one of those roles with at least those permissions.
+//
+// Plugin is set instead of PrincipalID for a platform plugin running a
+// tenancy command it declares: no principal stands behind it and it holds no
+// permission, so Authorize refuses it, and only the plugin methods of the
+// service, which AuthorizePlugin guards, act for it.
 type Actor struct {
 	PrincipalID, RequestID string
+	Plugin                 string
 	Roles                  []string
 	RoleGrants             map[string][]Permission
 	Permissions            []Permission
+}
+
+// pluginName is the grammar of a plugin name, its executable file name.
+var pluginName = regexp.MustCompile(`^[a-z](-?[a-z0-9])*$`)
+
+// PluginActor returns the actor of a platform plugin running a tenancy
+// command, for one request.
+func PluginActor(plugin, requestID string) Actor {
+	return Actor{Plugin: plugin, RequestID: requestID}
+}
+
+// URI returns the journal URI of a plugin actor, urn:console:actor:plugin:
+// and its name, or "" for a principal.
+func (a Actor) URI() string {
+	if a.Plugin == "" {
+		return ""
+	}
+	return "urn:console:actor:plugin:" + a.Plugin
+}
+
+// AuthorizePlugin admits a plugin actor with a valid name and no principal.
+// The host has already checked that the plugin declares the command and that
+// the console owns the resources locally.
+func AuthorizePlugin(actor Actor) error {
+	if actor.PrincipalID != "" || len(actor.Plugin) > 63 || !pluginName.MatchString(actor.Plugin) {
+		return ErrForbidden
+	}
+	return nil
 }
 
 // Can reports whether the actor holds permission.

@@ -328,6 +328,16 @@ locks keyed by tenant or organization. Counts and writes run in the same
 read-committed transaction after acquiring the lock, so concurrent removals of
 different owners cannot both succeed, even across replicas.
 
+## Member limit
+
+A tenant may carry a limit on its active members, which a platform plugin sets
+([Plugins](../development/plugins.md#tenancy-commands)). A member write that
+creates an active account or reactivates one beyond it returns
+`409 member_limit` and changes nothing. A suspended account takes no seat, and
+a write to an account that is already active goes through. The limit holds
+across replicas and against the console's own pages: the database counts under
+the tenant's owner lock. Applications never receive the limit.
+
 ## Members and identities
 
 The provisioning listener uses no CORS, browser sessions or HTMX. GET/list reads

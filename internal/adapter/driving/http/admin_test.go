@@ -1,6 +1,7 @@
 package httpadapter
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -242,6 +243,7 @@ func TestConsoleReportsTenancyFailuresByKind(t *testing.T) {
 		{name: "forbidden", err: tenantdomain.ErrForbidden, status: http.StatusForbidden},
 		{name: "last owner", err: tenantdomain.ErrLastOwner, status: http.StatusConflict},
 		{name: "conflict", err: tenantdomain.ErrConflict, status: http.StatusConflict},
+		{name: "member limit", err: tenantdomain.ErrMemberLimit, status: http.StatusConflict},
 		{name: "validation", err: &tenantdomain.ValidationError{Field: "slug", Message: "bad"}, status: http.StatusBadRequest},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -253,6 +255,31 @@ func TestConsoleReportsTenancyFailuresByKind(t *testing.T) {
 				t.Fatalf("status=%d, want %d", rec.Code, tt.status)
 			}
 		})
+	}
+}
+
+// A refused account beyond the tenant's limit explains itself in the page and
+// in the fragment of an HTMX request.
+func TestConsoleExplainsTheMemberLimit(t *testing.T) {
+	for _, fragment := range []bool{false, true} {
+		auth, tenancy := ownerFakes()
+		tenancy.resolveErr = fmt.Errorf("insert tenant account: %w", tenantdomain.ErrMemberLimit)
+		handler := newTestHandler(auth, tenancy, true)
+		req := httptest.NewRequest(http.MethodPost, "http://demo.localhost/admin/organizations", strings.NewReader("slug=second&name=Second"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(session())
+		if fragment {
+			req.Header.Set("HX-Request", "true")
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		body := rec.Body.String()
+		if rec.Code != http.StatusConflict || !strings.Contains(body, "Member limit reached") || !strings.Contains(body, "as many active members as its limit allows") {
+			t.Fatalf("fragment=%v status=%d body=%s", fragment, rec.Code, body)
+		}
+		if strings.Contains(body, "<html") == fragment {
+			t.Fatalf("fragment=%v rendered the wrong shape", fragment)
+		}
 	}
 }
 

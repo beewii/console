@@ -2,6 +2,8 @@ package pluginhost
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -11,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 	"github.com/beewii/console/pkg/pluginsdk"
 	"github.com/beewii/console/pkg/pluginsdk/pluginv1"
@@ -30,6 +33,28 @@ type Settings interface {
 	DeleteInstanceSecret(ctx context.Context, plugin, key string) error
 }
 
+// Tenancy runs the tenancy commands of platform plugins. plugin is the
+// verified name of the calling plugin, never a value it sends, and requestID
+// connects the journal records of one call.
+type Tenancy interface {
+	CreateTenant(ctx context.Context, plugin, requestID string, tenant pluginsdk.NewTenant) (string, error)
+	SetTenantStatus(ctx context.Context, plugin, requestID, tenantID, status string) error
+	ScheduleTenantDeletion(ctx context.Context, plugin, requestID, tenantID string) error
+	CancelTenantDeletion(ctx context.Context, plugin, requestID, tenantID string) error
+	SetTenantLimits(ctx context.Context, plugin, requestID, tenantID string, maxActiveMembers uint32) error
+}
+
+// commandResources are the resource families each command writes, which the
+// console must own locally: CreateTenant opens a tenant with its domain,
+// owner account, Home organization and membership.
+var commandResources = map[string][]string{
+	pluginsdk.CommandCreateTenant:           {"tenant", "tenant_domain", "organization", "member", "organization_membership"},
+	pluginsdk.CommandSetTenantStatus:        {"tenant"},
+	pluginsdk.CommandScheduleTenantDeletion: {"tenant"},
+	pluginsdk.CommandCancelTenantDeletion:   {"tenant"},
+	pluginsdk.CommandSetTenantLimits:        {"tenant"},
+}
+
 // Activations reports whether a tenant enabled a tenant plugin, as
 // committed.
 type Activations interface {
@@ -44,8 +69,10 @@ var (
 // hostServer serves the Host service on the broker connection of one plugin.
 // plugin is the verified name of that plugin, never a value the plugin sends,
 // so a plugin reaches its own settings only. A tenant plugin reaches those of
-// the tenants that enabled it only: tenantScope is set from its validated
-// manifest before the service is served.
+// the tenants that enabled it only: tenantScope and commands are set from the
+// validated manifest of the process before the service is served, so a
+// restarted process never runs on the declaration of the previous one.
+// ownership is the writer of each resource family, as configured.
 type hostServer struct {
 	pluginv1.UnimplementedHostServer
 	plugin      string
@@ -53,7 +80,96 @@ type hostServer struct {
 	secrets     bool
 	activations Activations
 	tenantScope bool
+	commands    map[string]bool
+	tenancy     Tenancy
+	ownership   map[string]string
 	logger      *slog.Logger
+}
+
+func (s *hostServer) CreateTenant(ctx context.Context, request *pluginv1.CreateTenantRequest) (*pluginv1.CreateTenantResponse, error) {
+	if err := s.checkCommand(pluginsdk.CommandCreateTenant, ""); err != nil {
+		return nil, err
+	}
+	tenant := pluginsdk.NewTenant{Slug: request.GetSlug(), Name: request.GetName(), Domain: request.GetDomain(), OwnerEmail: request.GetOwnerEmail()}
+	tenantID, err := s.tenancy.CreateTenant(ctx, s.plugin, newRequestID(), tenant)
+	if err != nil {
+		return nil, s.failure(ctx, "create tenant", err)
+	}
+	return &pluginv1.CreateTenantResponse{TenantId: tenantID}, nil
+}
+
+func (s *hostServer) SetTenantStatus(ctx context.Context, request *pluginv1.SetTenantStatusRequest) (*pluginv1.SetTenantStatusResponse, error) {
+	if err := s.checkCommand(pluginsdk.CommandSetTenantStatus, request.GetTenantId()); err != nil {
+		return nil, err
+	}
+	if request.GetStatus() != pluginsdk.TenantActive && request.GetStatus() != pluginsdk.TenantSuspended {
+		return nil, status.Error(codes.InvalidArgument, "status must be active or suspended")
+	}
+	if err := s.tenancy.SetTenantStatus(ctx, s.plugin, newRequestID(), request.GetTenantId(), request.GetStatus()); err != nil {
+		return nil, s.failure(ctx, "set tenant status", err)
+	}
+	return &pluginv1.SetTenantStatusResponse{}, nil
+}
+
+func (s *hostServer) ScheduleTenantDeletion(ctx context.Context, request *pluginv1.ScheduleTenantDeletionRequest) (*pluginv1.ScheduleTenantDeletionResponse, error) {
+	if err := s.checkCommand(pluginsdk.CommandScheduleTenantDeletion, request.GetTenantId()); err != nil {
+		return nil, err
+	}
+	if err := s.tenancy.ScheduleTenantDeletion(ctx, s.plugin, newRequestID(), request.GetTenantId()); err != nil {
+		return nil, s.failure(ctx, "schedule tenant deletion", err)
+	}
+	return &pluginv1.ScheduleTenantDeletionResponse{}, nil
+}
+
+func (s *hostServer) CancelTenantDeletion(ctx context.Context, request *pluginv1.CancelTenantDeletionRequest) (*pluginv1.CancelTenantDeletionResponse, error) {
+	if err := s.checkCommand(pluginsdk.CommandCancelTenantDeletion, request.GetTenantId()); err != nil {
+		return nil, err
+	}
+	if err := s.tenancy.CancelTenantDeletion(ctx, s.plugin, newRequestID(), request.GetTenantId()); err != nil {
+		return nil, s.failure(ctx, "cancel tenant deletion", err)
+	}
+	return &pluginv1.CancelTenantDeletionResponse{}, nil
+}
+
+func (s *hostServer) SetTenantLimits(ctx context.Context, request *pluginv1.SetTenantLimitsRequest) (*pluginv1.SetTenantLimitsResponse, error) {
+	if err := s.checkCommand(pluginsdk.CommandSetTenantLimits, request.GetTenantId()); err != nil {
+		return nil, err
+	}
+	if err := s.tenancy.SetTenantLimits(ctx, s.plugin, newRequestID(), request.GetTenantId(), request.GetMaxActiveMembers()); err != nil {
+		return nil, s.failure(ctx, "set tenant limits", err)
+	}
+	return &pluginv1.SetTenantLimitsResponse{}, nil
+}
+
+// checkCommand admits a tenancy command before any store call: a platform
+// plugin that declares it, a process that serves commands, a deployment that
+// owns every resource family it writes locally and, but for CreateTenant, a
+// canonical tenant ID.
+func (s *hostServer) checkCommand(command, tenantID string) error {
+	switch {
+	case s.tenantScope:
+		return status.Error(codes.PermissionDenied, "a tenant plugin calls no Host command")
+	case !s.commands[command]:
+		return status.Errorf(codes.PermissionDenied, "the plugin does not declare %s", command)
+	case s.tenancy == nil:
+		return status.Error(codes.FailedPrecondition, "this process serves no tenancy command")
+	}
+	for _, resource := range commandResources[command] {
+		if s.ownership[resource] != "local" {
+			return status.Errorf(codes.FailedPrecondition, "the console does not own %s resources locally", resource)
+		}
+	}
+	if command != pluginsdk.CommandCreateTenant && !tenantIDPattern.MatchString(tenantID) {
+		return status.Error(codes.InvalidArgument, "tenant ID must be a lowercase UUID")
+	}
+	return nil
+}
+
+// newRequestID returns the ID that connects the journal records of one call.
+func newRequestID() string {
+	var id [16]byte
+	_, _ = rand.Read(id[:])
+	return hex.EncodeToString(id[:])
 }
 
 func (s *hostServer) GetConfig(ctx context.Context, request *pluginv1.GetConfigRequest) (*pluginv1.GetConfigResponse, error) {
@@ -243,13 +359,20 @@ func (s *hostServer) checkRequest(tenantID, key string, secret bool) error {
 // reported without details; values are never logged.
 func (s *hostServer) failure(ctx context.Context, action string, err error) error {
 	var invalid *tenantdomain.ValidationError
+	var platformInvalid *platformdomain.ValidationError
 	switch {
 	case errors.As(err, &invalid):
 		return status.Error(codes.InvalidArgument, invalid.Error())
-	case errors.Is(err, tenantdomain.ErrNotFound):
+	case errors.As(err, &platformInvalid):
+		return status.Error(codes.InvalidArgument, platformInvalid.Error())
+	case errors.Is(err, tenantdomain.ErrNotFound), errors.Is(err, platformdomain.ErrNotFound):
 		return status.Error(codes.NotFound, "tenant not found")
 	case errors.Is(err, tenantdomain.ErrDeleted):
 		return status.Error(codes.FailedPrecondition, "tenant is pending deletion")
+	case errors.Is(err, platformdomain.ErrConflict):
+		return status.Error(codes.AlreadyExists, "the slug or the domain is taken")
+	case errors.Is(err, platformdomain.ErrRefused):
+		return status.Error(codes.FailedPrecondition, "the tenant's state does not allow this")
 	}
 	s.logger.ErrorContext(ctx, action, "plugin", s.plugin, "error", err)
 	return status.Error(codes.Internal, "internal error")

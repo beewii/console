@@ -712,6 +712,8 @@ func (h *handler) platformFailure(w http.ResponseWriter, r *http.Request, operat
 		h.notFound(w, r)
 	case errors.Is(err, platformdomain.ErrConflict):
 		h.renderPageOrFragment(w, r, http.StatusConflict, conflictPage(), conflictMain())
+	case errors.Is(err, platformdomain.ErrMemberLimit):
+		h.renderPageOrFragment(w, r, http.StatusConflict, memberLimitPage(), memberLimitMain())
 	case errors.Is(err, platformdomain.ErrRefused):
 		h.renderPageOrFragment(w, r, http.StatusConflict, refusedPage(), refusedMain())
 	case errors.As(err, &validation):
@@ -787,6 +789,8 @@ func platformEventSentence(ctx context.Context, event platformdomain.Event) stri
 		return t(ctx, "platform.event.tenant_deletion_scheduled")
 	case "tenant.deletion_cancelled":
 		return t(ctx, "platform.event.tenant_deletion_cancelled")
+	case "tenant.limits_changed":
+		return t(ctx, "platform.event.tenant_limits_changed")
 	case "tenant.updated":
 		return t(ctx, "platform.event.tenant_updated")
 	case "tenant.record_updated":

@@ -57,7 +57,7 @@ func purgeStore(ctx context.Context, cfg config.Config, logger *slog.Logger, poo
 	if err != nil {
 		return nil, nil, err
 	}
-	plugins, activation, err := startPlugins(ctx, cfg, logger, appPool, nil)
+	plugins, activation, err := startPlugins(ctx, cfg, logger, appPool, nil, nil)
 	if err != nil {
 		appPool.Close()
 		return nil, nil, err

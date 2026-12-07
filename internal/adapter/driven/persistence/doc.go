@@ -81,7 +81,20 @@
 // domain, first owner account, Home organization and owner membership, access
 // email, and both global and tenant audit records as one unit. The owner
 // account is linked immediately only when its email matches the platform
-// actor's verified principal email. Managed ensure operations remain
+// actor's verified principal email. A platform plugin's tenancy command
+// writes the same rows under its actor URI, urn:console:actor:plugin:<name>,
+// with no principal: platform_events.actor_uri (migration 000038) for the
+// platform audit, and record_plugin_tenancy_event,
+// plugin_schedule_tenant_deletion and plugin_cancel_tenant_deletion, which
+// build the URI from a validated plugin name, for the tenant journal.
+// cancel_resource_deletion is the counterpart of schedule_resource_deletion,
+// for tenants only. SetTenantLimits stores tenants.max_active_members
+// (migration 000039) without touching updated_at, and records
+// tenant.limits_changed in the platform audit, which publishes nothing. The
+// users_member_limit trigger refuses, with SQLSTATE P7540 that lifecycleError
+// maps to ErrMemberLimit, any write that makes an account active beyond the
+// limit, on every path; under a limit it takes the tenant owners advisory lock
+// before counting. Managed ensure operations remain
 // independent and never bootstrap implicit organization access. Rejected owner
 // transitions roll back all fields and timestamps and append no audit event.
 //

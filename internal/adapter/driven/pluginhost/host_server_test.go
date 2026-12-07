@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
+	platformdomain "github.com/beewii/console/internal/core/platform/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
 	"github.com/beewii/console/pkg/pluginsdk"
 	"github.com/beewii/console/pkg/pluginsdk/pluginv1"
@@ -275,26 +277,206 @@ func TestHostServerValidatesInstanceCallsBeforeTheStore(t *testing.T) {
 	}
 }
 
-// The tenancy commands of the contract this host does not serve yet answer
-// Unimplemented and never reach the settings store.
-func TestHostServerAnswersUnservedCallsUnimplemented(t *testing.T) {
-	settings := &fakeSettings{}
-	client := dialHost(t, &hostServer{plugin: "example", settings: settings, secrets: true, logger: slog.New(slog.DiscardHandler)})
-	ctx := t.Context()
-	calls := map[string]func() error{
-		"CreateTenant": func() error { _, err := client.CreateTenant(ctx, &pluginv1.CreateTenantRequest{}); return err },
-		"SetTenantLimits": func() error {
-			_, err := client.SetTenantLimits(ctx, &pluginv1.SetTenantLimitsRequest{})
+// fakeTenancy records the tenancy commands it runs, by plugin, request ID and
+// arguments.
+type fakeTenancy struct {
+	mu    sync.Mutex
+	calls []string
+	ids   []string
+	err   error
+}
+
+func (f *fakeTenancy) record(plugin, requestID, call string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, plugin+" "+call)
+	f.ids = append(f.ids, requestID)
+	return f.err
+}
+
+func (f *fakeTenancy) CreateTenant(_ context.Context, plugin, requestID string, tenant pluginsdk.NewTenant) (string, error) {
+	return testTenant, f.record(plugin, requestID, "CreateTenant "+tenant.Slug+" "+tenant.Name+" "+tenant.Domain+" "+tenant.OwnerEmail)
+}
+
+func (f *fakeTenancy) SetTenantStatus(_ context.Context, plugin, requestID, tenantID, status string) error {
+	return f.record(plugin, requestID, "SetTenantStatus "+tenantID+" "+status)
+}
+
+func (f *fakeTenancy) ScheduleTenantDeletion(_ context.Context, plugin, requestID, tenantID string) error {
+	return f.record(plugin, requestID, "ScheduleTenantDeletion "+tenantID)
+}
+
+func (f *fakeTenancy) CancelTenantDeletion(_ context.Context, plugin, requestID, tenantID string) error {
+	return f.record(plugin, requestID, "CancelTenantDeletion "+tenantID)
+}
+
+func (f *fakeTenancy) SetTenantLimits(_ context.Context, plugin, requestID, tenantID string, maxActiveMembers uint32) error {
+	return f.record(plugin, requestID, "SetTenantLimits "+tenantID+" "+strconv.FormatUint(uint64(maxActiveMembers), 10))
+}
+
+// localOwnership owns every resource family locally.
+func localOwnership() map[string]string {
+	return map[string]string{"tenant": "local", "tenant_domain": "local", "organization": "local", "member": "local", "organization_membership": "local"}
+}
+
+// tenancyCalls calls each tenancy command once with valid arguments.
+func tenancyCalls(ctx context.Context, client pluginv1.HostClient) map[string]func() error {
+	return map[string]func() error{
+		pluginsdk.CommandCreateTenant: func() error {
+			response, err := client.CreateTenant(ctx, &pluginv1.CreateTenantRequest{Slug: "acme", Name: "Acme", Domain: "acme.example.com", OwnerEmail: "owner@example.com"})
+			if err == nil && response.GetTenantId() != testTenant {
+				return errors.New("unexpected tenant ID " + response.GetTenantId())
+			}
+			return err
+		},
+		pluginsdk.CommandSetTenantStatus: func() error {
+			_, err := client.SetTenantStatus(ctx, &pluginv1.SetTenantStatusRequest{TenantId: testTenant, Status: pluginsdk.TenantSuspended})
+			return err
+		},
+		pluginsdk.CommandScheduleTenantDeletion: func() error {
+			_, err := client.ScheduleTenantDeletion(ctx, &pluginv1.ScheduleTenantDeletionRequest{TenantId: testTenant})
+			return err
+		},
+		pluginsdk.CommandCancelTenantDeletion: func() error {
+			_, err := client.CancelTenantDeletion(ctx, &pluginv1.CancelTenantDeletionRequest{TenantId: testTenant})
+			return err
+		},
+		pluginsdk.CommandSetTenantLimits: func() error {
+			_, err := client.SetTenantLimits(ctx, &pluginv1.SetTenantLimitsRequest{TenantId: testTenant, MaxActiveMembers: 4294967295})
 			return err
 		},
 	}
-	for name, call := range calls {
-		if err := call(); status.Code(err) != codes.Unimplemented {
-			t.Errorf("%s error = %v, want Unimplemented", name, err)
+}
+
+func allCommands() map[string]bool {
+	commands := map[string]bool{}
+	for command := range commandResources {
+		commands[command] = true
+	}
+	return commands
+}
+
+func TestHostServerRunsTheDeclaredTenancyCommandsUnderItsPlugin(t *testing.T) {
+	tenancy := &fakeTenancy{}
+	client := dialHost(t, &hostServer{plugin: "billing", commands: allCommands(), tenancy: tenancy, ownership: localOwnership(), logger: slog.New(slog.DiscardHandler)})
+	for name, call := range tenancyCalls(t.Context(), client) {
+		if err := call(); err != nil {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if len(settings.plugins) != 0 {
-		t.Fatalf("the store was reached: %v", settings.plugins)
+	want := map[string]bool{
+		"billing CreateTenant acme Acme acme.example.com owner@example.com": true,
+		"billing SetTenantStatus " + testTenant + " suspended":              true,
+		"billing ScheduleTenantDeletion " + testTenant:                      true,
+		"billing CancelTenantDeletion " + testTenant:                        true,
+		"billing SetTenantLimits " + testTenant + " 4294967295":             true,
+	}
+	if len(tenancy.calls) != len(want) {
+		t.Fatalf("calls = %v", tenancy.calls)
+	}
+	seen := map[string]bool{}
+	for i, call := range tenancy.calls {
+		if !want[call] {
+			t.Errorf("unexpected call %q", call)
+		}
+		if id := tenancy.ids[i]; len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" || seen[id] {
+			t.Errorf("request ID %q is not a fresh 32-digit hex ID", id)
+		}
+		seen[tenancy.ids[i]] = true
+	}
+}
+
+func TestHostServerRefusesATenancyCommandBeforeRunningIt(t *testing.T) {
+	managed := localOwnership()
+	managed["member"] = "control_plane"
+	tenantManaged := localOwnership()
+	tenantManaged["tenant"] = "control_plane"
+	for name, test := range map[string]struct {
+		host *hostServer
+		code codes.Code
+		// allowed lists the commands that run anyway.
+		allowed map[string]bool
+	}{
+		"tenant plugin":    {&hostServer{tenantScope: true, commands: allCommands(), ownership: localOwnership()}, codes.PermissionDenied, nil},
+		"nothing declared": {&hostServer{commands: map[string]bool{}, ownership: localOwnership()}, codes.PermissionDenied, nil},
+		"one declared":     {&hostServer{commands: map[string]bool{pluginsdk.CommandSetTenantLimits: true}, ownership: localOwnership()}, codes.PermissionDenied, map[string]bool{pluginsdk.CommandSetTenantLimits: true}},
+		"no tenancy":       {&hostServer{commands: allCommands(), ownership: localOwnership(), tenancy: nil}, codes.FailedPrecondition, nil},
+		"members managed":  {&hostServer{commands: allCommands(), ownership: managed}, codes.FailedPrecondition, map[string]bool{pluginsdk.CommandSetTenantStatus: true, pluginsdk.CommandScheduleTenantDeletion: true, pluginsdk.CommandCancelTenantDeletion: true, pluginsdk.CommandSetTenantLimits: true}},
+		"tenants managed":  {&hostServer{commands: allCommands(), ownership: tenantManaged}, codes.FailedPrecondition, nil},
+		"no ownership":     {&hostServer{commands: allCommands()}, codes.FailedPrecondition, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tenancy := &fakeTenancy{}
+			if name != "no tenancy" {
+				test.host.tenancy = tenancy
+			}
+			test.host.plugin, test.host.logger = "billing", slog.New(slog.DiscardHandler)
+			client := dialHost(t, test.host)
+			for command, call := range tenancyCalls(t.Context(), client) {
+				err := call()
+				switch {
+				case test.allowed[command] && err != nil:
+					t.Errorf("%s refused: %v", command, err)
+				case !test.allowed[command] && status.Code(err) != test.code:
+					t.Errorf("%s error = %v, want %s", command, err, test.code)
+				}
+			}
+			if len(tenancy.calls) != len(test.allowed) {
+				t.Fatalf("calls = %v, want only %v", tenancy.calls, test.allowed)
+			}
+		})
+	}
+}
+
+func TestHostServerValidatesTenancyArgumentsAndMapsFailures(t *testing.T) {
+	tenancy := &fakeTenancy{}
+	client := dialHost(t, &hostServer{plugin: "billing", commands: allCommands(), tenancy: tenancy, ownership: localOwnership(), logger: slog.New(slog.DiscardHandler)})
+	ctx := t.Context()
+	for name, call := range map[string]func() error{
+		"status tenant": func() error {
+			_, err := client.SetTenantStatus(ctx, &pluginv1.SetTenantStatusRequest{TenantId: "A1B2", Status: "active"})
+			return err
+		},
+		"status value": func() error {
+			_, err := client.SetTenantStatus(ctx, &pluginv1.SetTenantStatusRequest{TenantId: testTenant, Status: "deleted"})
+			return err
+		},
+		"schedule tenant": func() error {
+			_, err := client.ScheduleTenantDeletion(ctx, &pluginv1.ScheduleTenantDeletionRequest{})
+			return err
+		},
+		"cancel tenant": func() error {
+			_, err := client.CancelTenantDeletion(ctx, &pluginv1.CancelTenantDeletionRequest{TenantId: strings.ToUpper(testTenant)})
+			return err
+		},
+		"limits tenant": func() error {
+			_, err := client.SetTenantLimits(ctx, &pluginv1.SetTenantLimitsRequest{TenantId: "x"})
+			return err
+		},
+	} {
+		if err := call(); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("%s: error = %v, want InvalidArgument", name, err)
+		}
+	}
+	if len(tenancy.calls) != 0 {
+		t.Fatalf("an invalid request ran: %v", tenancy.calls)
+	}
+
+	for err, want := range map[error]codes.Code{
+		&platformdomain.ValidationError{Field: "slug", Message: "is invalid"}: codes.InvalidArgument,
+		platformdomain.ErrConflict:  codes.AlreadyExists,
+		platformdomain.ErrNotFound:  codes.NotFound,
+		platformdomain.ErrRefused:   codes.FailedPrecondition,
+		errors.New("database down"): codes.Internal,
+	} {
+		tenancy.err = err
+		if _, got := client.CreateTenant(ctx, &pluginv1.CreateTenantRequest{Slug: "acme"}); status.Code(got) != want {
+			t.Errorf("%v: error = %v, want %s", err, got, want)
+		}
+	}
+	tenancy.err = errors.New("password=hunter2")
+	if _, err := client.SetTenantLimits(ctx, &pluginv1.SetTenantLimitsRequest{TenantId: testTenant}); status.Code(err) != codes.Internal || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("an unexpected error leaked: %v", err)
 	}
 }
 

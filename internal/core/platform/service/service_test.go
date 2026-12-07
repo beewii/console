@@ -40,14 +40,22 @@ type platformStore struct {
 	// auditEvents is the journal the store holds, and audit the last read.
 	auditEvents []domain.AuditEvent
 	audit       auditCall
+	// actor is the actor of the last tenant act, and limits the last limit
+	// SetTenantLimits received.
+	actor  domain.Actor
+	limits uint32
 }
 
-func (s *platformStore) ScheduleTenantDeletion(_ context.Context, _ domain.Actor, tenantID string, retention time.Duration) error {
-	s.target, s.retention = tenantID, retention
+func (s *platformStore) ScheduleTenantDeletion(_ context.Context, actor domain.Actor, tenantID string, retention time.Duration) error {
+	s.actor, s.target, s.retention = actor, tenantID, retention
 	return s.err
 }
-func (s *platformStore) CancelTenantDeletion(_ context.Context, _ domain.Actor, tenantID string) error {
-	s.cancelled = tenantID
+func (s *platformStore) CancelTenantDeletion(_ context.Context, actor domain.Actor, tenantID string) error {
+	s.actor, s.cancelled = actor, tenantID
+	return s.err
+}
+func (s *platformStore) SetTenantLimits(_ context.Context, actor domain.Actor, tenantID string, maxActiveMembers uint32) error {
+	s.actor, s.target, s.limits = actor, tenantID, maxActiveMembers
 	return s.err
 }
 func (s *platformStore) TenantDeletion(_ context.Context, tenantID string) (domain.Deletion, error) {
@@ -60,12 +68,14 @@ func (s *platformStore) Tenant(_ context.Context, tenantID string) (domain.Tenan
 	s.read = tenantID
 	return domain.Tenant{ID: tenantID}, s.err
 }
-func (s *platformStore) CreateTenant(_ context.Context, _ domain.Actor, input domain.CreateTenant) (domain.Tenant, error) {
+func (s *platformStore) CreateTenant(_ context.Context, actor domain.Actor, input domain.CreateTenant) (domain.Tenant, error) {
 	s.creates++
+	s.actor = actor
 	s.input = input
 	return domain.Tenant{ID: "tenant"}, s.err
 }
-func (s *platformStore) SetTenantStatus(context.Context, domain.Actor, string, domain.Status) error {
+func (s *platformStore) SetTenantStatus(_ context.Context, actor domain.Actor, tenantID string, _ domain.Status) error {
+	s.actor, s.target = actor, tenantID
 	return s.err
 }
 func (s *platformStore) TenantRecord(_ context.Context, tenantID string) (domain.Record, error) {

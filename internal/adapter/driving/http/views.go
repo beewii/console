@@ -38,6 +38,13 @@ func conflictMain() templ.Component {
 	return noticeMain("notice.conflict.title", "notice.conflict.title", "notice.conflict.message")
 }
 
+func memberLimitPage() templ.Component {
+	return noticePage("notice.member_limit.title", "notice.member_limit.title", "notice.member_limit.message")
+}
+func memberLimitMain() templ.Component {
+	return noticeMain("notice.member_limit.title", "notice.member_limit.title", "notice.member_limit.message")
+}
+
 func refusedPage() templ.Component {
 	return noticePage("notice.refused.title", "notice.refused.title", "notice.refused.message")
 }

@@ -53,6 +53,8 @@ func lifecycleError(err error) error {
 		return domain.ErrLastOwner
 	case pgCode(err, "P7510"):
 		return domain.ErrConflict
+	case pgCode(err, "P7540"):
+		return domain.ErrMemberLimit
 	default:
 		return err
 	}

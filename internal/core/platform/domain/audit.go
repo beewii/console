@@ -53,7 +53,9 @@ func (f AuditFilter) Validate() error {
 // identifiers only: Actor and SubjectName are read when the journal is, so
 // they show the current address of the actor and the current name of the
 // subject, a tenant's or a custom role's name or a member's address. Either
-// is empty for a principal without an address or a subject since deleted.
+// is empty for a principal without an address or a subject since deleted. A
+// plugin that ran a tenancy command is its actor URI,
+// urn:console:actor:plugin:<name>.
 // Unattributed means the record names no actor: the configuration acted, or
 // the actor's principal is gone. SubjectGone means the subject no longer
 // exists. SubjectID stays opaque: a domain is tenantID:hostname and a role

@@ -192,6 +192,7 @@ func TestPlatformContactRefusalsExplainThemselves(t *testing.T) {
 		{platformdomain.ErrConflict, http.StatusConflict, "Another account in this workspace holds that address."},
 		{platformdomain.ErrOwnAddress, http.StatusConflict, "You cannot use your own address here."},
 		{platformdomain.ErrLastOwner, http.StatusConflict, "last active owner"},
+		{platformdomain.ErrMemberLimit, http.StatusConflict, "as many active members as its limit allows"},
 		{platformdomain.ErrRefused, http.StatusConflict, "does not allow that"},
 	} {
 		platform.actErr = test.err

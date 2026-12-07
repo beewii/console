@@ -57,6 +57,11 @@ type Options struct {
 	// tenant plugin reaches the tenant settings of those only, none without
 	// it.
 	Activations Activations
+	// Tenancy, when set, runs the tenancy commands a platform plugin
+	// declares, for the resource families Ownership says the console owns
+	// ("local"). Without it every command is FailedPrecondition.
+	Tenancy   Tenancy
+	Ownership map[string]string
 }
 
 // Plugin describes a loaded plugin.
@@ -391,7 +396,7 @@ func (m *Manager) launch(ctx context.Context, found candidate) (*entry, error) {
 		StartTimeout:     m.options.StartTimeout,
 		Logger:           pluginLogger(m.options.Logger, found.name, m.options.LogLevel),
 	})
-	host := &hostServer{plugin: found.name, settings: m.options.Settings, secrets: m.options.SecretsEnabled, activations: m.options.Activations, logger: m.options.Logger}
+	host := &hostServer{plugin: found.name, settings: m.options.Settings, secrets: m.options.SecretsEnabled, activations: m.options.Activations, tenancy: m.options.Tenancy, ownership: m.options.Ownership, logger: m.options.Logger}
 	loaded, err := handshake(ctx, client, host, m.options.StartTimeout)
 	if err != nil {
 		client.Kill()
@@ -447,6 +452,10 @@ func handshake(ctx context.Context, client *goplugin.Client, host *hostServer, t
 		return nil, fmt.Errorf("manifest: %w", err)
 	}
 	host.tenantScope = descriptor.GetScope() != pluginv1.Scope_SCOPE_PLATFORM
+	host.commands = map[string]bool{}
+	for _, command := range descriptor.GetCommands() {
+		host.commands[command] = true
+	}
 	brokerID := plugin.Broker.NextId()
 	go plugin.Broker.AcceptAndServe(brokerID, func(options []grpc.ServerOption) *grpc.Server {
 		server := grpc.NewServer(options...)

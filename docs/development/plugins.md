@@ -251,9 +251,11 @@ deleted. Keep the binary, run `console plugins uninstall <name>`, then remove
 the binary from `CONSOLE_PLUGINS_DIR` before restarting them. The command
 starts the plugin alone, with `PLUGIN_LIFECYCLE=uninstall` and its own
 variables, as the database owner (`CONSOLE_DATABASE_MIGRATION_URL`), and
-calls `OnUninstall`. Once it succeeds, it deletes the offer, the activations
+calls `OnUninstall`, where the plugin drops its [schema](#data) through its own
+`DATABASE_URL`. Once it succeeds, it deletes the offer, the activations
 and their audit, the role grants and every configuration and secret of the
-plugin; its schema and role stay. Any other start sets `PLUGIN_LIFECYCLE` empty.
+plugin. The host never drops the plugin's schema or role: the operator drops
+the role afterwards. Any other start sets `PLUGIN_LIFECYCLE` empty.
 
 ## Settings
 
@@ -293,6 +295,69 @@ instance. The calls of `TenancyCommands`, such as `CreateTenant`, answer
   without details. The tenant purge removes the settings.
 - Settings are not part of the provisioning export, so they must never hold
   personal data.
+
+## Data
+
+A plugin keeps its own data in PostgreSQL, apart from the core, and reads the
+core through views only. The operator provisions it (see
+[Deployment](../operations/deployment.md#plugin-roles)):
+
+- the login role `console_plugin_<name>`, with the plugin name as is, hyphens
+  included, so at most 48 bytes, `NOSUPERUSER NOBYPASSRLS NOCREATEDB
+  NOCREATEROLE`, and a member of exactly one group: `console_plugin` for a
+  tenant plugin, `console_plugin_platform` for a platform plugin. No plugin
+  named `platform` or `api-v<n>` gets a role, since those names are a group
+  and a schema of the core;
+- the schema `plugin_<name>`, with `-` as `_`, owned by that role;
+- its URL as `CONSOLE_PLUGIN_<NAME>__DATABASE_URL`, which the plugin receives
+  as `DATABASE_URL`. Every command refuses one that is not a `postgres://` or
+  `postgresql://` URL naming the user `console_plugin_<name>`, so no host
+  credential reaches a plugin by mistake.
+
+The plugin opens its own `*sql.DB` with a driver of its choice and migrates
+its schema with `pluginsdk.Migrator`: `Up` before `Serve`, and `DropSchema`
+in `OnUninstall`, where `PLUGIN_LIFECYCLE=uninstall` makes `Up` do nothing.
+The role reaches no core table and no definer function of the core but
+`plugin_activated_tenants`, which the tenant views call.
+
+### Views of the core
+
+Migration `000037_plugin_api_v1` serves these views in the schema
+`plugin_api_v1`. Their columns are frozen: an incompatible change (a removed,
+renamed or retyped column, or another meaning) goes to a new `plugin_api_v2`
+next to v1. No view exposes an email, display name, locale or contact.
+
+| View | Columns | Readers |
+| --- | --- | --- |
+| `tenants` | `id`, `slug`, `name`, `status` | tenant plugins |
+| `domains` | `tenant_id`, `hostname`, `status` | tenant plugins |
+| `organizations` | `tenant_id`, `id`, `slug`, `name`, `status` | tenant plugins |
+| `members` | `tenant_id`, `id`, `role` (`owner`, `member`), `status` | tenant plugins |
+| `memberships` | `tenant_id`, `organization_id`, `member_id`, `role` (`owner`, `admin`, `member`), `status` | tenant plugins |
+| `teams` | `tenant_id`, `organization_id`, `id`, `slug`, `name`, `status` | tenant plugins |
+| `team_memberships` | `tenant_id`, `organization_id`, `team_id`, `member_id`, `status` | tenant plugins |
+| `platform_tenants` | `id`, `slug`, `name`, `status` | platform plugins |
+| `platform_domains` | `tenant_id`, `hostname`, `status` | platform plugins |
+
+IDs are `uuid`, the other columns `text`. A status is `active` or
+`suspended`, or `deleted` for a tenant, organization or member pending
+deletion. A tenant view returns the rows of one tenant, the one the
+transaction selects in `app.tenant_id`, and only while that tenant has the
+plugin enabled; every statement reads the committed activation again, so a
+disable or a withdrawal empties the views at once. Without a selected tenant
+they return nothing.
+
+```go
+tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+if err != nil {
+	return err
+}
+defer tx.Rollback()
+if _, err := tx.ExecContext(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantID); err != nil {
+	return err
+}
+rows, err := tx.QueryContext(ctx, `SELECT id, role, status FROM plugin_api_v1.members`)
+```
 
 ## Pages
 
@@ -590,7 +655,9 @@ base host. The plugin receives the path with its declared prefix, such as
 
 A plugin runs under the account of the console, unsandboxed, and is trusted
 with the data of every tenant: it can read what that account can read,
-including the environment of the console process. Install only plugins you
+including the environment of the console process. Its database role keeps an
+honest plugin to its own schema and its views, but does not contain a hostile
+one, which could read the host's credentials from that environment. Install only plugins you
 would trust as code running as that account. The host authenticates the gRPC
 connection (mutual TLS) and binds each Host service call to the plugin that
 makes it, so a plugin reaches only its own settings, for any tenant ID; the

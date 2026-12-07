@@ -35,7 +35,8 @@ Roles are a deployment prerequisite, not a migration step. Migrations abort
 when a role is missing, so create all four roles and their credentials before
 running migrations, in every environment including a fresh install; give
 `console_webhook` CONNECT on the database and USAGE on public. Migrations grant
-minimum table/function privileges; they do not create credentials.
+minimum table/function privileges; they do not create credentials. Migration
+000037 also needs the two [plugin groups](#plugin-roles).
 Production configuration requires four distinct PostgreSQL usernames and
 `sslmode=verify-full` on all four URLs. Principal account resolution uses hardened,
 fixed-search-path functions that are not executable by `PUBLIC`.
@@ -44,6 +45,38 @@ fixed-search-path functions that are not executable by `PUBLIC`.
 well-known passwords published in this repository and resets them on every run.
 `make dev` applies it through Compose. Production creates the roles with real
 credentials by another means.
+
+## Plugin roles
+
+Migration `000037_plugin_api_v1` also needs two groups, without login or
+password, which grant the [read views](../development/plugins.md#data) of
+plugins: `console_plugin` for tenant plugins and `console_plugin_platform` for
+platform plugins. Create them once, before migrating:
+
+```sql
+CREATE ROLE console_plugin NOLOGIN NOSUPERUSER NOBYPASSRLS;
+CREATE ROLE console_plugin_platform NOLOGIN NOSUPERUSER NOBYPASSRLS;
+```
+
+A plugin that keeps data gets its own login role, a member of exactly one
+group, and its own schema, as a role that can create roles (the migration
+owner cannot). For the tenant plugin `my-plugin`:
+
+```sql
+CREATE ROLE "console_plugin_my-plugin" LOGIN PASSWORD '...' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+GRANT console_plugin TO "console_plugin_my-plugin";
+GRANT CONNECT ON DATABASE console TO "console_plugin_my-plugin";
+CREATE SCHEMA plugin_my_plugin AUTHORIZATION "console_plugin_my-plugin";
+```
+
+The role keeps the plugin name as is, so the name has at most 48 bytes, and
+the schema has `-` as `_`; `platform` and `api-v<n>` get no role. Pass its URL
+as `CONSOLE_PLUGIN_MY_PLUGIN__DATABASE_URL`, with `sslmode=verify-full` in
+production. Never grant a plugin role a core table, another group or a host
+role. After `console plugins uninstall`, which lets the plugin drop its
+schema, drop the role. In development, `make roles` creates the groups and a
+tenant role for every bundled plugin; `make roles PLATFORM_PLUGINS="name ..."`
+makes those platform roles (`scripts/postgres/ensure-plugin-role.dev.sql`).
 
 ## Personal data
 

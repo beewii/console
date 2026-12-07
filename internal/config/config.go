@@ -869,6 +869,22 @@ func checkPluginVariable(plugin, variable, value string) error {
 		return fmt.Errorf("plugin variable %s sets %s, which the host sets itself", key, variable)
 	case strings.ContainsRune(value, 0):
 		return fmt.Errorf("plugin variable %s must not contain NUL", key)
+	case variable == "DATABASE_URL" && value != "":
+		return checkPluginDatabaseURL(plugin, key, value)
+	}
+	return nil
+}
+
+// checkPluginDatabaseURL keeps the credentials of the host out of a plugin:
+// its database URL names its own role, console_plugin_<name>.
+func checkPluginDatabaseURL(plugin, key, value string) error {
+	role := "console_plugin_" + plugin
+	if len(role) > 63 {
+		return fmt.Errorf("plugin variable %s: the role %s is longer than the 63 bytes of a PostgreSQL name", key, role)
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || (parsed.Scheme != "postgres" && parsed.Scheme != "postgresql") || parsed.User == nil || parsed.User.Username() != role {
+		return fmt.Errorf("plugin variable %s must be a postgres:// URL with the user %s", key, role)
 	}
 	return nil
 }

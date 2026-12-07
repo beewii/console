@@ -145,6 +145,24 @@ the input blank. Secrets are sealed with
 for its loss, since rotation is not supported and a new key makes every
 stored secret unreadable.
 
+## Plugin data
+
+A plugin reads the core through the views of `plugin_api_v1` only: member,
+membership and team IDs, roles and statuses, and the slugs and names of
+tenants, organizations and teams, never an email, display name, locale,
+principal or contact. A tenant view serves one tenant at a time, and only
+while it has the plugin enabled; a platform plugin reads tenants and domains
+only. A new view or column that would expose personal data does not belong in
+`plugin_api_v1` or any later version.
+
+A plugin's own schema (`plugin_<name>`) is outside the provisioning export, the
+data subject request tooling and the tenant purge. A plugin that stores
+personal data there is a processing of its own: it documents its purpose and
+retention, answers data subject requests, and deletes a tenant's data in
+`OnTenantPurge` and the whole schema in `OnUninstall`. Give each plugin its own
+role and schema; never a host role, another plugin's role, or a grant on a
+core table.
+
 ## Provisioning export data
 
 `provision export --output <new-file>` is an explicit operator export of account

@@ -97,6 +97,17 @@ The down migration restores the column as `admin:platform` for every
 principal any source makes an administrator, NULL otherwise, and keeps every
 assignment, operators and custom roles included.
 
+## Plugin database roles
+
+Migration 000037 serves the [read views of plugins](../development/plugins.md#data)
+and aborts until the `NOLOGIN NOBYPASSRLS` non-superuser groups
+`console_plugin` and `console_plugin_platform` exist. Create them before
+applying it, as [Deployment](deployment.md#plugin-roles) shows, then provision
+each plugin that keeps data. A plugin variable `DATABASE_URL` must now name the
+plugin's own role, `console_plugin_<name>`: every command refuses any other.
+The down migration drops the views, keeps the groups, the plugin roles and
+their schemas, and stops if a plugin object depends on a view.
+
 ## Source URL requirement
 
 `CONSOLE_SOURCE_URL` is required outside development. Every command that loads

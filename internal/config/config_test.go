@@ -955,6 +955,39 @@ func TestPluginEnvGroupsVariablesByPlugin(t *testing.T) {
 	}
 }
 
+func TestPluginDatabaseURLNamesThePluginRole(t *testing.T) {
+	const sentinel = "sentinel-credential"
+	long := strings.Repeat("a", 49)
+	for _, test := range []struct {
+		plugin, value string
+		ok            bool
+	}{
+		{"example", "postgres://console_plugin_example:" + sentinel + "@db/console?sslmode=verify-full", true},
+		{"my-plugin", "postgresql://console_plugin_my-plugin:" + sentinel + "@db/console", true},
+		{"example", "", true},
+		{strings.Repeat("a", 48), "postgres://console_plugin_" + strings.Repeat("a", 48) + "@db/console", true},
+		{"example", "postgres://console_app:" + sentinel + "@db/console", false},
+		{"example", "postgres://console:" + sentinel + "@db/console", false},
+		{"example", "postgres://console_plugin_other:" + sentinel + "@db/console", false},
+		{"example", "postgres://db/console?user=console_plugin_example&password=" + sentinel, false},
+		{"example", "host=db user=console_plugin_example password=" + sentinel, false},
+		{"example", "mysql://console_plugin_example:" + sentinel + "@db/console", false},
+		{long, "postgres://console_plugin_" + long + ":" + sentinel + "@db/console", false},
+	} {
+		cfg := Config{PluginEnv: PluginVariables{test.plugin: {"DATABASE_URL": test.value}}}
+		err := checkPluginVariable(test.plugin, "DATABASE_URL", test.value)
+		if test.ok != (err == nil) {
+			t.Errorf("%s %q: error = %v", test.plugin, test.value, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), sentinel) || !strings.Contains(err.Error(), "__DATABASE_URL")) {
+			t.Errorf("error = %v, want the key without the value", err)
+		}
+		if err := cfg.Validate(); !test.ok && (err == nil || !strings.Contains(err.Error(), "__DATABASE_URL")) {
+			t.Errorf("Validate() of %s = %v", test.plugin, err)
+		}
+	}
+}
+
 func TestPluginVariablesPrintTheirKeysOnly(t *testing.T) {
 	cfg := Config{PluginEnv: PluginVariables{"example": {"TOKEN": "sentinel-credential", "API_KEY": "k"}, "other": {}}}
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {

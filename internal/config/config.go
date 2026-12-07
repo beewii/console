@@ -397,7 +397,7 @@ func (c Config) Validate() error {
 	errs = append(errs, c.pluginEnvErrors...)
 	for _, name := range slices.Sorted(maps.Keys(c.PluginEnv)) {
 		for _, variable := range slices.Sorted(maps.Keys(c.PluginEnv[name])) {
-			if err := checkPluginVariable(name, variable, c.PluginEnv[name][variable]); err != nil {
+			if err := checkPluginVariable(name, variable, c.PluginEnv[name][variable], c.Environment); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -860,7 +860,7 @@ func pluginEnv(environ []string) (PluginVariables, []error) {
 
 // checkPluginVariable refuses a variable a plugin could not receive as is.
 // The error names the key, never the value.
-func checkPluginVariable(plugin, variable, value string) error {
+func checkPluginVariable(plugin, variable, value string, environment Environment) error {
 	key := PluginEnvPrefix + strings.ToUpper(strings.ReplaceAll(plugin, "-", "_")) + "__" + variable
 	switch {
 	case !pluginEnvVariable.MatchString(variable):
@@ -869,6 +869,39 @@ func checkPluginVariable(plugin, variable, value string) error {
 		return fmt.Errorf("plugin variable %s sets %s, which the host sets itself", key, variable)
 	case strings.ContainsRune(value, 0):
 		return fmt.Errorf("plugin variable %s must not contain NUL", key)
+	case variable == "DATABASE_URL" && value != "":
+		return checkPluginDatabaseURL(plugin, key, value, environment)
+	}
+	return nil
+}
+
+// checkPluginDatabaseURL keeps the credentials of the host out of a plugin:
+// its database URL names its own role, console_plugin_<name>, and no query
+// parameter may name another, since drivers apply them after the user info.
+// libpq reads a '#' as part of the query and the last of repeated values, so
+// a fragment or a second sslmode could hide what this check reads.
+func checkPluginDatabaseURL(plugin, key, value string, environment Environment) error {
+	role := "console_plugin_" + plugin
+	if len(role) > 63 {
+		return fmt.Errorf("plugin variable %s: the role %s is longer than the 63 bytes of a PostgreSQL name", key, role)
+	}
+	parsed, err := validateDatabaseURL("plugin variable "+key, value, environment)
+	if err != nil {
+		return err
+	}
+	if parsed.User == nil || parsed.User.Username() != role {
+		return fmt.Errorf("plugin variable %s must name the user %s", key, role)
+	}
+	if strings.Contains(value, "#") {
+		return fmt.Errorf("plugin variable %s must not have a fragment", key)
+	}
+	if len(parsed.Query()["sslmode"]) > 1 {
+		return fmt.Errorf("plugin variable %s must set sslmode at most once", key)
+	}
+	for _, parameter := range []string{"user", "service", "servicefile"} {
+		if parsed.Query().Has(parameter) {
+			return fmt.Errorf("plugin variable %s must not set %s in its query", key, parameter)
+		}
 	}
 	return nil
 }

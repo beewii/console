@@ -299,6 +299,15 @@
 // otherwise: PurgeDue of a noticing LifecycleStore takes the exclusive lifecycle
 // lock, checks it, calls the notice and purges the tenant in one transaction.
 // forget_plugin, for the owner only, deletes everything the host keeps for a
-// plugin. plugin_activated_tenants serves a plugin role its activated tenants,
-// granted to none yet.
+// plugin. plugin_activated_tenants serves a plugin role its activated tenants.
+// Migration 000037 aborts unless the NOLOGIN NOBYPASSRLS groups console_plugin
+// and console_plugin_platform exist, and serves the frozen read views of
+// plugins in the schema plugin_api_v1, owned by the migration owner and
+// security barriers. Each tenant view returns the rows of the tenant the
+// transaction selects in app.tenant_id, only while it is among the activated
+// tenants of the calling login: both predicates are explicit, since the owner
+// reads every user and tenants and tenant_domains have no row security.
+// console_plugin reads the tenant views and executes plugin_activated_tenants,
+// console_plugin_platform reads platform_tenants and platform_domains; no plugin
+// role gets a core table. The rollback drops the views without CASCADE.
 package persistence

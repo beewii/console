@@ -82,8 +82,15 @@ up:
 down:
 	$(MAKE) run-with-env CMD="docker compose down"
 
+# Every plugin of PLUGINS gets a tenant plugin role and schema, but those also
+# listed in PLATFORM_PLUGINS, which get a platform one: make roles PLATFORM_PLUGINS="name ...".
+PLATFORM_PLUGINS ?=
+PLUGIN_ROLE = $(MAKE) --no-print-directory run-with-env CMD='docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U $${POSTGRES_USER} -d $${POSTGRES_DB} -v name='"$$name"' -v scope=$(1) -f /scripts/ensure-plugin-role.dev.sql'
+
 roles: .env
 	$(MAKE) run-with-env CMD='docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U $${POSTGRES_USER} -d $${POSTGRES_DB} -f /docker-entrypoint-initdb.d/010-ensure-roles.dev.sql'
+	@set -e; for name in $(filter-out $(PLATFORM_PLUGINS),$(PLUGINS)); do $(call PLUGIN_ROLE,tenant); done
+	@set -e; for name in $(PLATFORM_PLUGINS); do $(call PLUGIN_ROLE,platform); done
 
 run-with-env: .env
 	@test -n "$(strip $(CMD))" || { echo 'usage: make run-with-env CMD="command"'; exit 1; }

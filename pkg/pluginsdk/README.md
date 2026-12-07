@@ -67,7 +67,8 @@ func main() { pluginsdk.Serve(example{}) }
   `NNN_name.up.sql`/`.down.sql` files there through a `*sql.DB` it opens
   with a driver of its choice: `Up` before `Serve`, `DropSchema` in
   `OnUninstall`. On an uninstall start (`Uninstalling()`, from
-  `LifecycleEnv`), `Up` does nothing.
+  `LifecycleEnv`), `Up` does nothing. The same role reads what the host
+  shares through the views its documentation lists, never its tables.
 - A plugin prepares and cleans up its data through optional lifecycle hooks:
   `Enabler` (`OnEnable`, whose error cancels a tenant activation),
   `Disabler`, `TenantPurger` and `Uninstaller`. The host calls each under a

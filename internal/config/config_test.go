@@ -955,6 +955,49 @@ func TestPluginEnvGroupsVariablesByPlugin(t *testing.T) {
 	}
 }
 
+func TestPluginDatabaseURLNamesThePluginRole(t *testing.T) {
+	const sentinel = "sentinel-credential"
+	long := strings.Repeat("a", 49)
+	for _, test := range []struct {
+		plugin, value string
+		environment   Environment
+		ok            bool
+	}{
+		{"example", "postgres://console_plugin_example:" + sentinel + "@db/console?sslmode=verify-full", Production, true},
+		{"my-plugin", "postgresql://console_plugin_my-plugin:" + sentinel + "@db/console", Development, true},
+		{"example", "postgres://console_plugin_example:" + sentinel + "@db/console?sslmode=disable&pool_max_conns=4&password=" + sentinel, Development, true},
+		{"example", "", Production, true},
+		{strings.Repeat("a", 48), "postgres://console_plugin_" + strings.Repeat("a", 48) + "@db/console", Development, true},
+		{"example", "postgres://console_plugin_example:" + sentinel + "@db/console?sslmode=disable", Production, false},
+		{"example", "postgres://console_plugin_example:" + sentinel + "@db/console", Production, false},
+		{"example", "postgres://console_app:" + sentinel + "@db/console", Development, false},
+		{"example", "postgres://console:" + sentinel + "@db/console", Development, false},
+		{"example", "postgres://console_plugin_other:" + sentinel + "@db/console", Development, false},
+		{"example", "postgres://db/console?user=console_plugin_example&password=" + sentinel, Development, false},
+		{"example", "postgres://console_plugin_example@db/console?user=console_app&password=" + sentinel, Development, false},
+		{"example", "postgres://console_plugin_example@db/console?service=" + sentinel, Development, false},
+		{"example", "postgres://console_plugin_example@db/console?servicefile=" + sentinel, Development, false},
+		{"example", "postgres://console_plugin_example@db/console?application_name=x#&user=console_app&password=" + sentinel, Development, false},
+		{"example", "postgres://console_plugin_example:" + sentinel + "@db/console#", Development, false},
+		{"example", "postgres://console_plugin_example:" + sentinel + "@db/console?sslmode=verify-full&sslmode=disable", Production, false},
+		{"example", "host=db user=console_plugin_example password=" + sentinel, Development, false},
+		{"example", "mysql://console_plugin_example:" + sentinel + "@db/console", Development, false},
+		{long, "postgres://console_plugin_" + long + ":" + sentinel + "@db/console", Development, false},
+	} {
+		err := checkPluginVariable(test.plugin, "DATABASE_URL", test.value, test.environment)
+		if test.ok != (err == nil) {
+			t.Errorf("%s %s %q: error = %v", test.environment, test.plugin, test.value, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), sentinel) || !strings.Contains(err.Error(), "__DATABASE_URL")) {
+			t.Errorf("error = %v, want the key without the value", err)
+		}
+		cfg := Config{Environment: test.environment, PluginEnv: PluginVariables{test.plugin: {"DATABASE_URL": test.value}}}
+		if err := cfg.Validate(); !test.ok && (err == nil || !strings.Contains(err.Error(), "__DATABASE_URL")) {
+			t.Errorf("Validate() of %s = %v", test.plugin, err)
+		}
+	}
+}
+
 func TestPluginVariablesPrintTheirKeysOnly(t *testing.T) {
 	cfg := Config{PluginEnv: PluginVariables{"example": {"TOKEN": "sentinel-credential", "API_KEY": "k"}, "other": {}}}
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {

@@ -878,6 +878,8 @@ func checkPluginVariable(plugin, variable, value string, environment Environment
 // checkPluginDatabaseURL keeps the credentials of the host out of a plugin:
 // its database URL names its own role, console_plugin_<name>, and no query
 // parameter may name another, since drivers apply them after the user info.
+// libpq reads a '#' as part of the query and the last of repeated values, so
+// a fragment or a second sslmode could hide what this check reads.
 func checkPluginDatabaseURL(plugin, key, value string, environment Environment) error {
 	role := "console_plugin_" + plugin
 	if len(role) > 63 {
@@ -889,6 +891,12 @@ func checkPluginDatabaseURL(plugin, key, value string, environment Environment) 
 	}
 	if parsed.User == nil || parsed.User.Username() != role {
 		return fmt.Errorf("plugin variable %s must name the user %s", key, role)
+	}
+	if strings.Contains(value, "#") {
+		return fmt.Errorf("plugin variable %s must not have a fragment", key)
+	}
+	if len(parsed.Query()["sslmode"]) > 1 {
+		return fmt.Errorf("plugin variable %s must set sslmode at most once", key)
 	}
 	for _, parameter := range []string{"user", "service", "servicefile"} {
 		if parsed.Query().Has(parameter) {

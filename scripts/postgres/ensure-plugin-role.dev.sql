@@ -18,7 +18,6 @@ DECLARE
     login   text := 'console_plugin_' || plugin;
     target  text := 'plugin_' || replace(plugin, '-', '_');
     target_group text := CASE scope WHEN 'tenant' THEN 'console_plugin' WHEN 'platform' THEN 'console_plugin_platform' END;
-    other   text := CASE scope WHEN 'tenant' THEN 'console_plugin_platform' ELSE 'console_plugin' END;
     owner   text;
     groups  text;
 BEGIN
@@ -35,7 +34,7 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = target_group) THEN
         RAISE EXCEPTION 'run ensure-roles.dev.sql first: % is missing', target_group;
     END IF;
-    -- A rerun never keeps another grant: the role holds its group only.
+    -- A login that holds any other role is refused: revoke it first.
     SELECT string_agg(DISTINCT g.rolname, ', ') INTO groups
     FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid JOIN pg_roles r ON r.oid = m.member
     WHERE r.rolname = login AND g.rolname <> target_group;

@@ -74,7 +74,14 @@ the schema has `-` as `_`; `platform` and `api-v<n>` get no role. Pass its URL
 as `CONSOLE_PLUGIN_MY_PLUGIN__DATABASE_URL`, with `sslmode=verify-full` in
 production. Never grant a plugin role a core table, another group or a host
 role. After `console plugins uninstall`, which lets the plugin drop its
-schema, drop the role. In development, `make roles` creates the groups and a
+schema, revoke its CONNECT and drop the role:
+
+```sql
+REVOKE CONNECT ON DATABASE console FROM "console_plugin_my-plugin";
+DROP ROLE "console_plugin_my-plugin";
+```
+
+In development, `make roles` creates the groups and a
 tenant role for every bundled plugin; `make roles PLATFORM_PLUGINS="name ..."`
 makes those platform roles (`scripts/postgres/ensure-plugin-role.dev.sql`).
 

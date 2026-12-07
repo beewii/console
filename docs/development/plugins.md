@@ -343,9 +343,11 @@ IDs are `uuid`, the other columns `text`. A status is `active` or
 `suspended`, or `deleted` for a tenant, organization or member pending
 deletion. A tenant view returns the rows of one tenant, the one the
 transaction selects in `app.tenant_id`, and only while that tenant has the
-plugin enabled; every statement reads the committed activation again, so a
-disable or a withdrawal empties the views at once. Without a selected tenant
-they return nothing.
+plugin enabled. The activation is read with the snapshot of the statement:
+under read committed, the default, the next statement after a disable or a
+withdrawal returns nothing; a repeatable read or serializable transaction
+sees the change in its next transaction only. Without a selected tenant the
+views return nothing.
 
 ```go
 tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})

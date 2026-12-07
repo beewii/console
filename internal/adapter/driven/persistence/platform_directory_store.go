@@ -70,9 +70,11 @@ func (s *PlatformStore) AddressTaken(ctx context.Context, slug, hostname string)
 }
 
 // withTenantContext runs operation in a transaction scoped to one tenant, as
-// CreateTenant does for the rows it writes.
+// CreateTenant does for the rows it writes. Like withTenant, it reads committed
+// data whatever the connection default: the owner and member limit checks count
+// after their lock and must see the previous holder's commit.
 func (s *PlatformStore) withTenantContext(ctx context.Context, tenantID string, operation func(pgx.Tx) error) error {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return fmt.Errorf("begin tenant transaction: %w", err)
 	}

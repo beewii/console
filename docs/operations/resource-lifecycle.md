@@ -105,6 +105,10 @@ provisioner's database credentials and the file can make it irreversible.
    Access stops, every application receives the suspension, and the purge date is
    fixed from `CONSOLE_DELETION_RETENTION`. The journal records
    `urn:console:actor:platform` and the platform audit records the administrator.
+   A platform plugin that declares `ScheduleTenantDeletion` starts it the same way;
+   both journals then record `urn:console:actor:plugin:<name>`
+   ([Plugins](../development/plugins.md#tenancy-commands)), which the export
+   below writes as `urn:console:actor:platform`.
 2. **Export.** `console provision export --tenant <id> --output <new-file>` writes
    the frozen tenant in the `console-tenant-export-v1` format: the seven families, then
    `tenant_record`, `tenant_contact` and `tenant_event`, which the purge destroys. It
@@ -131,7 +135,10 @@ provisioner's database credentials and the file can make it irreversible.
    of the tenant, so this is the only record left, along with the file.
 
 **Cancelling.** Until the purge, the tenant's page cancels the deletion, even after an
-export was confirmed. The tenant comes back suspended whatever it was before, its
+export was confirmed, and so does a platform plugin that declares
+`CancelTenantDeletion`, under its own actor. Both go through
+`cancel_resource_deletion()`, the counterpart of `schedule_resource_deletion()`,
+which takes tenants only. The tenant comes back suspended whatever it was before, its
 confirmed digest is forgotten, and reactivating it is a separate act. A `tenant.updated`
 fact makes applications read it again.
 

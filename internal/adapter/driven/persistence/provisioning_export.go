@@ -26,10 +26,12 @@ var exportFamilies = []struct{ kind, key, representation, from string }{
 
 // offboardingFamilies are what a purge destroys beyond the resource families: they have
 // no PUT or GET representation, so they carry no ETag and only a tenant export has them.
+// The export goes to the customer, to whom a platform plugin stays invisible: its acts
+// read as the platform operator's.
 var offboardingFamilies = []struct{ kind, key, representation, from string }{
 	{"tenant_record", `jsonb_build_object('tenant_id',tenant_id)`, `jsonb_strip_nulls(jsonb_build_object('reference',reference,'legal_name',legal_name,'country',country,'registration_number',registration_number,'external_reference',external_reference))`, `tenant_profiles WHERE tenant_id=$1`},
 	{"tenant_contact", `jsonb_build_object('tenant_id',tenant_id,'member_id',user_id,'function',function)`, `jsonb_build_object('created_at',created_at)`, `tenant_contacts WHERE tenant_id=$1 ORDER BY user_id,function`},
-	{"tenant_event", `jsonb_build_object('tenant_id',tenant_id,'event_id',id)`, `jsonb_strip_nulls(jsonb_build_object('action',action,'subject_type',subject_type,'subject_id',subject_id,'actor_uri',actor_uri,'actor_member_id',actor_user_id,'request_id',request_id,'occurred_at',occurred_at))`, `tenancy_events WHERE tenant_id=$1 ORDER BY occurred_at,id`},
+	{"tenant_event", `jsonb_build_object('tenant_id',tenant_id,'event_id',id)`, `jsonb_strip_nulls(jsonb_build_object('action',action,'subject_type',subject_type,'subject_id',subject_id,'actor_uri',CASE WHEN starts_with(actor_uri,'urn:console:actor:plugin:') THEN 'urn:console:actor:platform' ELSE actor_uri END,'actor_member_id',actor_user_id,'request_id',request_id,'occurred_at',occurred_at))`, `tenancy_events WHERE tenant_id=$1 ORDER BY occurred_at,id`},
 }
 
 // exportWriter streams rows of one read-only snapshot as lines and counts them.

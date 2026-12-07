@@ -54,6 +54,8 @@ func platformContactRefusal(ctx context.Context, err error) (int, string) {
 		return http.StatusConflict, t(ctx, "platform.contacts.own_address")
 	case errors.Is(err, platformdomain.ErrLastOwner):
 		return http.StatusConflict, t(ctx, "platform.contacts.last_owner")
+	case errors.Is(err, platformdomain.ErrMemberLimit):
+		return http.StatusConflict, t(ctx, "notice.member_limit.message")
 	case errors.Is(err, platformdomain.ErrRefused):
 		return http.StatusConflict, t(ctx, "platform.contacts.refused")
 	}

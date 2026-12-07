@@ -303,7 +303,8 @@ message DeleteInstanceSecretRequest {
 message CreateTenantRequest {
   string slug = 1;
   string name = 2;
-  // A hostname of the tenant; empty for none.
+  // A hostname of the tenant; empty leaves it to the host, which may give
+  // the tenant a default one.
   string domain = 3;
   string owner_email = 4;
 }

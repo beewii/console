@@ -80,13 +80,17 @@ func (s *PlatformStore) CreateTenant(ctx context.Context, actor platformdomain.A
 		return platformdomain.Tenant{}, fmt.Errorf("begin platform tenant creation: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var actorEmail string
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(email, '') FROM principals WHERE id = $1`, actor.PrincipalID).Scan(&actorEmail); err != nil {
-		return platformdomain.Tenant{}, platformWriteError(err)
-	}
+	// An administrator who names their own address owns the tenant at once; a
+	// plugin has no principal to link.
 	var ownerPrincipalID *string
-	if actorEmail == input.OwnerEmail {
-		ownerPrincipalID = &actor.PrincipalID
+	if actor.PrincipalID != "" {
+		var actorEmail string
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(email, '') FROM principals WHERE id = $1`, actor.PrincipalID).Scan(&actorEmail); err != nil {
+			return platformdomain.Tenant{}, platformWriteError(err)
+		}
+		if actorEmail == input.OwnerEmail {
+			ownerPrincipalID = &actor.PrincipalID
+		}
 	}
 	item := platformdomain.Tenant{Slug: input.Slug, Name: input.Name, Domain: input.Domain, Status: platformdomain.StatusActive, OwnerEmailStatus: "pending", OwnerState: platformdomain.OwnerNeverSignedIn}
 	if err := tx.QueryRow(ctx, `INSERT INTO tenants (slug, name) VALUES ($1, $2) RETURNING id`, input.Slug, input.Name).Scan(&item.ID); err != nil {
@@ -147,12 +151,11 @@ func (s *PlatformStore) CreateTenant(ctx context.Context, actor platformdomain.A
 	if _, err := tx.Exec(ctx, `INSERT INTO access_email_outbox (message_type, tenant_id, user_id) VALUES ('access_email.send.v1', $1, $2)`, item.ID, userID); err != nil {
 		return platformdomain.Tenant{}, fmt.Errorf("enqueue initial access email: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO platform_events (actor_principal_id, action, subject_type, subject_id, request_id) VALUES ($1, 'tenant.created', 'tenant', $2, COALESCE(NULLIF($3, ''), replace(gen_random_uuid()::text, '-', '')))`, actor.PrincipalID, item.ID, actor.RequestID); err != nil {
+	if err := recordPlatformEvent(ctx, tx, actor, "tenant.created", platformdomain.SubjectTenant, item.ID); err != nil {
 		return platformdomain.Tenant{}, fmt.Errorf("record platform tenant creation: %w", err)
 	}
 	if input.Domain != "" {
-		if _, err := tx.Exec(ctx, `INSERT INTO platform_events (actor_principal_id, action, subject_type, subject_id, request_id)
- VALUES ($1, 'tenant_domain.created', 'tenant_domain', $2, COALESCE(NULLIF($3, ''), replace(gen_random_uuid()::text, '-', '')))`, actor.PrincipalID, item.ID+":"+input.Domain, actor.RequestID); err != nil {
+		if err := recordPlatformEvent(ctx, tx, actor, "tenant_domain.created", platformdomain.SubjectTenantDomain, item.ID+":"+input.Domain); err != nil {
 			return platformdomain.Tenant{}, fmt.Errorf("record initial domain creation: %w", err)
 		}
 	}
@@ -185,6 +188,9 @@ func (s *PlatformStore) SetTenantStatus(ctx context.Context, actor platformdomai
 		return err
 	}
 	if err := RequireLiveResource(ctx, tx, "tenant", tenantID, tenantID); err != nil {
+		if errors.Is(err, tenantdomain.ErrNotFound) {
+			return platformdomain.ErrNotFound
+		}
 		return platformdomain.ErrRefused
 	}
 	var previouslyDisabled bool
@@ -201,7 +207,7 @@ func (s *PlatformStore) SetTenantStatus(ctx context.Context, actor platformdomai
 	if tag.RowsAffected() != 1 {
 		return platformdomain.ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO platform_events (actor_principal_id, action, subject_type, subject_id, request_id) VALUES ($1, 'tenant.status_changed', 'tenant', $2, COALESCE(NULLIF($3, ''), replace(gen_random_uuid()::text, '-', '')))`, actor.PrincipalID, tenantID, actor.RequestID); err != nil {
+	if err := recordPlatformEvent(ctx, tx, actor, "tenant.status_changed", platformdomain.SubjectTenant, tenantID); err != nil {
 		return fmt.Errorf("record tenant status change: %w", err)
 	}
 	return tx.Commit(ctx)
@@ -210,11 +216,54 @@ func (s *PlatformStore) SetTenantStatus(ctx context.Context, actor platformdomai
 // ScheduleTenantDeletion takes no shared lifecycle lock first: the database function
 // takes the exclusive one, and upgrading a shared lock could deadlock.
 func (s *PlatformStore) ScheduleTenantDeletion(ctx context.Context, actor platformdomain.Actor, tenantID string, retention time.Duration) error {
-	return s.tenantDeletionAct(ctx, actor, "tenant.deletion_scheduled", tenantID, `SELECT platform_schedule_tenant_deletion($1, $2, $3)`, tenantID, actor.RequestID, int64((retention+time.Second-1)/time.Second))
+	seconds := int64((retention + time.Second - 1) / time.Second)
+	if actor.Plugin != "" {
+		return s.tenantDeletionAct(ctx, actor, "tenant.deletion_scheduled", tenantID, `SELECT plugin_schedule_tenant_deletion($1, $2, $3, $4)`, tenantID, actor.Plugin, actor.RequestID, seconds)
+	}
+	return s.tenantDeletionAct(ctx, actor, "tenant.deletion_scheduled", tenantID, `SELECT platform_schedule_tenant_deletion($1, $2, $3)`, tenantID, actor.RequestID, seconds)
 }
 
 func (s *PlatformStore) CancelTenantDeletion(ctx context.Context, actor platformdomain.Actor, tenantID string) error {
+	if actor.Plugin != "" {
+		return s.tenantDeletionAct(ctx, actor, "tenant.deletion_cancelled", tenantID, `SELECT plugin_cancel_tenant_deletion($1, $2, $3)`, tenantID, actor.Plugin, actor.RequestID)
+	}
 	return s.tenantDeletionAct(ctx, actor, "tenant.deletion_cancelled", tenantID, `SELECT platform_cancel_tenant_deletion($1, $2)`, tenantID, actor.RequestID)
+}
+
+// SetTenantLimits changes no updated_at: the limit is not part of what
+// applications receive, so the tenant's etag stays. It takes the lifecycle lock
+// exclusively, as deletion does, so it waits for every product write in flight:
+// without a limit the member limit trigger locks nothing, and a first limit
+// must not miss an account a write is creating.
+func (s *PlatformStore) SetTenantLimits(ctx context.Context, actor platformdomain.Actor, tenantID string, maxActiveMembers uint32) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return fmt.Errorf("begin tenant limits change: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(1935761755,2)`); err != nil {
+		return fmt.Errorf("lock lifecycle writes: %w", err)
+	}
+	if err := requireLivePlatformTenant(ctx, tx, tenantID); err != nil {
+		if errors.Is(err, tenantdomain.ErrNotFound) {
+			return platformdomain.ErrNotFound
+		}
+		return err
+	}
+	var current int64
+	if err := tx.QueryRow(ctx, `SELECT max_active_members FROM tenants WHERE id = $1 FOR NO KEY UPDATE`, tenantID).Scan(&current); err != nil {
+		return platformWriteError(err)
+	}
+	if current == int64(maxActiveMembers) {
+		return tx.Commit(ctx)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE tenants SET max_active_members = $2 WHERE id = $1`, tenantID, int64(maxActiveMembers)); err != nil {
+		return platformWriteError(err)
+	}
+	if err := recordPlatformTenantEvent(ctx, tx, actor, "tenant.limits_changed", tenantID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // tenantDeletionAct runs a function that reports whether it changed anything, and
@@ -361,19 +410,32 @@ func requireLivePlatformTenant(ctx context.Context, tx pgx.Tx, tenantID string) 
 	return err
 }
 
-// recordPlatformTenantEvent names the acting administrator in the platform
-// audit. Publication depends on the action, see migration 000023.
+// recordPlatformTenantEvent names the actor in the platform audit.
+// Publication depends on the action, see migration 000023.
 func recordPlatformTenantEvent(ctx context.Context, tx pgx.Tx, actor platformdomain.Actor, action, tenantID string) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO platform_events (actor_principal_id, action, subject_type, subject_id, request_id) VALUES ($1, $2, 'tenant', $3, COALESCE(NULLIF($4, ''), replace(gen_random_uuid()::text, '-', '')))`, actor.PrincipalID, action, tenantID, actor.RequestID); err != nil {
+	if err := recordPlatformEvent(ctx, tx, actor, action, platformdomain.SubjectTenant, tenantID); err != nil {
 		return fmt.Errorf("record %s: %w", action, err)
 	}
 	return nil
 }
 
+// recordPlatformEvent writes one platform audit record: the acting
+// administrator's principal, or the URI of a plugin, which has none.
+func recordPlatformEvent(ctx context.Context, tx pgx.Tx, actor platformdomain.Actor, action, subjectType, subjectID string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO platform_events (actor_principal_id, actor_uri, action, subject_type, subject_id, request_id)
+		VALUES (NULLIF($1, '')::uuid, NULLIF($2, ''), $3, $4, $5, COALESCE(NULLIF($6, ''), replace(gen_random_uuid()::text, '-', '')))`,
+		actor.PrincipalID, actor.URI(), action, subjectType, subjectID, actor.RequestID)
+	return err
+}
+
 // recordPlatformTenancyEvent enters an act of the administrator shell in the
-// tenant journal, under the fixed platform URI. The transaction must hold the
-// tenant's scope.
+// tenant journal under the fixed platform URI, or the act of a plugin under its
+// own. The transaction must hold the tenant's scope.
 func recordPlatformTenancyEvent(ctx context.Context, tx pgx.Tx, actor platformdomain.Actor, tenantID string, action tenantdomain.EventAction, subject tenantdomain.EventSubject, subjectID string) error {
+	if actor.Plugin != "" {
+		_, err := tx.Exec(ctx, `SELECT record_plugin_tenancy_event($1, $2, $3, $4, $5, $6)`, tenantID, actor.Plugin, string(action), string(subject), subjectID, actor.RequestID)
+		return err
+	}
 	_, err := tx.Exec(ctx, `SELECT record_platform_tenancy_event($1, $2, $3, $4, $5)`, tenantID, string(action), string(subject), subjectID, actor.RequestID)
 	return err
 }
@@ -405,7 +467,7 @@ func (s *PlatformStore) SetDomainStatus(ctx context.Context, actor platformdomai
 	if tag.RowsAffected() != 1 {
 		return platformdomain.ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO platform_events (actor_principal_id, action, subject_type, subject_id, request_id) VALUES ($1, 'tenant_domain.status_changed', 'tenant_domain', $2, COALESCE(NULLIF($3, ''), replace(gen_random_uuid()::text, '-', '')))`, actor.PrincipalID, tenantID+":"+hostname, actor.RequestID); err != nil {
+	if err := recordPlatformEvent(ctx, tx, actor, "tenant_domain.status_changed", platformdomain.SubjectTenantDomain, tenantID+":"+hostname); err != nil {
 		return fmt.Errorf("record domain status change: %w", err)
 	}
 	return tx.Commit(ctx)

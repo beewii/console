@@ -29,6 +29,7 @@ var auditActions = []auditAction{
 	{"tenant.status_changed", "platform.event.tenant_status_changed", "tenants"},
 	{"tenant.deletion_scheduled", "platform.event.tenant_deletion_scheduled", "tenants"},
 	{"tenant.deletion_cancelled", "platform.event.tenant_deletion_cancelled", "tenants"},
+	{"tenant.limits_changed", "platform.event.tenant_limits_changed", "tenants"},
 	{"tenant.contacts_read", "platform.event.contacts_read", "contacts"},
 	{"tenant.contact_added", "platform.event.contact_added", "contacts"},
 	{"tenant.owner_added", "platform.event.owner_added", "contacts"},

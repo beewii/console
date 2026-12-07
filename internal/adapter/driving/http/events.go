@@ -13,6 +13,11 @@ import (
 // shell; the administrator's identity stays in the platform audit.
 const platformActorURI = "urn:console:actor:platform"
 
+// pluginActorPrefix starts the URI of a platform plugin that ran a tenancy
+// command. A platform plugin stays invisible to tenants, so the record reads
+// as the platform operator's; the platform audit names the plugin.
+const pluginActorPrefix = "urn:console:actor:plugin:"
+
 // eventNames resolves the identifiers an audit record carries into the names a
 // reader recognizes. A missing name falls back to a neutral word rather than
 // an identifier.
@@ -62,7 +67,7 @@ func (n eventNames) organization(ctx context.Context, organizationID string) str
 
 func (n eventNames) actor(ctx context.Context, event tenantdomain.Event) string {
 	switch {
-	case event.ActorURI == platformActorURI:
+	case event.ActorURI == platformActorURI, strings.HasPrefix(event.ActorURI, pluginActorPrefix):
 		return t(ctx, "activity.actor_platform")
 	case event.ActorURI != "":
 		return t(ctx, "activity.actor_control_plane")
@@ -175,7 +180,11 @@ func groupByDay(ctx context.Context, events []tenantdomain.Event, names eventNam
 		if len(days) == 0 || days[len(days)-1].Label != label {
 			days = append(days, activityDay{Label: label})
 		}
-		days[len(days)-1].Items = append(days[len(days)-1].Items, activityItem{Sentence: names.sentence(ctx, event), Via: event.ActorURI, At: event.OccurredAt})
+		via := event.ActorURI
+		if strings.HasPrefix(via, pluginActorPrefix) {
+			via = platformActorURI
+		}
+		days[len(days)-1].Items = append(days[len(days)-1].Items, activityItem{Sentence: names.sentence(ctx, event), Via: via, At: event.OccurredAt})
 	}
 	return days
 }

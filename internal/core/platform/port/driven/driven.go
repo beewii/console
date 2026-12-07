@@ -22,6 +22,11 @@ type Store interface {
 	// its audit records in one transaction. Without a scheduled deletion it changes
 	// nothing.
 	CancelTenantDeletion(ctx context.Context, actor domain.Actor, tenantID string) error
+	// SetTenantLimits stores a tenant's active member limit, 0 for none, and
+	// records tenant.limits_changed in the platform journal in one transaction
+	// when it changes. It returns domain.ErrNotFound for an unknown tenant and
+	// domain.ErrRefused for one pending deletion.
+	SetTenantLimits(ctx context.Context, actor domain.Actor, tenantID string, maxActiveMembers uint32) error
 	// TenantDeletion reads a tenant's scheduled deletion, or returns domain.ErrNotFound.
 	TenantDeletion(ctx context.Context, tenantID string) (domain.Deletion, error)
 	// TenantRecord reads one tenant's record, or returns domain.ErrNotFound.

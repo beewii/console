@@ -58,6 +58,17 @@
 // that; ErrRefused means the tenant's current state does not allow the act.
 // The provisioning lifecycle owns deletion and export acknowledgement; platform
 // status changes never reactivate a resource pending deletion.
+// A platform plugin acts through PluginCreateTenant, PluginSetTenantStatus,
+// PluginScheduleTenantDeletion, PluginCancelTenantDeletion and
+// PluginSetTenantLimits, which AuthorizePlugin guards: an Actor with a plugin
+// name and no principal, recorded as urn:console:actor:plugin:<name> in both
+// journals. It holds no permission, so every administrator method refuses it,
+// and the plugin methods share the administrator's checks and store calls.
+// The host checks the declaration and the local ownership before. A plugin
+// tenant's owner is never linked to a principal and has no other contact.
+// PluginSetTenantLimits sets the tenant's active member limit, 0 for none,
+// which reaches no application; a limit below the current count blocks growth
+// only.
 // Team and TeamEvents read the platform staff and their access journal under
 // team.read. AddMember, ChangeMemberRole and RevokeMember act on a member's console
 // grant under team.manage, and only for a role driven.Roles reports assignable: a

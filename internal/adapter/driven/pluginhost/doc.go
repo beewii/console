@@ -18,14 +18,14 @@
 // The manifest of the descriptor is validated before the Host service starts
 // for the plugin: an unspecified scope is TENANT, every enum must hold a
 // defined value, a TENANT plugin declares no base-host route and no command,
-// a PLATFORM plugin no tenant-host route, and prefixes, permissions, navigation, slots, event types, origins and
-// commands follow their grammar. A permission key starts with the plugin
+// a PLATFORM plugin no tenant-host route, and prefixes, permissions, navigation, slots, event types and origins
+// follow their grammar, and commands are among the pluginsdk.Command* names, each once. A permission key starts with the plugin
 // name and a dot, a default role is one of the pluginsdk.Role* names, the
 // base host serves anonymous, principal and admin routes and a tenant host
 // anonymous, member and admin routes, and a member or admin route names a
 // declared permission while an anonymous one names none. A declaration this
-// host does not serve yet (slots, event types, commands, a data schema
-// version, extension services) is refused, so no plugin runs with part of its
+// host does not serve yet (slots, event types, a data schema version,
+// extension services) is refused, so no plugin runs with part of its
 // manifest ignored. After Initialize, a plugin that declares routes must
 // report a UI port, and Options.Grants, when set, is seeded with the default
 // roles of each permission under the start timeout before the plugin is
@@ -58,6 +58,17 @@
 // pending deletion and Internal, logged without values, otherwise. Every
 // plugin is trusted with the data of every tenant; the operator controls the
 // directory.
+//
+// The tenancy commands reach Options.Tenancy with the verified plugin name and
+// a fresh request ID, only for a platform plugin whose serving process
+// declares the command, while Options.Ownership has every resource family the
+// command writes local: CreateTenant writes tenant, tenant_domain,
+// organization, member and organization_membership, the others tenant. An
+// undeclared command or a tenant plugin is PermissionDenied, a process without
+// Tenancy (only the server sets it) or a family not owned locally
+// FailedPrecondition, all before Tenancy is called. Failures map to
+// InvalidArgument, NotFound, AlreadyExists for a taken slug or domain,
+// FailedPrecondition for a state that refuses the act, and Internal.
 //
 // Every directory relied on and every plugin must be owned by root or by the
 // account running the host. The plugins directory itself must not be

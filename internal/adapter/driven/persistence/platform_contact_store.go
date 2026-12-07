@@ -80,12 +80,14 @@ func platformContactError(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, platformdomain.ErrNotFound), errors.Is(err, platformdomain.ErrRefused), errors.Is(err, platformdomain.ErrConflict), errors.Is(err, platformdomain.ErrOwnAddress), errors.Is(err, platformdomain.ErrLastOwner):
+	case errors.Is(err, platformdomain.ErrNotFound), errors.Is(err, platformdomain.ErrRefused), errors.Is(err, platformdomain.ErrConflict), errors.Is(err, platformdomain.ErrOwnAddress), errors.Is(err, platformdomain.ErrLastOwner), errors.Is(err, platformdomain.ErrMemberLimit):
 		return err
 	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, tenantdomain.ErrNotFound):
 		return platformdomain.ErrNotFound
 	case errors.Is(err, tenantdomain.ErrLastOwner):
 		return platformdomain.ErrLastOwner
+	case errors.Is(err, tenantdomain.ErrMemberLimit):
+		return platformdomain.ErrMemberLimit
 	case errors.Is(err, tenantdomain.ErrDeleted), errors.Is(err, errDeliveryUnderWay):
 		return platformdomain.ErrRefused
 	case isUnique(err):

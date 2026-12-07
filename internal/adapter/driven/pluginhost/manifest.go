@@ -20,8 +20,6 @@ var (
 	dottedName = regexp.MustCompile(`^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$`)
 	// An event type follows the application facts: <resource>.<action>.v<n>.
 	eventType = regexp.MustCompile(`^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.v[1-9][0-9]*$`)
-	// A Host command is the name of a Host RPC, such as CreateTenant.
-	commandName = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
 	// A language tag, such as en, pt-BR or x-demo.
 	languageTag = regexp.MustCompile(`^(?:[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*|[Xx](?:-[A-Za-z0-9]{1,8})+)$`)
 	// A lower-case DNS host name, such as pay.example.com.
@@ -30,6 +28,14 @@ var (
 	// an IPv4 address, such as 127.1 or 0x7f.1.
 	numericLabel = regexp.MustCompile(`(?:^|\.)(?:[0-9]+|0x[0-9a-f]*)$`)
 )
+
+// hostCommands are the Host commands a platform plugin may declare: the
+// tenancy commands.
+var hostCommands = map[string]bool{
+	pluginsdk.CommandCreateTenant: true, pluginsdk.CommandSetTenantStatus: true,
+	pluginsdk.CommandScheduleTenantDeletion: true, pluginsdk.CommandCancelTenantDeletion: true,
+	pluginsdk.CommandSetTenantLimits: true,
+}
 
 // grantableRoles are the roles a permission can be granted to by default.
 var grantableRoles = map[string]bool{
@@ -160,17 +166,22 @@ func validateManifest(descriptor *pluginv1.Descriptor) error {
 	if tenant && len(descriptor.GetCommands()) > 0 {
 		return errors.New("commands: a tenant plugin calls no Host command")
 	}
+	commands := map[string]bool{}
 	for i, command := range descriptor.GetCommands() {
-		if !commandName.MatchString(command) {
-			return fmt.Errorf("commands[%d]: %q is not a Host command name", i, command)
+		if !hostCommands[command] {
+			return fmt.Errorf("commands[%d]: %q is not a Host command", i, command)
 		}
+		if commands[command] {
+			return fmt.Errorf("commands[%d]: %q is declared twice", i, command)
+		}
+		commands[command] = true
 	}
 	return nil
 }
 
 // refuseUnserved refuses a declaration this host does not serve yet, so no
 // plugin runs with part of its manifest silently ignored: slots, event
-// types, commands, a data schema and extension services.
+// types, a data schema and extension services.
 func refuseUnserved(descriptor *pluginv1.Descriptor) error {
 	for _, section := range []struct {
 		field    string
@@ -178,7 +189,6 @@ func refuseUnserved(descriptor *pluginv1.Descriptor) error {
 	}{
 		{"slots", len(descriptor.GetSlots()) > 0},
 		{"event_types", len(descriptor.GetEventTypes()) > 0},
-		{"commands", len(descriptor.GetCommands()) > 0},
 		{"data_schema_version", descriptor.GetDataSchemaVersion() != 0},
 		{"extension_services", len(descriptor.GetExtensionServices()) > 0},
 	} {

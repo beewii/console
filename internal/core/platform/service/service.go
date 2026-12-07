@@ -58,6 +58,10 @@ func (s *Service) CreateTenant(ctx context.Context, actor domain.Actor, input do
 	if err := domain.Authorize(actor, domain.PermissionTenantsCreate); err != nil {
 		return domain.Tenant{}, err
 	}
+	return s.createTenant(ctx, actor, input)
+}
+
+func (s *Service) createTenant(ctx context.Context, actor domain.Actor, input domain.CreateTenant) (domain.Tenant, error) {
 	input, err := domain.NormalizeCreate(input)
 	if err != nil {
 		return domain.Tenant{}, err
@@ -89,6 +93,10 @@ func (s *Service) SetTenantStatus(ctx context.Context, actor domain.Actor, tenan
 	if err := domain.Authorize(actor, domain.PermissionTenantsSuspend); err != nil {
 		return err
 	}
+	return s.setTenantStatus(ctx, actor, tenantID, status)
+}
+
+func (s *Service) setTenantStatus(ctx context.Context, actor domain.Actor, tenantID string, status domain.Status) error {
 	var err error
 	if tenantID, err = domain.NormalizeID(tenantID); err != nil {
 		return err
@@ -112,6 +120,10 @@ func (s *Service) ScheduleTenantDeletion(ctx context.Context, actor domain.Actor
 	if err := domain.Authorize(actor, domain.PermissionTenantsDelete); err != nil {
 		return err
 	}
+	return s.scheduleTenantDeletion(ctx, actor, tenantID, retention)
+}
+
+func (s *Service) scheduleTenantDeletion(ctx context.Context, actor domain.Actor, tenantID string, retention time.Duration) error {
 	tenantID, err := domain.NormalizeID(tenantID)
 	if err != nil {
 		return err
@@ -131,6 +143,10 @@ func (s *Service) CancelTenantDeletion(ctx context.Context, actor domain.Actor, 
 	if err := domain.Authorize(actor, domain.PermissionTenantsDelete); err != nil {
 		return err
 	}
+	return s.cancelTenantDeletion(ctx, actor, tenantID)
+}
+
+func (s *Service) cancelTenantDeletion(ctx context.Context, actor domain.Actor, tenantID string) error {
 	tenantID, err := domain.NormalizeID(tenantID)
 	if err != nil {
 		return err

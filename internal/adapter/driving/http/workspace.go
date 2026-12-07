@@ -147,6 +147,8 @@ func (h *handler) finishContactChange(w http.ResponseWriter, r *http.Request, er
 		status, message = http.StatusBadRequest, contactFieldMessage(ctx, validation.Field)
 	case errors.Is(err, tenantdomain.ErrConflict):
 		status, message = http.StatusConflict, t(ctx, "contact.address_taken")
+	case errors.Is(err, tenantdomain.ErrMemberLimit):
+		status, message = http.StatusConflict, t(ctx, "notice.member_limit.message")
 	}
 	if message == "" {
 		h.tenancyFailure(w, r, "change tenant contact", err)
@@ -545,6 +547,8 @@ func writeOutcome(ctx context.Context, err error) string {
 		return t(ctx, "bulk.done")
 	case errors.Is(err, tenantdomain.ErrLastOwner):
 		return t(ctx, "bulk.outcome.last_owner")
+	case errors.Is(err, tenantdomain.ErrMemberLimit):
+		return t(ctx, "notice.member_limit.message")
 	case errors.Is(err, tenantdomain.ErrNotFound):
 		return t(ctx, "bulk.outcome.not_found")
 	case errors.Is(err, tenantdomain.ErrForbidden):

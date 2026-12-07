@@ -124,7 +124,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 	if cfg.PluginsDir != "" {
 		grants := persistence.NewPluginRoleGrants(publicPool)
 		pluginGrants = grants
-		plugins, activation, err := startPlugins(ctx, cfg, logger, publicPool, grants)
+		plugins, activation, err := startPlugins(ctx, cfg, logger, publicPool, grants, platform)
 		if err != nil {
 			return err
 		}

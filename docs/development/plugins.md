@@ -82,9 +82,10 @@ validates and records it (`Plugin.Manifest` of `pluginhost`) and serves the
 signed-in routes on the [pages](#pages) of their access level, behind their
 [permissions](#permissions), the [navigation](#navigation) entries in the
 console shells, the [redirect origins](#redirects-to-a-provider), and the
-anonymous routes as [public routes](#public-routes). It refuses any slot,
-event type, command, data schema version or extension service until it
-serves it: no plugin runs with part of its manifest ignored.
+anonymous routes as [public routes](#public-routes), and runs the declared
+[tenancy commands](#tenancy-commands). It refuses any slot, event type, data
+schema version or extension service until it serves it: no plugin runs with
+part of its manifest ignored.
 
 | Field | Meaning and rule |
 | --- | --- |
@@ -95,7 +96,7 @@ serves it: no plugin runs with part of its manifest ignored.
 | `Slots` | `Name`, a dotted lower-case host slot unique in the plugin, such as `tenant.home`. |
 | `EventTypes` | Application events, `<resource>.<action>.v<n>` with `n` from 1, such as `member.updated.v1`. |
 | `RedirectOrigins` | Bare https origins, such as `https://pay.example.com` or `https://pay.example.com:8443`: a lower-case host name (an IP address matches no CSP source), no wildcard, user, path, trailing slash, query or fragment. The plugin may redirect to them (see [redirects](#redirects-to-a-provider)). |
-| `Commands` | Host command names, such as `CreateTenant`. Only a platform plugin declares any. |
+| `Commands` | Host commands the plugin calls, each once, among the `pluginsdk.Command*` constants: `CreateTenant`, `SetTenantStatus`, `ScheduleTenantDeletion`, `CancelTenantDeletion` and `SetTenantLimits`. Only a platform plugin declares any; another name is refused. |
 | `DataSchemaVersion` | The version of the plugin's own database schema; 0 means none. |
 | `ExtensionServices` | Full names of the product gRPC services the plugin serves next to `Plugin`, such as `acme.billing.v1.Invoices`. |
 
@@ -271,8 +272,7 @@ the key as additional data, so it never opens as a tenant secret. A host
 older than these calls answers them `Unimplemented`.
 
 This host serves the configuration and secret calls, per tenant and per
-instance. The calls of `TenancyCommands`, such as `CreateTenant`, answer
-`Unimplemented`.
+instance, and the [tenancy commands](#tenancy-commands).
 
 - Tenant IDs are lowercase UUIDs; secret keys match `^[a-z][a-z0-9_.-]{0,62}$`.
 - Configuration JSON and secret values are limited to 64 KiB; a configuration
@@ -295,6 +295,54 @@ instance. The calls of `TenancyCommands`, such as `CreateTenant`, answer
   without details. The tenant purge removes the settings.
 - Settings are not part of the provisioning export, so they must never hold
   personal data.
+
+## Tenancy commands
+
+A platform plugin administers tenants through `pluginsdk.TenancyCommands`,
+which the `HostClient` implements, for instance to open the tenant of a
+customer who signed up and paid. The host runs a command only when the plugin
+declares it in `Manifest.Commands`, as the process that calls declared it:
+anything else is `PermissionDenied`, a tenant plugin included. It runs them
+only while the console owns the resources locally: `CreateTenant` needs
+`tenant`, `tenant_domain`, `organization`, `member` and
+`organization_membership` owned locally, the four others `tenant`
+(`CONSOLE_DEPLOYMENT_MODE` and `CONSOLE_RESOURCE_OWNERSHIP`, see
+[configuration](../operations/configuration.md));
+otherwise `FailedPrecondition`. Only the server runs commands: a plugin the
+purge worker, `console plugins offer` or `console plugins uninstall` started
+gets `FailedPrecondition`.
+
+| Command | Effect |
+| --- | --- |
+| `CreateTenant` | Opens a tenant as an administrator does: the slug, the name and the owner address are checked the same way, the owner account receives the access email, and the tenant gets its Home organization with the owner in it. An empty `Domain` gives the tenant `<slug>.<shared application host>`, like a tenant the platform pages create. The owner is never linked to a principal and the tenant has no other contact. A taken slug or domain is `AlreadyExists`. Returns the tenant ID. |
+| `SetTenantStatus` | `active` or `suspended`. A tenant pending deletion is `FailedPrecondition`. |
+| `ScheduleTenantDeletion` | Starts the offboarding with `CONSOLE_DELETION_RETENTION`: access stops at once and the purge waits for the export the operator confirms, as for an administrator ([resource lifecycle](../operations/resource-lifecycle.md#offboarding-a-local-tenant)). A plugin confirms no export. Repeating it changes nothing. |
+| `CancelTenantDeletion` | Takes the deletion back until the purge. The tenant stays suspended. Without a deletion it changes nothing. |
+| `SetTenantLimits` | Sets how many active members the tenant may have, 0 for no limit. |
+
+Every change goes to applications through the change feed, as an
+administrator's does, never from the plugin. The host records each one under
+the actor `urn:console:actor:plugin:<name>`: in the platform journal, which the
+platform audit shows with that URI, and in the tenant journal for the facts it
+writes there. What the tenant sees, its activity pages and its end-of-contract
+export, reads those facts as the platform operator's and never names the
+plugin. One request ID connects the records of one call. An unknown
+tenant is `NotFound`, except for `CancelTenantDeletion`, which then changes
+nothing; an invalid argument is `InvalidArgument`, and any other failure
+`Internal` without details.
+
+**Member limit.** An account counts while it is neither suspended nor
+deleted, an owner and a person who never signed in included. Beyond the
+limit, the console refuses to create or reactivate an account, whatever the
+path: the console pages and their contacts (`notice.member_limit`), the
+platform pages and the provisioning API (`409 member_limit`). A change to an
+account that already counts goes through. The database enforces
+it, so it holds whether the plugin runs or not, and across replicas: two
+writers never both take the last seat. A limit below the current count
+suspends nobody and blocks growth only. A limit change waits for the
+member writes in flight, as a deletion does. The limit is the console's own
+business: `tenant.limits_changed` enters the platform journal only, so it
+reaches no application, no change feed and no view of `plugin_api_v1`.
 
 ## Data
 
@@ -547,7 +595,9 @@ keeps boosting.
 Plugins extend the console only. The console stays off every application's
 data path, and so do its plugins: the host never hands a plugin application
 data, only what the console itself holds about tenants: the IDs, the locale
-and the theme of the request it serves, and its own settings. The worker
+and the theme of the request it serves, and its own settings. A tenancy
+command changes what the console holds, which applications then receive from
+the console like any other change. The worker
 starts plugins only to notify a tenant purge, `console plugins offer` only to
 send withdrawal notices, and `console plugins uninstall` only to call
 `OnUninstall`.

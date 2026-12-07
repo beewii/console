@@ -79,7 +79,8 @@ const (
 )
 
 // NewTenant is a tenant CreateTenant opens: its owner account receives the
-// access email, and Domain is optional.
+// access email. Domain is optional; without it the host may give the tenant a
+// default hostname.
 type NewTenant struct {
 	Slug, Name, Domain, OwnerEmail string
 }

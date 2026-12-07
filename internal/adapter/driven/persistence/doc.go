@@ -94,7 +94,13 @@
 // users_member_limit trigger refuses, with SQLSTATE P7540 that lifecycleError
 // maps to ErrMemberLimit, any write that makes an account active beyond the
 // limit, on every path; under a limit it takes the tenant owners advisory lock
-// before counting. Managed ensure operations remain
+// before counting, and its transaction must read committed data, as withTenant
+// and withTenantContext ensure. A path that locks a user row and then creates
+// or reactivates another account takes lockTenantOwners first, so the trigger's
+// lock never comes after a row lock another writer waits on. Without a limit
+// the trigger locks nothing: a first limit, set while a member write is in
+// flight, does not wait for it, and that write may hold one seat beyond the
+// limit, which then blocks growth as a lowered limit does. Managed ensure operations remain
 // independent and never bootstrap implicit organization access. Rejected owner
 // transitions roll back all fields and timestamps and append no audit event.
 //

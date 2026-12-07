@@ -5,6 +5,8 @@ package persistence
 import (
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -366,6 +368,53 @@ func TestTheLastSeatGoesToOneWriter(t *testing.T) {
 			t.Fatalf("round %d: %d writers won, %d active accounts: %v", round, won, active, errs)
 		}
 		// Free the seat for the next round.
+		f.exec(t, `UPDATE users SET disabled_at = now() WHERE tenant_id = $1 AND id <> $2 AND disabled_at IS NULL`, f.tenantID, f.ownerID)
+	}
+}
+
+// Platform contacts read committed data whatever the connection default: under
+// a repeatable read default, two of them would both take the last seat.
+func TestPlatformContactsRaceForTheLastSeatUnderRepeatableRead(t *testing.T) {
+	f := newMemberLimitFixture(t)
+	parsed, err := url.Parse(roleDatabaseURL(t, f.databaseURL, "console_app", "console_app"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := parsed.Query()
+	query.Set("default_transaction_isolation", "repeatable read")
+	parsed.RawQuery = strings.ReplaceAll(query.Encode(), "+", "%20")
+	pool, err := Open(t.Context(), parsed.String(), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	store := NewPlatformStore(pool)
+	for round := range 5 {
+		start := make(chan struct{})
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		for i := range errs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				errs[i] = store.AddContact(t.Context(), f.admin, f.tenantID, platformdomain.NewContact{Email: fmt.Sprintf("contact%d-%d@seats.test", round, i), DisplayName: "Contact", Functions: []string{"privacy"}})
+			}()
+		}
+		close(start)
+		wg.Wait()
+		won := 0
+		for _, err := range errs {
+			switch {
+			case err == nil:
+				won++
+			case !errors.Is(err, platformdomain.ErrMemberLimit):
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
+		if active := f.count(t, `SELECT count(*) FROM users WHERE tenant_id = $1 AND disabled_at IS NULL AND deleted_at IS NULL`, f.tenantID); won != 1 || active != 2 {
+			t.Fatalf("round %d: %d writers won, %d active accounts: %v", round, won, active, errs)
+		}
 		f.exec(t, `UPDATE users SET disabled_at = now() WHERE tenant_id = $1 AND id <> $2 AND disabled_at IS NULL`, f.tenantID, f.ownerID)
 	}
 }

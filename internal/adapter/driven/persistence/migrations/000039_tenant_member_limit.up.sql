@@ -15,7 +15,9 @@ ALTER TABLE tenants
 -- after it with a fresh snapshot. It runs after protect_deleted_resource, by
 -- name, so a write to a deleted resource still fails as such. A limit set below
 -- the current count blocks growth only. A limit lowered concurrently applies
--- from its commit on.
+-- from its commit on. Without a limit the trigger locks nothing, so a first
+-- limit does not wait for a member write in flight, which may hold one seat
+-- beyond it: locking every member write of every tenant would cost more.
 CREATE FUNCTION enforce_member_limit() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE

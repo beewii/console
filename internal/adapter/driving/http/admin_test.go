@@ -283,6 +283,19 @@ func TestConsoleExplainsTheMemberLimit(t *testing.T) {
 	}
 }
 
+// A platform plugin stays invisible to tenants: its acts read as the platform
+// operator's, never by its name.
+func TestAuditRendersAPluginAsThePlatform(t *testing.T) {
+	auth, tenancy := ownerFakes()
+	tenancy.events = []tenantdomain.Event{{ActorURI: "urn:console:actor:plugin:billing", Action: tenantdomain.EventOrganizationCreated}}
+	h := newTestHandlerWithConsole(auth, tenancy, true, false)
+	rec := request(t, h, http.MethodGet, "http://demo.localhost/admin/audit", nil, session())
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, "The platform operator") || strings.Contains(body, "billing") || strings.Contains(body, "The control plane") {
+		t.Fatalf("status=%d body=%s", rec.Code, body)
+	}
+}
+
 func TestAuditRendersUserAndProvisioningActors(t *testing.T) {
 	for _, fragment := range []bool{false, true} {
 		auth, tenancy := ownerFakes()

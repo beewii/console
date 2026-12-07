@@ -337,7 +337,9 @@ platform pages and the provisioning API (`409 member_limit`). A change to an
 account that already counts goes through. The database enforces
 it, so it holds whether the plugin runs or not, and across replicas: two
 writers never both take the last seat. A limit below the current count
-suspends nobody and blocks growth only. The limit is the console's own
+suspends nobody and blocks growth only, and so does a first limit set while
+a member write is in flight, which may let that write hold one seat beyond
+it. The limit is the console's own
 business: `tenant.limits_changed` enters the platform journal only, so it
 reaches no application, no change feed and no view of `plugin_api_v1`.
 

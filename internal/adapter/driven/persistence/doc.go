@@ -330,4 +330,18 @@
 // console_plugin reads the tenant views and executes plugin_activated_tenants,
 // console_plugin_platform reads platform_tenants and platform_domains; no plugin
 // role gets a core table. The rollback drops the views without CASCADE.
+//
+// PluginEventStore keeps the event cursor of each plugin and its latest
+// failures (migration 000040), identifiers, times and reasons only. The
+// application role reads the change feed through the SECURITY DEFINER
+// functions plugin_event_bounds and plugin_event_page, which stop at the
+// horizon and return identifiers only, never the publication tables. Acquire
+// takes a session advisory lock on a dedicated connection, so one replica
+// follows a plugin, and writes the cursor on that connection, so a lease whose
+// session is gone writes nothing; a new cursor starts at the horizon. Read
+// refreshes the horizon, then reads the floor and the page in one read-only
+// repeatable-read snapshot, and reports an expired range below the floor.
+// Advance moves the cursor forward only, and Fail records a failure, keeps the
+// 100 most recent of the plugin and advances in one transaction.
+// forget_plugin deletes both.
 package persistence

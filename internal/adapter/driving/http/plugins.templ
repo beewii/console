@@ -75,3 +75,17 @@ templ pluginToggle(plugin pluginRow) {
 		}
 	</form>
 }
+
+// pluginSlotBlocks inserts the blocks plugins rendered into slot, as they
+// answered them, under the host Content Security Policy.
+templ pluginSlotBlocks(slot string, blocks []pluginBlock) {
+	if len(blocks) > 0 {
+		<div class="mt-6 grid gap-4" data-plugin-slot={ slot }>
+			for _, block := range blocks {
+				<div data-plugin={ block.Plugin }>
+					@templ.Raw(block.HTML)
+				</div>
+			}
+		</div>
+	}
+}

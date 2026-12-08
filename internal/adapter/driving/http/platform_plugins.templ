@@ -75,6 +75,9 @@ templ platformPluginsMain(state platformPluginsState) {
 						<div class="text-sm">
 							<h3 class="font-medium">{ t(ctx, "platform.plugins.events") }</h3>
 							<p class="mt-1 font-mono text-xs text-muted-foreground">{ strings.Join(plugin.Manifest.EventTypes, ", ") }</p>
+							if state.EventsRead {
+								@pluginDelivery(state.Events[plugin.Name])
+							}
 						</div>
 					}
 					if state.Offer && plugin.Manifest.Scope == pluginsdk.ScopeTenant {
@@ -123,4 +126,33 @@ templ pluginOfferForm(state platformPluginsState, plugin PluginInfo) {
 			}
 		</div>
 	</form>
+}
+
+// pluginDelivery shows where a plugin stands in the change feed: identifiers,
+// times and the reason of each failure, never what the plugin answered.
+templ pluginDelivery(status PluginEventStatus) {
+	<div class="mt-2 grid gap-1 text-xs text-muted-foreground" data-plugin-delivery>
+		if status.Plugin == "" {
+			<p>{ t(ctx, "platform.plugins.delivery.pending") }</p>
+		} else {
+			<p>{ t(ctx, "platform.plugins.delivery.position", status.Sequence, status.Horizon) }</p>
+			if status.Attempts > 0 {
+				<p class="text-warning">{ t(ctx, "platform.plugins.delivery.retrying", status.Attempts, ago(ctx, status.NextAttemptAt)) }</p>
+			}
+			if len(status.Failures) > 0 {
+				<p class="font-medium text-foreground">{ t(ctx, "platform.plugins.delivery.failures") }</p>
+				<ul class="grid gap-1 font-mono">
+					for _, failure := range status.Failures {
+						<li>
+							if failure.Reason == "expired" {
+								{ t(ctx, "platform.plugins.delivery.expired", failure.Sequence, ago(ctx, failure.FailedAt)) }
+							} else {
+								{ t(ctx, "platform.plugins.delivery.failure", failure.Sequence, failure.EventType, t(ctx, deliveryReasonKey(failure.Reason)), failure.Attempts, ago(ctx, failure.FailedAt)) }
+							}
+						</li>
+					}
+				</ul>
+			}
+		}
+	</div>
 }

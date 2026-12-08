@@ -89,9 +89,19 @@ func TestValidateManifest(t *testing.T) {
 		"navigation bad tag":    {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/b", tenantHost, adminAccess)}, Navigation: []*pluginv1.NavigationEntry{{Label: map[string]string{"en": "B", "fr_FR": "B"}, Path: "/b"}}}, "navigation[0].label"},
 		"navigation empty text": {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/b", tenantHost, adminAccess)}, Navigation: []*pluginv1.NavigationEntry{{Label: map[string]string{"en": "B", "fr": ""}, Path: "/b"}}}, "navigation[0].label"},
 		"navigation permission": {&pluginv1.Descriptor{Routes: []*pluginv1.Route{route("/b", tenantHost, adminAccess)}, Navigation: []*pluginv1.NavigationEntry{{Label: map[string]string{"en": "B"}, Path: "/b", Permission: "missing"}}}, "navigation[0].permission"},
-		"slots":                 {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home"}, {Name: "admin.overview"}}}, ""},
+		"slots":                 {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home"}, {Name: "tenant.console.overview"}}}, ""},
+		"unknown slot":          {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "admin.overview"}}}, "slots[0].name"},
 		"malformed slot":        {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "Tenant Home"}}}, "slots[0].name"},
 		"duplicate slot":        {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home"}, {Name: "tenant.home"}}}, "slots[1].name"},
+		"platform slot":         {&pluginv1.Descriptor{Scope: platformScope, Slots: []*pluginv1.Slot{{Name: "tenant.home"}}}, "a platform plugin renders no slot"},
+		"event types":           {&pluginv1.Descriptor{EventTypes: []string{"member.updated.v1", "tenant.created.v1"}}, ""},
+		"duplicate event type":  {&pluginv1.Descriptor{EventTypes: []string{"member.updated.v1", "member.updated.v1"}}, "event_types[1]"},
+		"extension services":    {&pluginv1.Descriptor{ExtensionServices: []string{"acme.billing.v1.Invoices", "acme.v1.Echo"}}, ""},
+		"bare service name":     {&pluginv1.Descriptor{ExtensionServices: []string{"Invoices"}}, "extension_services[0]"},
+		"malformed service":     {&pluginv1.Descriptor{ExtensionServices: []string{"acme/v1.Echo"}}, "extension_services[0]"},
+		"reserved service":      {&pluginv1.Descriptor{ExtensionServices: []string{"pluginsdk.v1.Plugin"}}, "extension_services[0]"},
+		"grpc service":          {&pluginv1.Descriptor{ExtensionServices: []string{"grpc.health.v1.Health"}}, "extension_services[0]"},
+		"duplicate service":     {&pluginv1.Descriptor{ExtensionServices: []string{"acme.v1.Echo", "acme.v1.Echo"}}, "extension_services[1]"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assertValidation(t, validateManifest(named(test.descriptor)), test.want)
@@ -147,17 +157,17 @@ func TestRefuseUnserved(t *testing.T) {
 	}{
 		"nothing declared": {&pluginv1.Descriptor{}, ""},
 		"served sections": {&pluginv1.Descriptor{
-			Scope:           platformScope,
-			Routes:          []*pluginv1.Route{{Prefix: "/", Host: baseHost, Access: adminAccess, Permission: "p.manage"}, route("/me", baseHost, pluginv1.RouteAccess_ROUTE_ACCESS_PRINCIPAL)},
-			Permissions:     []*pluginv1.Permission{{Key: "p.manage"}},
-			Navigation:      []*pluginv1.NavigationEntry{{Label: map[string]string{"en": "P"}, Path: "/"}},
-			RedirectOrigins: []string{"https://pay.example.com"},
-			Commands:        []string{"CreateTenant"},
+			Scope:             platformScope,
+			Routes:            []*pluginv1.Route{{Prefix: "/", Host: baseHost, Access: adminAccess, Permission: "p.manage"}, route("/me", baseHost, pluginv1.RouteAccess_ROUTE_ACCESS_PRINCIPAL)},
+			Permissions:       []*pluginv1.Permission{{Key: "p.manage"}},
+			Navigation:        []*pluginv1.NavigationEntry{{Label: map[string]string{"en": "P"}, Path: "/"}},
+			RedirectOrigins:   []string{"https://pay.example.com"},
+			Commands:          []string{"CreateTenant"},
+			EventTypes:        []string{"member.updated.v1"},
+			ExtensionServices: []string{"acme.v1.Billing"},
 		}, ""},
-		"slots":              {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home"}}}, "slots:"},
-		"event types":        {&pluginv1.Descriptor{EventTypes: []string{"member.updated.v1"}}, "event_types:"},
-		"data schema":        {&pluginv1.Descriptor{DataSchemaVersion: 1}, "data_schema_version:"},
-		"extension services": {&pluginv1.Descriptor{ExtensionServices: []string{"acme.v1.Billing"}}, "extension_services:"},
+		"slots":       {&pluginv1.Descriptor{Slots: []*pluginv1.Slot{{Name: "tenant.home"}}}, ""},
+		"data schema": {&pluginv1.Descriptor{DataSchemaVersion: 1}, "data_schema_version:"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assertValidation(t, refuseUnserved(test.descriptor), test.want)

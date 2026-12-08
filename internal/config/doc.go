@@ -64,6 +64,10 @@
 // whitespace. PluginsStartTimeout (one second through two minutes) bounds a
 // plugin handshake; PluginsRestartCooldown (one second through one hour)
 // spaces restarts; PluginsMemLimit is empty or a GOMEMLIMIT size.
+// PluginsEventTimeout (one second through two minutes, 10s) bounds one event
+// delivery; PluginsEventMaxAttempts (1 through 100, 10) is how many times an
+// event is tried before it is recorded as failed; PluginsSlotTimeout (50ms
+// through five seconds, 500ms) bounds the slots of one page.
 // PluginEnv holds every CONSOLE_PLUGIN_<NAME>__<VAR> variable, read from the
 // process environment by Load, by plugin name (NAME in lower case with '_' as
 // '-') and then by VAR, with its value verbatim; the plugin host passes them

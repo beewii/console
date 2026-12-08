@@ -31,6 +31,43 @@ type fakePluginHost struct {
 	// origins, when set, are the redirect origins of each plugin instead of
 	// those of target.
 	origins map[string][]string
+	// slot answers RenderSlot, which checks the slot permission with grant
+	// as the host does, then records the call in slotCalls.
+	slot      func(ctx context.Context, name string, request pluginsdk.SlotRequest) (string, error)
+	slotMu    sync.Mutex
+	slotCalls []pluginsdk.SlotRequest
+	slotNames []string
+}
+
+func (f *fakePluginHost) RenderSlot(ctx context.Context, name string, request pluginsdk.SlotRequest, grant func([]pluginsdk.Permission) ([]string, error)) (string, error) {
+	index := slices.IndexFunc(f.plugins, func(plugin PluginInfo) bool { return plugin.Name == name })
+	if index < 0 {
+		return "", ErrPluginNotFound
+	}
+	manifest := f.plugins[index].Manifest
+	permissions, err := grant(manifest.Permissions)
+	if err != nil {
+		return "", err
+	}
+	declared := slices.IndexFunc(manifest.Slots, func(slot pluginsdk.Slot) bool { return slot.Name == request.Slot })
+	if declared < 0 || (manifest.Slots[declared].Permission != "" && !slices.Contains(permissions, manifest.Slots[declared].Permission)) {
+		return "", ErrPluginNotFound
+	}
+	request.Permissions = permissions
+	f.slotMu.Lock()
+	f.slotCalls = append(f.slotCalls, request)
+	f.slotNames = append(f.slotNames, name)
+	f.slotMu.Unlock()
+	if f.slot == nil {
+		return "", ErrPluginNotFound
+	}
+	return f.slot(ctx, name, request)
+}
+
+func (f *fakePluginHost) renderedSlots() ([]string, []pluginsdk.SlotRequest) {
+	f.slotMu.Lock()
+	defer f.slotMu.Unlock()
+	return slices.Clone(f.slotNames), slices.Clone(f.slotCalls)
 }
 
 func (f *fakePluginHost) List() []PluginInfo { return f.plugins }

@@ -1,6 +1,8 @@
 package httpadapter
 
 import (
+	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -235,5 +237,66 @@ func TestPlatformPluginProxyKeepsTheGlobalProtections(t *testing.T) {
 	}
 	if upstream.count() != 1 {
 		t.Fatalf("upstream requests = %d, want the page only", upstream.count())
+	}
+}
+
+type fakePluginEvents struct {
+	statuses []PluginEventStatus
+	err      error
+}
+
+func (f fakePluginEvents) EventStatus(context.Context) ([]PluginEventStatus, error) {
+	return f.statuses, f.err
+}
+
+// The platform console shows where each subscriber stands in the change
+// feed, to any viewer of the page, with identifiers, times and reasons only.
+func TestPlatformPluginsConsoleShowsEventDelivery(t *testing.T) {
+	failedAt := time.Date(2026, 12, 8, 10, 30, 0, 0, time.UTC)
+	plugins := pluginsFixture(1)
+	plugins.plugins = append(plugins.plugins, PluginInfo{Name: "notes", Version: "1.0.0", Manifest: pluginsdk.Manifest{Scope: pluginsdk.ScopeTenant, EventTypes: []string{"tenant.updated.v1"}}})
+	events := fakePluginEvents{statuses: []PluginEventStatus{{
+		Plugin: "billing", Sequence: 7, Horizon: 9, Attempts: 3, NextAttemptAt: time.Date(2026, 12, 8, 11, 0, 0, 0, time.UTC),
+		Failures: []PluginEventFailure{
+			{Sequence: 6, EventType: "member.updated.v1", Reason: "timeout", Attempts: 10, FailedAt: failedAt},
+			{Sequence: 2, Reason: "expired", FailedAt: failedAt},
+		},
+	}}}
+	auth, tenancy := ownerFakes()
+	auth.identity = platformAdmin
+	for _, offers := range []bool{true, false} {
+		options := pluginHandlerOptions(auth, tenancy, plugins, defaultGrants(), true)
+		options.PluginEvents = events
+		if !offers {
+			// The early return of a viewer who sees no offer still shows
+			// the delivery.
+			options.PluginActivation = nil
+		}
+		handler := NewHandler(options)
+		for _, fragment := range []bool{false, true} {
+			response := serve(handler, platformRequest(http.MethodGet, "/platform/plugins", nil, fragment))
+			assertDocumentShape(t, response, fragment)
+			body := response.Body.String()
+			for _, want := range []string{
+				"Delivered through change 7 of 9.",
+				"The next change failed 3 times; next attempt 8 Dec 11:00 UTC.",
+				"Change 6, member.updated.v1: timed out after 10 attempts, 8 Dec 10:30 UTC.",
+				"Changes after 2 were removed by retention before their delivery, 8 Dec 10:30 UTC.",
+				sourceMessage(t, "platform.plugins.delivery.pending"),
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("offers=%v fragment=%v: no %q in\n%s", offers, fragment, want, body)
+				}
+			}
+			if strings.Count(body, "data-plugin-delivery") != 2 {
+				t.Errorf("offers=%v fragment=%v: %d delivery blocks, want one per subscriber", offers, fragment, strings.Count(body, "data-plugin-delivery"))
+			}
+		}
+	}
+	options := pluginHandlerOptions(auth, tenancy, plugins, defaultGrants(), true)
+	options.PluginEvents = fakePluginEvents{err: errors.New("database down")}
+	response := serve(NewHandler(options), platformRequest(http.MethodGet, "/platform/plugins", nil, false))
+	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "data-plugin-delivery") {
+		t.Fatalf("unreadable delivery: status %d", response.Code)
 	}
 }

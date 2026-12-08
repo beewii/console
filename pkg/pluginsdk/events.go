@@ -33,7 +33,9 @@ type Event struct {
 // platform plugin those of every tenant. Delivery is at least once and in
 // order, under a deadline: the host retries an event the handler failed,
 // with a growing delay, and moves past it once the attempts are exhausted,
-// so a handler must be idempotent on Event.ID.
+// so a handler must be idempotent on Event.ID. No delivery is ordered with a
+// purge: an event can arrive after OnTenantPurge for its tenant, and the
+// handler must then ignore it, never recreate the data of a purged tenant.
 type EventHandler interface {
 	HandleEvent(ctx context.Context, event Event) error
 }

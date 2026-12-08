@@ -20,6 +20,9 @@ var (
 	dottedName = regexp.MustCompile(`^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$`)
 	// An event type follows the application facts: <resource>.<action>.v<n>.
 	eventType = regexp.MustCompile(`^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.v[1-9][0-9]*$`)
+	// The full name of a gRPC service: a package and a service name, such as
+	// acme.billing.v1.Invoices.
+	serviceName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$`)
 	// A language tag, such as en, pt-BR or x-demo.
 	languageTag = regexp.MustCompile(`^(?:[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*|[Xx](?:-[A-Za-z0-9]{1,8})+)$`)
 	// A lower-case DNS host name, such as pay.example.com.
@@ -36,6 +39,9 @@ var hostCommands = map[string]bool{
 	pluginsdk.CommandScheduleTenantDeletion: true, pluginsdk.CommandCancelTenantDeletion: true,
 	pluginsdk.CommandSetTenantLimits: true,
 }
+
+// hostSlots are the slots the host renders: both on tenant pages.
+var hostSlots = map[string]bool{pluginsdk.SlotTenantHome: true, pluginsdk.SlotTenantConsoleOverview: true}
 
 // grantableRoles are the roles a permission can be granted to by default.
 var grantableRoles = map[string]bool{
@@ -144,8 +150,11 @@ func validateManifest(descriptor *pluginv1.Descriptor) error {
 			return fmt.Errorf("slots[%d].permission: %q is not declared", i, slot.GetPermission())
 		}
 		field := fmt.Sprintf("slots[%d].name", i)
-		if !dottedName.MatchString(slot.GetName()) {
-			return fmt.Errorf("%s: %q is not a dotted lower-case name", field, slot.GetName())
+		if !hostSlots[slot.GetName()] {
+			return fmt.Errorf("%s: %q is not a host slot", field, slot.GetName())
+		}
+		if !tenant {
+			return fmt.Errorf("%s: a platform plugin renders no slot", field)
 		}
 		if slots[slot.GetName()] {
 			return fmt.Errorf("%s: %q is declared twice", field, slot.GetName())
@@ -153,10 +162,25 @@ func validateManifest(descriptor *pluginv1.Descriptor) error {
 		slots[slot.GetName()] = true
 	}
 
+	eventTypes := map[string]bool{}
 	for i, value := range descriptor.GetEventTypes() {
 		if !eventType.MatchString(value) {
 			return fmt.Errorf("event_types[%d]: %q is not <resource>.<action>.v<n>", i, value)
 		}
+		if eventTypes[value] {
+			return fmt.Errorf("event_types[%d]: %q is declared twice", i, value)
+		}
+		eventTypes[value] = true
+	}
+	services := map[string]bool{}
+	for i, name := range descriptor.GetExtensionServices() {
+		if !serviceName.MatchString(name) || pluginsdk.ReservedServiceName(name) {
+			return fmt.Errorf("extension_services[%d]: %q is not the full name of a service of the plugin's own package", i, name)
+		}
+		if services[name] {
+			return fmt.Errorf("extension_services[%d]: %q is declared twice", i, name)
+		}
+		services[name] = true
 	}
 	for i, origin := range descriptor.GetRedirectOrigins() {
 		if err := validateOrigin(origin); err != nil {
@@ -180,21 +204,11 @@ func validateManifest(descriptor *pluginv1.Descriptor) error {
 }
 
 // refuseUnserved refuses a declaration this host does not serve yet, so no
-// plugin runs with part of its manifest silently ignored: slots, event
-// types, a data schema and extension services.
+// plugin runs with part of its manifest silently ignored: a data schema
+// version.
 func refuseUnserved(descriptor *pluginv1.Descriptor) error {
-	for _, section := range []struct {
-		field    string
-		declared bool
-	}{
-		{"slots", len(descriptor.GetSlots()) > 0},
-		{"event_types", len(descriptor.GetEventTypes()) > 0},
-		{"data_schema_version", descriptor.GetDataSchemaVersion() != 0},
-		{"extension_services", len(descriptor.GetExtensionServices()) > 0},
-	} {
-		if section.declared {
-			return fmt.Errorf("%s: this host does not serve this declaration yet", section.field)
-		}
+	if descriptor.GetDataSchemaVersion() != 0 {
+		return errors.New("data_schema_version: this host does not serve this declaration yet")
 	}
 	return nil
 }

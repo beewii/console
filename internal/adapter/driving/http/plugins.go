@@ -66,6 +66,39 @@ type PluginInfo struct {
 type PluginHost interface {
 	List() []PluginInfo
 	UITarget(ctx context.Context, name string, scope pluginsdk.Scope) (PluginTarget, error)
+	// RenderSlot answers the HTML of request.Slot from a tenant plugin whose
+	// live process declares it, when the slot names no permission or grant,
+	// given the permissions that process declares, returns it, else an
+	// error wrapping ErrPluginNotFound. The request carries the keys grant
+	// returns; ctx bounds it.
+	RenderSlot(ctx context.Context, name string, request pluginsdk.SlotRequest, grant func(declared []pluginsdk.Permission) ([]string, error)) (string, error)
+}
+
+// PluginEvents reports where each plugin stands in the change feed.
+type PluginEvents interface {
+	EventStatus(ctx context.Context) ([]PluginEventStatus, error)
+}
+
+// PluginEventStatus is the delivery of the change feed to one plugin:
+// Sequence settled out of Horizon, a pending retry when Attempts is not 0, and
+// the latest failures, most recent first.
+type PluginEventStatus struct {
+	Plugin        string
+	Sequence      int64
+	Horizon       int64
+	Attempts      int
+	NextAttemptAt time.Time
+	Failures      []PluginEventFailure
+}
+
+// PluginEventFailure is an event, or expired history, a plugin never got,
+// with one of the reasons failed, timeout, unavailable or expired.
+type PluginEventFailure struct {
+	Sequence  int64
+	EventType string
+	Reason    string
+	Attempts  int
+	FailedAt  time.Time
 }
 
 // PluginActivation offers tenant plugins and turns them on and off for a
@@ -625,6 +658,18 @@ func routeHostKey(host pluginsdk.RouteHost) string {
 		return "platform.plugins.host_base"
 	}
 	return "platform.plugins.host_tenant"
+}
+
+// deliveryReasonKey is the message key naming why an event was not
+// delivered.
+func deliveryReasonKey(reason string) string {
+	switch reason {
+	case "timeout":
+		return "platform.plugins.delivery.reason_timeout"
+	case "unavailable":
+		return "platform.plugins.delivery.reason_unavailable"
+	}
+	return "platform.plugins.delivery.reason_failed"
 }
 
 // routeAccessKey is the message key naming a route access.

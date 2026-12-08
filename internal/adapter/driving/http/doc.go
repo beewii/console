@@ -256,7 +256,21 @@
 // /platform/plugins, behind plugins.offer, saves it: 303 with a notice, 409
 // with the current offer when the revision is stale, 422 for a listed offer
 // without an existing tenant, 404 for a plugin that is not a loaded tenant
-// plugin.
+// plugin. With Options.PluginEvents, every viewer of that page sees, under
+// each plugin that subscribes to events, its position in the change feed, the
+// retry it waits for and its latest failures, with reasons from the catalog
+// and never a plugin's message; a status that cannot be read is logged and
+// left out.
+//
+// The tenant console overview (/admin) and the home of a tenant host (/)
+// render the slots tenant.console.overview and tenant.home: every tenant
+// plugin the tenant enabled that declares the slot and whose permission the
+// visitor's roles are granted renders concurrently under
+// Options.PluginSlotTimeout, in plugin name order. The home counts the
+// organization role, and names the organization, of a visitor who belongs to
+// a single one. A failure, a timeout or an empty answer leaves the block out
+// and the page renders; the HTML is inserted as is under the host Content
+// Security Policy.
 //
 // Public plugin routes are mounted at NewHandler time from the manifests the
 // plugin host lists, after every host route and before the not-found

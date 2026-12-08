@@ -82,10 +82,11 @@ validates and records it (`Plugin.Manifest` of `pluginhost`) and serves the
 signed-in routes on the [pages](#pages) of their access level, behind their
 [permissions](#permissions), the [navigation](#navigation) entries in the
 console shells, the [redirect origins](#redirects-to-a-provider), and the
-anonymous routes as [public routes](#public-routes), and runs the declared
-[tenancy commands](#tenancy-commands). It refuses any slot, event type, data
-schema version or extension service until it serves it: no plugin runs with
-part of its manifest ignored.
+anonymous routes as [public routes](#public-routes), runs the declared
+[tenancy commands](#tenancy-commands), renders the [slots](#slots), delivers
+the [events](#events) and hands the [extension services](#extension-services)
+to the product's code. It refuses a data schema version until it serves it:
+no plugin runs with part of its manifest ignored.
 
 | Field | Meaning and rule |
 | --- | --- |
@@ -93,18 +94,18 @@ part of its manifest ignored.
 | `Routes` | `Prefix`, `Host` (`RouteHostBase` or `RouteHostTenant`, required), `Access` (`RouteAccessAnonymous`, `RouteAccessPrincipal`, `RouteAccessMember` or `RouteAccessAdmin`, required) and `Permission`. A prefix is `/` or an absolute path of lower-case letters, digits and hyphens with no empty segment and no trailing slash, such as `/privacy-policy`; a prefix appears once per host. The base host serves anonymous, principal and admin routes, a tenant host anonymous, member and admin routes. A member or admin route names a declared permission, a principal route may, an anonymous route names none. `FullDocument` marks a route whose pages are whole documents the host relays instead of framing them. A tenant plugin declares no base-host route and a platform plugin no tenant-host route, and a plugin with routes must serve a UI. |
 | `Permissions` | `Key`, the plugin name, a dot and a dotted lower-case action, unique in the plugin, such as `billing.invoices.read`, and `DefaultRoles`, among `tenant:owner`, `tenant:member`, `organization:owner`, `organization:admin`, `organization:member` and `admin:platform` (the `pluginsdk.Role*` constants). |
 | `Navigation` | `Label` by language tag, with a non-empty `en`; `Path`, a route prefix or a path below one; `Permission`, empty or a declared key. The host links an entry in the shell of the access level of its route (see [navigation](#navigation)). |
-| `Slots` | `Name`, a dotted lower-case host slot unique in the plugin, such as `tenant.home`. |
-| `EventTypes` | Application events, `<resource>.<action>.v<n>` with `n` from 1, such as `member.updated.v1`. |
+| `Slots` | `Name`, a host slot (`SlotTenantHome` or `SlotTenantConsoleOverview`) unique in the plugin, and `Permission`, empty or a declared key. Only a tenant plugin declares any. |
+| `EventTypes` | Application events, `<resource>.<action>.v<n>` with `n` from 1, such as `member.updated.v1`, each once. |
 | `RedirectOrigins` | Bare https origins, such as `https://pay.example.com` or `https://pay.example.com:8443`: a lower-case host name (an IP address matches no CSP source), no wildcard, user, path, trailing slash, query or fragment. The plugin may redirect to them (see [redirects](#redirects-to-a-provider)). |
 | `Commands` | Host commands the plugin calls, each once, among the `pluginsdk.Command*` constants: `CreateTenant`, `SetTenantStatus`, `ScheduleTenantDeletion`, `CancelTenantDeletion` and `SetTenantLimits`. Only a platform plugin declares any; another name is refused. |
 | `DataSchemaVersion` | The version of the plugin's own database schema; 0 means none. |
-| `ExtensionServices` | Full names of the product gRPC services the plugin serves next to `Plugin`, such as `acme.billing.v1.Invoices`. |
+| `ExtensionServices` | Full names of the product gRPC services the plugin serves next to `Plugin`, such as `acme.billing.v1.Invoices`: a package of at least one dotted segment and the service, each once, never a service of the shared protocol (`pluginsdk.ReservedServiceName`). |
 
 The host checks the manifest right after `Describe`, before it serves the Host
 service to the plugin, and the routes against the UI port after `Initialize`.
 An inconsistent manifest skips the plugin with the usual `plugin not loaded`
 warning naming the field, such as `manifest: routes[0].prefix: ...` or
-`manifest: permissions: this host does not serve this declaration yet`; on a
+`manifest: data_schema_version: this host does not serve this declaration yet`; on a
 restart it is `plugin not restarted`, and the manifest last accepted stays.
 The other plugins load. A plugin built against an SDK without the manifest
 declares nothing and loads as a tenant plugin that serves no page; a plugin
@@ -590,6 +591,96 @@ and a link from it back into the console sets `hx-boost="false"`, so each
 side loads with its own head. A framed page lives in the console document and
 keeps boosting.
 
+## Slots
+
+A tenant plugin adds a block to a host page through a slot it declares and
+`SlotRenderer`:
+
+| Slot | Page | Request |
+| --- | --- | --- |
+| `tenant.home` | `/` of a tenant host, for every signed-in visitor | `OrganizationSlug` and the organization role only when the visitor belongs to a single organization |
+| `tenant.console.overview` | `/admin`, the tenant console overview | no organization |
+
+On each render, the host asks every plugin the tenant enabled that declares
+the slot, when the visitor's roles are granted the slot's `Permission` (or it
+names none), with the permissions of the plugin the visitor is granted. The
+grants count against the roles the serving process declares, as on its
+pages. The plugins render concurrently, and `CONSOLE_PLUGINS_SLOT_TIMEOUT`
+(500ms by default) bounds the whole, from the activation read to the last
+answer; blocks come in plugin name order; a plugin that fails, times out or answers
+nothing leaves its block out, and the page renders anyway, as a full
+document or as the fragment of an `HX-Request`. The host inserts the HTML as
+it is, in a `div` carrying `data-plugin`, under its Content Security Policy:
+no inline script or style runs, and a plugin needs no route to render a slot.
+A platform plugin declares no slot.
+
+## Events
+
+A plugin that lists `EventTypes` and implements `EventHandler` follows the
+change feed of the console (`change_publication`), which carries
+identifiers only: the event ID, its sequence, type, tenant, resource type
+and key, its ETag and time, never a name, an email or application data.
+
+Only `console serve` delivers events, with one dispatcher per subscribed
+plugin. The worker and the plugin commands never do.
+
+- A dispatcher holds a PostgreSQL session advisory lock on its plugin for as
+  long as it follows the feed, on a dedicated connection that also writes the
+  plugin's cursor. With several replicas one delivers to each plugin, and a
+  replica that lost its session can no longer move the cursor.
+- A new subscriber starts at the current end of the feed (its horizon), not
+  at the start of history. The cursor (`plugin_event_cursors`) moves forward
+  only.
+- Delivery is at least once and in order. An event is retried until the
+  plugin accepts it, after 5s, then a doubling delay capped at 15 minutes,
+  and the next event waits. After `CONSOLE_PLUGINS_EVENT_MAX_ATTEMPTS`
+  attempts (10 by default), the host records the failure and moves on.
+  `HandleEvent` runs under `CONSOLE_PLUGINS_EVENT_TIMEOUT` (10s by default)
+  and must be idempotent on `Event.ID`.
+- A tenant plugin receives the events of the tenants that enabled it, read
+  again before each attempt: an event of a tenant that disables it in the
+  meantime is skipped. A platform plugin receives the events of every
+  tenant. The scope is checked again on the process that receives the event:
+  a replacement of another scope gets nothing until the dispatcher has read
+  its subscription again.
+- An event the plugin does not subscribe to any more (a restart with
+  another manifest) is skipped, and its pending attempts go with it: the
+  next event starts with none. A plugin that does not implement
+  `HandleEvent` accepts every event.
+- History pruned by the retention before its delivery is recorded as an
+  `expired` failure, and the cursor resumes at the oldest change kept.
+- The host keeps the 100 most recent failures of each plugin
+  (`plugin_event_failures`): the sequence, the event ID and type, the number
+  of attempts and the reason (`failed`, `timeout`, `unavailable` or
+  `expired`), never the plugin's error message. `/platform/plugins` shows,
+  for each subscriber, its position in the feed, the retry it waits for and
+  its latest failures. `forget_plugin` deletes the cursor and the failures
+  with the plugin's other data.
+- A shutdown during a delivery records nothing: the event is delivered again
+  after the restart.
+- No delivery shares a lock with a purge. An event read before a purge can
+  still reach a plugin after `OnTenantPurge` for its tenant, or after the
+  resource it names was purged, while the dispatcher works through a page it
+  holds in memory. A plugin must ignore an event of a tenant it has purged,
+  and must not recreate data of a purged tenant from an event.
+- A purge that removes the event a dispatcher waits to retry ends the retry
+  without a failure record: the next read no longer returns the event, which
+  is not delivered, and `/platform/plugins` shows the plugin caught up.
+
+## Extension services
+
+A product adds its own extension points as gRPC services of its own
+protocol, outside `plugin.proto`. A plugin lists their full names in
+`ExtensionServices` and serves them with `ServeWithServices`, on its
+connection with the host. The product's code reaches one through
+`Manager.Extension(ctx, plugin, service)` of `pluginhost`, which answers a
+`grpc.ClientConnInterface` for a running plugin that declares the service,
+and `pluginhost.ErrNotFound` otherwise. The connection carries the methods of
+that service only: any other method, including those of the shared
+protocol, fails with `PermissionDenied`. The host checks no activation for an
+extension call: the product's code decides which tenant it calls a plugin
+for, and must not hand the plugin application data.
+
 ## Control-plane invariant
 
 Plugins extend the console only. The console stays off every application's
@@ -598,7 +689,7 @@ data, only what the console itself holds about tenants: the IDs, the locale
 and the theme of the request it serves, and its own settings. A tenancy
 command changes what the console holds, which applications then receive from
 the console like any other change. The worker
-starts plugins only to notify a tenant purge, `console plugins offer` only to
+starts plugins only to notify a tenant purge, and never delivers events, `console plugins offer` only to
 send withdrawal notices, and `console plugins uninstall` only to call
 `OnUninstall`.
 

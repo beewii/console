@@ -62,6 +62,8 @@ type Options struct {
 	// ("local"). Without it every command is FailedPrecondition.
 	Tenancy   Tenancy
 	Ownership map[string]string
+	// EventTimeout bounds DeliverEvent, the wait for a restart included.
+	EventTimeout time.Duration
 }
 
 // Plugin describes a loaded plugin.
@@ -110,13 +112,25 @@ type Manager struct {
 // start timeout; mu guards the fields only briefly, so Plugins and Shutdown
 // never wait for a restart.
 type entry struct {
-	restart  sync.Mutex
-	mu       sync.Mutex
-	plugin   Plugin
-	client   *goplugin.Client
-	rpc      pluginv1.PluginClient
+	restart sync.Mutex
+	mu      sync.Mutex
+	plugin  Plugin
+	client  *goplugin.Client
+	rpc     pluginv1.PluginClient
+	// conn is the plugin connection, which also carries the extension
+	// services the process declares.
+	conn     grpc.ClientConnInterface
 	target   Target
 	launched time.Time
+}
+
+// process is a live plugin process: what it declares, its Plugin client,
+// its connection and its UI target.
+type process struct {
+	plugin Plugin
+	rpc    pluginv1.PluginClient
+	conn   grpc.ClientConnInterface
+	target Target
 }
 
 func (e *entry) rpcClient() pluginv1.PluginClient {
@@ -227,13 +241,13 @@ func (m *Manager) Plugins() []Plugin {
 // ErrNotFound, like an unknown one; the scope is checked on the process that
 // owns the target, before and after a restart.
 func (m *Manager) UITarget(ctx context.Context, name string, scope pluginsdk.Scope) (Target, error) {
-	plugin, _, target, err := m.acquire(ctx, name, func(plugin Plugin) bool { return plugin.HasUI }, func(plugin Plugin) bool {
+	live, err := m.acquire(ctx, name, func(plugin Plugin) bool { return plugin.HasUI }, func(plugin Plugin) bool {
 		return plugin.HasUI && plugin.Manifest.Scope == scope
 	})
 	if err != nil {
 		return Target{}, err
 	}
-	return liveTarget(plugin, target), nil
+	return liveTarget(live.plugin, live.target), nil
 }
 
 // acquire returns the live process of a plugin that eligible accepts, on the
@@ -243,19 +257,20 @@ func (m *Manager) UITarget(ctx context.Context, name string, scope pluginsdk.Sco
 // refuses is ErrNotFound, like an unknown one, checked on the process that
 // answers, before and after a restart; without a live process of its own, a
 // request accepts would refuse learns nothing, never ErrUnavailable.
-func (m *Manager) acquire(ctx context.Context, name string, eligible, accepts func(Plugin) bool) (Plugin, pluginv1.PluginClient, Target, error) {
+func (m *Manager) acquire(ctx context.Context, name string, eligible, accepts func(Plugin) bool) (process, error) {
 	m.mu.Lock()
 	loaded, root := m.entries[name], m.root
 	m.mu.Unlock()
 	if loaded == nil {
-		return Plugin{}, nil, Target{}, ErrNotFound
+		return process{}, ErrNotFound
 	}
 	loaded.restart.Lock()
 	defer loaded.restart.Unlock()
-	plugin, client, target := loaded.state()
-	rpc := loaded.rpcClient()
+	loaded.mu.Lock()
+	plugin, client, current := loaded.plugin, loaded.client, process{plugin: loaded.plugin, rpc: loaded.rpc, conn: loaded.conn, target: loaded.target}
+	loaded.mu.Unlock()
 	if !eligible(plugin) {
-		return Plugin{}, nil, Target{}, ErrNotFound
+		return process{}, ErrNotFound
 	}
 	unavailable := func() error {
 		if !accepts(plugin) {
@@ -266,19 +281,19 @@ func (m *Manager) acquire(ctx context.Context, name string, eligible, accepts fu
 	// A request cancelled while it waited gets no process and must not use
 	// up the cooldown.
 	if ctx.Err() != nil {
-		return Plugin{}, nil, Target{}, unavailable()
+		return process{}, unavailable()
 	}
 	// The scope of an exited process says nothing of its replacement, which
 	// a request from either mount may start: a live process, or the
 	// restarted one, decides.
 	if !client.Exited() {
 		if !accepts(plugin) {
-			return Plugin{}, nil, Target{}, ErrNotFound
+			return process{}, ErrNotFound
 		}
-		return plugin, rpc, target, nil
+		return current, nil
 	}
 	if m.isClosed() || time.Since(loaded.launched) < m.options.RestartCooldown {
-		return Plugin{}, nil, Target{}, unavailable()
+		return process{}, unavailable()
 	}
 	loaded.launched = time.Now()
 	logger := m.options.Logger
@@ -290,7 +305,7 @@ func (m *Manager) acquire(ctx context.Context, name string, eligible, accepts fu
 	}
 	if err != nil {
 		logger.WarnContext(ctx, "plugin not restarted", "plugin", name, "error", err)
-		return Plugin{}, nil, Target{}, unavailable()
+		return process{}, unavailable()
 	}
 	// The restart serves every request waiting on loaded.restart and has used
 	// up the cooldown, so the request that started it must not cancel it; the
@@ -298,7 +313,7 @@ func (m *Manager) acquire(ctx context.Context, name string, eligible, accepts fu
 	restarted, err := m.launch(context.WithoutCancel(ctx), found)
 	if err != nil {
 		logger.WarnContext(ctx, "plugin not restarted", "plugin", name, "error", err)
-		return Plugin{}, nil, Target{}, unavailable()
+		return process{}, unavailable()
 	}
 	client.Kill()
 	// Shutdown sets closed before it takes mu, so a client published here
@@ -308,18 +323,18 @@ func (m *Manager) acquire(ctx context.Context, name string, eligible, accepts fu
 	closed := m.closed
 	m.mu.Unlock()
 	if !closed {
-		loaded.plugin, loaded.client, loaded.target, loaded.rpc = restarted.plugin, restarted.client, restarted.target, restarted.rpc
+		loaded.plugin, loaded.client, loaded.target, loaded.rpc, loaded.conn = restarted.plugin, restarted.client, restarted.target, restarted.rpc, restarted.conn
 	}
 	loaded.mu.Unlock()
 	if closed {
 		restarted.client.Kill()
-		return Plugin{}, nil, Target{}, unavailable()
+		return process{}, unavailable()
 	}
 	logger.InfoContext(ctx, "plugin restarted", "plugin", name)
 	if !accepts(restarted.plugin) {
-		return Plugin{}, nil, Target{}, ErrNotFound
+		return process{}, ErrNotFound
 	}
-	return restarted.plugin, restarted.rpc, restarted.target, nil
+	return process{plugin: restarted.plugin, rpc: restarted.rpc, conn: restarted.conn, target: restarted.target}, nil
 }
 
 // liveTarget completes target with what plugin, the process serving it,
@@ -484,6 +499,7 @@ func handshake(ctx context.Context, client *goplugin.Client, host *hostServer, t
 		},
 		client: client,
 		rpc:    plugin.Plugin,
+		conn:   plugin.Conn,
 		target: Target{Port: response.GetUiPort(), Token: token},
 	}, nil
 }

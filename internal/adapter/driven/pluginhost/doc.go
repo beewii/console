@@ -23,10 +23,12 @@
 // name and a dot, a default role is one of the pluginsdk.Role* names, the
 // base host serves anonymous, principal and admin routes and a tenant host
 // anonymous, member and admin routes, and a member or admin route names a
-// declared permission while an anonymous one names none. A declaration this
-// host does not serve yet (slots, event types, a data schema version,
-// extension services) is refused, so no plugin runs with part of its
-// manifest ignored. After Initialize, a plugin that declares routes must
+// declared permission while an anonymous one names none. A slot is a host
+// slot declared once with an empty or declared permission, by a TENANT plugin
+// only; an event type is declared once; an extension service is a full gRPC
+// service name, declared once and never one of the shared protocol. A data
+// schema version, which this host does not serve yet, is refused, so no
+// plugin runs with part of its manifest ignored. After Initialize, a plugin that declares routes must
 // report a UI port, and Options.Grants, when set, is seeded with the default
 // roles of each permission under the start timeout before the plugin is
 // published, at start and on every restart; a failure skips the plugin.
@@ -101,4 +103,28 @@
 // command that sends it OnDisable or OnUninstall; Uninstall starts it with
 // PLUGIN_LIFECYCLE=uninstall, calls OnUninstall and kills it. A Manager sets
 // PLUGIN_LIFECYCLE empty.
+//
+// RenderSlot asks a live TENANT process that declares the slot for its HTML,
+// under the caller's context, once the caller's grant function, given the
+// permissions that process declares, grants the slot's permission; anything
+// else is ErrNotFound. Extension returns the connection of
+// a live process that declares the service, confined to the methods of that
+// service: any other method is PermissionDenied. DeliverEvent hands one event
+// to a live process subscribed to its type, and of the scope the caller
+// checked the event for, under Options.EventTimeout, and Unimplemented is
+// success. Each waits for a restart under its own deadline.
+//
+// A Dispatcher, which only the server runs, follows the change feed for each
+// plugin that subscribes to events, through an EventStore whose lease
+// excludes other replicas and fences the cursor writes; no delivery follows a
+// wait without a read under the lease, and a page read while the subscribed
+// types changed is read again. Delivery is at least
+// once and in order: an event is retried after a delay doubling from 5s to
+// 15m until MaxAttempts, then recorded as a failure, and the next event
+// waits meanwhile. The attempts belong to the event at the cursor's next
+// sequence, so an event the plugin dropped passes them to no other. A TENANT
+// plugin receives the events of the tenants that enable it, read again
+// before each attempt; a process of another scope than the one checked gets
+// nothing, and the subscription is read again. A cancelled context records
+// nothing, so the event is delivered again on the next run.
 package pluginhost

@@ -125,7 +125,9 @@ type Slot struct {
 }
 
 const (
-	// SlotTenantHome is the home page of an organization, for its members.
+	// SlotTenantHome is the home page of a tenant host, for every signed-in
+	// visitor. Its request names the organization, and its permissions count
+	// the organization role, of a visitor who belongs to a single one.
 	SlotTenantHome = "tenant.home"
 	// SlotTenantConsoleOverview is the overview of the tenant console, for
 	// the tenant owner.

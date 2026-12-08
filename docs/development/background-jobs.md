@@ -248,6 +248,26 @@ It never needs owner credentials when automatic migrations are disabled.
 See [managed webhooks](../reference/webhooks.md) for the wire profile,
 retry bounds, configuration, observability and coordinated key rotation.
 
+## Plugin event delivery
+
+`console serve` delivers the change feed to the plugins that subscribe to
+events, because the plugins run as children of the server and the worker
+starts none of them. This is the one goroutine of the server that does
+deferred work, and it fits the rule above because its whole state is
+durable: a cursor per plugin in `plugin_event_cursors`, advanced only once
+the plugin accepted an event or its last attempt was recorded in
+`plugin_event_failures`. A shutdown loses no event; the next server resumes
+at the cursor and delivers again the event that was in flight.
+
+One dispatcher per subscribed plugin holds a PostgreSQL session advisory lock
+on a dedicated connection and writes the cursor on it, so one replica
+delivers to each plugin and a replica that lost its session moves nothing.
+Delivery is at least once and in order: an event is retried after 5s, then a
+doubling delay capped at 15 minutes, up to
+`CONSOLE_PLUGINS_EVENT_MAX_ATTEMPTS`, and the next event waits. The server
+stops the dispatcher before the plugins and the pool. See
+[plugins](plugins.md#events).
+
 ## Authentication replay retention
 
 Both standalone and managed workers call `purge_logout_replays()` during their

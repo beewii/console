@@ -658,6 +658,14 @@ plugin. The worker and the plugin commands never do.
   with the plugin's other data.
 - A shutdown during a delivery records nothing: the event is delivered again
   after the restart.
+- No delivery shares a lock with a purge. An event read before a purge can
+  still reach a plugin after `OnTenantPurge` for its tenant, or after the
+  resource it names was purged, while the dispatcher works through a page it
+  holds in memory. A plugin must ignore an event of a tenant it has purged,
+  and must not recreate data of a purged tenant from an event.
+- A purge that removes the event a dispatcher waits to retry ends the retry
+  without a failure record: the next read no longer returns the event, which
+  is not delivered, and `/platform/plugins` shows the plugin caught up.
 
 ## Extension services
 

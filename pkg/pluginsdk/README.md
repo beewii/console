@@ -88,7 +88,8 @@ func main() { pluginsdk.Serve(example{}) }
   receives those application events: a tenant plugin those of the tenants
   that enabled it, a platform plugin those of every tenant. Delivery is at
   least once and in order, under a deadline, so `HandleEvent` must be
-  idempotent on `Event.ID`.
+  idempotent on `Event.ID`. An event can arrive after `OnTenantPurge` for
+  its tenant: the handler ignores it and never recreates purged data.
 - `Serve` points `slog.Default` at stderr in the format go-plugin forwards,
   at the level the host passes in `PLUGIN_LOG_LEVEL`.
 - `LoadCatalogs(fsys)` reads the plugin's own UI copy, one flat JSON object

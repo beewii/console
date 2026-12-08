@@ -56,6 +56,11 @@ func TestPluginEventCursorStartsAtTheHorizonAndReadsIdentifiers(t *testing.T) {
 	if full, err := lease.Read(ctx, 1, []string{"tenant.updated.v1"}, 1); err != nil || len(full.Events) != 1 || full.Through != 2 {
 		t.Fatalf("full page = %+v, %v", full, err)
 	}
+	// A limit outside what plugin_event_page serves is clamped, so a page
+	// never reads through rows it did not return.
+	if clamped, err := lease.Read(ctx, 1, []string{"tenant.updated.v1"}, 0); err != nil || len(clamped.Events) != 1 || clamped.Through != 2 {
+		t.Fatalf("page of limit 0 = %+v, %v", clamped, err)
+	}
 	if none, err := lease.Read(ctx, 1, []string{"member.updated.v1"}, 10); err != nil || len(none.Events) != 0 || none.Through != 3 {
 		t.Fatalf("other type = %+v, %v", none, err)
 	}
@@ -79,16 +84,21 @@ func TestPluginEventCursorMovesForwardOnly(t *testing.T) {
 	}
 	defer lease.Release()
 	at := time.Now().Add(time.Minute).Truncate(time.Microsecond)
-	if err := lease.Retry(ctx, 2, at); err != nil {
+	// The attempts belong to the event retried: the cursor stops just
+	// before it.
+	if err := lease.Retry(ctx, 5, 2, at); err != nil {
 		t.Fatal(err)
 	}
-	if cursor, err := lease.Cursor(ctx); err != nil || cursor.Attempts != 2 || !cursor.NextAttemptAt.Equal(at) {
+	if cursor, err := lease.Cursor(ctx); err != nil || cursor.Sequence != 4 || cursor.Attempts != 2 || !cursor.NextAttemptAt.Equal(at) {
 		t.Fatalf("retrying cursor = %+v, %v", cursor, err)
 	}
-	if err := lease.Advance(ctx, 3); err != nil {
+	if err := lease.Retry(ctx, 4, 1, at); err == nil {
+		t.Fatal("a retry moved the cursor back")
+	}
+	if err := lease.Advance(ctx, 5); err != nil {
 		t.Fatal(err)
 	}
-	if cursor, err := lease.Cursor(ctx); err != nil || cursor != (PluginEventCursor{Sequence: 3}) {
+	if cursor, err := lease.Cursor(ctx); err != nil || cursor != (PluginEventCursor{Sequence: 5}) {
 		t.Fatalf("advanced cursor = %+v, %v", cursor, err)
 	}
 	if err := lease.Advance(ctx, 1); err == nil {

@@ -67,10 +67,11 @@ type PluginHost interface {
 	List() []PluginInfo
 	UITarget(ctx context.Context, name string, scope pluginsdk.Scope) (PluginTarget, error)
 	// RenderSlot answers the HTML of request.Slot from a tenant plugin whose
-	// live process declares it, with a permission among
-	// request.Permissions when it names one, else an error wrapping
-	// ErrPluginNotFound; ctx bounds it.
-	RenderSlot(ctx context.Context, name string, request pluginsdk.SlotRequest) (string, error)
+	// live process declares it, when the slot names no permission or grant,
+	// given the permissions that process declares, returns it, else an
+	// error wrapping ErrPluginNotFound. The request carries the keys grant
+	// returns; ctx bounds it.
+	RenderSlot(ctx context.Context, name string, request pluginsdk.SlotRequest, grant func(declared []pluginsdk.Permission) ([]string, error)) (string, error)
 }
 
 // PluginEvents reports where each plugin stands in the change feed.

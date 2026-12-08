@@ -14,6 +14,9 @@ import (
 // keptEventFailures is how many failures of each plugin stay recorded.
 const keptEventFailures = 100
 
+// maxPluginEventPage is the cap plugin_event_page puts on a page.
+const maxPluginEventPage = 1000
+
 // PluginEventStore keeps the progress of each plugin through the change feed,
 // which the application role reads through plugin_event_bounds and
 // plugin_event_page only.
@@ -139,6 +142,9 @@ func (l *PluginEventLease) Cursor(ctx context.Context) (PluginEventCursor, error
 // the horizon it refreshes first, reading the bounds and the rows in one
 // snapshot.
 func (l *PluginEventLease) Read(ctx context.Context, after int64, types []string, limit int) (PluginEventPage, error) {
+	// plugin_event_page returns at most maxPluginEventPage rows: a page is
+	// full at the limit it applies.
+	limit = min(max(limit, 1), maxPluginEventPage)
 	if err := l.refreshHorizon(ctx); err != nil {
 		return PluginEventPage{}, err
 	}
@@ -177,7 +183,7 @@ func (l *PluginEventLease) Read(ctx context.Context, after int64, types []string
 	if err := rows.Err(); err != nil {
 		return PluginEventPage{}, fmt.Errorf("iterate plugin events: %w", err)
 	}
-	if limit > 0 && len(page.Events) == limit {
+	if len(page.Events) == limit {
 		page.Through = page.Events[len(page.Events)-1].Sequence
 	}
 	return page, nil
@@ -202,11 +208,17 @@ func (l *PluginEventLease) advance(ctx context.Context, db interface {
 	return nil
 }
 
-// Retry records the failed attempts of the event after the cursor and when
-// to try it again.
-func (l *PluginEventLease) Retry(ctx context.Context, attempts int, at time.Time) error {
-	if _, err := l.conn.Exec(ctx, `UPDATE plugin_event_cursors SET attempts = $2, next_attempt_at = $3, updated_at = now() WHERE plugin_name = $1`, l.plugin, attempts, at); err != nil {
+// Retry records the failed attempts of the event at sequence and when to try
+// it again, moving the cursor just before it, so the attempts belong to that
+// event alone.
+func (l *PluginEventLease) Retry(ctx context.Context, sequence int64, attempts int, at time.Time) error {
+	tag, err := l.conn.Exec(ctx, `UPDATE plugin_event_cursors SET sequence = $2, attempts = $3, next_attempt_at = $4, updated_at = now()
+ WHERE plugin_name = $1 AND sequence <= $2`, l.plugin, sequence-1, attempts, at)
+	if err != nil {
 		return fmt.Errorf("schedule plugin event retry: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("schedule plugin event retry: the cursor of %s is past %d", l.plugin, sequence)
 	}
 	return nil
 }

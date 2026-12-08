@@ -101,9 +101,11 @@ func (l *fakeLease) Advance(_ context.Context, sequence int64) error {
 	})
 }
 
-func (l *fakeLease) Retry(_ context.Context, attempts int, at time.Time) error {
+func (l *fakeLease) Retry(_ context.Context, sequence int64, attempts int, at time.Time) error {
 	return l.write(func(f *fakeFeed) {
-		f.cursors[l.plugin] = EventCursor{Sequence: f.cursors[l.plugin].Sequence, Attempts: attempts, NextAttemptAt: at}
+		if sequence-1 >= f.cursors[l.plugin].Sequence {
+			f.cursors[l.plugin] = EventCursor{Sequence: sequence - 1, Attempts: attempts, NextAttemptAt: at}
+		}
 	})
 }
 
@@ -127,6 +129,9 @@ type fakeTarget struct {
 	onDeliver func(plugin string, event pluginsdk.Event)
 	// block makes a delivery of that plugin/event ID wait for its context.
 	block string
+	// live, when set for a plugin, is the scope of the process a delivery
+	// reaches, published as the Manager does once a delivery finds it.
+	live map[string]pluginsdk.Scope
 }
 
 func newFakeTarget(plugins ...Plugin) *fakeTarget {
@@ -157,8 +162,25 @@ func (t *fakeTarget) Subscription(plugin string) (pluginsdk.Scope, []string) {
 	return t.plugins[plugin].Manifest.Scope, slices.Clone(t.plugins[plugin].Manifest.EventTypes)
 }
 
-func (t *fakeTarget) DeliverEvent(ctx context.Context, plugin string, event pluginsdk.Event) error {
+// subscribe replaces the event types of plugin, as a restart with another
+// manifest does.
+func (t *fakeTarget) subscribe(plugin string, types ...string) {
 	t.mu.Lock()
+	defer t.mu.Unlock()
+	published := t.plugins[plugin]
+	published.Manifest.EventTypes = types
+	t.plugins[plugin] = published
+}
+
+func (t *fakeTarget) DeliverEvent(ctx context.Context, plugin string, scope pluginsdk.Scope, event pluginsdk.Event) error {
+	t.mu.Lock()
+	if live, ok := t.live[plugin]; ok && live != scope {
+		published := t.plugins[plugin]
+		published.Manifest.Scope = live
+		t.plugins[plugin] = published
+		t.mu.Unlock()
+		return fmt.Errorf("plugin %s: %w", plugin, errScopeChanged)
+	}
 	t.delivered[plugin] = append(t.delivered[plugin], event)
 	var err error
 	if scripted := t.errors[event.ID]; len(scripted) > 0 {
@@ -462,5 +484,53 @@ func TestDispatcherStopsDeliveringOnceItsLeaseIsLost(t *testing.T) {
 	runDispatcher(t, target, feed, &switchableActivations{}, 10, func() bool { return len(target.deliveries("p")) >= 3 })
 	if got := target.deliveries("p"); slices.Contains(got, "b") {
 		t.Fatalf("b was delivered without a lease: %v", got)
+	}
+}
+
+// A retry belongs to its event: once the plugin no longer subscribes to it,
+// the dispatcher moves on with the feed instead of spinning on an empty page.
+func TestDispatcherDropsTheRetryOfAnEventNoLongerSubscribedTo(t *testing.T) {
+	feed := newFakeFeed(event("a", 1, tenantA))
+	target := newFakeTarget(subscriber("p", pluginsdk.ScopePlatform, "member.updated.v1"))
+	target.errors["a"] = []error{errors.New("not now")}
+	target.onDeliver = func(plugin string, _ pluginsdk.Event) { target.subscribe(plugin, "tenant.updated.v1") }
+	runDispatcher(t, target, feed, &switchableActivations{}, 10, func() bool { return feed.cursor("p") == EventCursor{Sequence: 1} })
+	if got := target.deliveries("p"); !reflect.DeepEqual(got, []string{"a"}) {
+		t.Fatalf("deliveries = %v", got)
+	}
+}
+
+// The next event the plugin subscribes to gets every attempt, not those left
+// by an event it dropped.
+func TestDispatcherStartsTheNextEventWithItsOwnAttempts(t *testing.T) {
+	other := event("b", 2, tenantA)
+	other.Type = "tenant.updated.v1"
+	feed := newFakeFeed(event("a", 1, tenantA), other)
+	target := newFakeTarget(subscriber("p", pluginsdk.ScopePlatform, "member.updated.v1"))
+	target.errors["a"] = []error{errors.New("not now"), errors.New("not now")}
+	target.errors["b"] = []error{errors.New("no"), errors.New("no"), errors.New("no")}
+	target.onDeliver = func(plugin string, delivered pluginsdk.Event) {
+		if delivered.ID == "a" && len(target.deliveries(plugin)) == 2 {
+			target.subscribe(plugin, "tenant.updated.v1")
+		}
+	}
+	runDispatcher(t, target, feed, &switchableActivations{}, 3, func() bool { return len(feed.failed("p")) == 1 })
+	failures := feed.failed("p")
+	if got := target.deliveries("p"); !reflect.DeepEqual(got, []string{"a", "a", "b", "b", "b"}) || failures[0].EventID != "b" || failures[0].Attempts != 3 || feed.cursor("p") != (EventCursor{Sequence: 2}) {
+		t.Fatalf("deliveries = %v, failures = %+v, cursor = %+v", got, failures, feed.cursor("p"))
+	}
+}
+
+// The activation is checked for the scope of the process that receives the
+// event: a platform plugin replaced by a tenant build gets only the events
+// of the tenants that enabled it.
+func TestDispatcherChecksTheScopeOfTheProcessThatReceives(t *testing.T) {
+	feed := newFakeFeed(event("a", 1, tenantA), event("b", 2, tenantB))
+	target := newFakeTarget(subscriber("p", pluginsdk.ScopePlatform, "member.updated.v1"))
+	target.live = map[string]pluginsdk.Scope{"p": pluginsdk.ScopeTenant}
+	activations := &switchableActivations{enabled: map[string]bool{tenantA: true}}
+	runDispatcher(t, target, feed, activations, 10, func() bool { return feed.cursor("p").Sequence == 2 })
+	if got := target.deliveries("p"); !reflect.DeepEqual(got, []string{"a"}) || len(feed.failed("p")) != 0 {
+		t.Fatalf("deliveries = %v, failures = %+v", got, feed.failed("p"))
 	}
 }

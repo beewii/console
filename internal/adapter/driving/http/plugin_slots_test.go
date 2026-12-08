@@ -144,3 +144,38 @@ func TestHomeRendersTheSlotOfTheVisitorsOrganization(t *testing.T) {
 		t.Fatal("a slot without its permission reached the plugin")
 	}
 }
+
+// blockingActivation answers a read bounded by a deadline, the slots' one,
+// only once its context ends; the shell reads as usual.
+type blockingActivation struct {
+	*fakePluginActivation
+}
+
+func (a blockingActivation) Enabled(ctx context.Context, tenantID string) ([]string, error) {
+	if _, bounded := ctx.Deadline(); !bounded {
+		return a.fakePluginActivation.Enabled(ctx, tenantID)
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// The slot timeout bounds the eligibility reads too: a stuck activation read
+// leaves the slots empty and the page renders.
+func TestPluginSlotTimeoutBoundsTheActivationRead(t *testing.T) {
+	auth, tenancy := ownerFakes()
+	plugins := slotPlugins()
+	plugins.slot = func(context.Context, string, pluginsdk.SlotRequest) (string, error) { return "<p>rendered</p>", nil }
+	activation := newFakeActivation()
+	activation.set(httpTenantID, "alpha", "beta")
+	options := pluginHandlerOptions(auth, tenancy, plugins, defaultGrants(), true)
+	options.PluginActivation = blockingActivation{activation}
+	options.PluginSlotTimeout = 100 * time.Millisecond
+	started := time.Now()
+	response := serve(NewHandler(options), pluginRequest(http.MethodGet, "/admin", nil, false))
+	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "data-plugin-slot") || time.Since(started) > 2*time.Second {
+		t.Fatalf("status %d after %s", response.Code, time.Since(started))
+	}
+	if names, _ := plugins.renderedSlots(); len(names) != 0 {
+		t.Fatalf("slots asked of %v without an activation read", names)
+	}
+}

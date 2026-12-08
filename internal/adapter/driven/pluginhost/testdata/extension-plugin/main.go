@@ -2,9 +2,11 @@
 // subscribes to member.updated.v1, renders both host slots and serves the
 // extension service acme.echo.v1.Echo. It appends one line per event to the
 // file RECORD names: the event ID, sequence, type and tenant. An event whose
-// ID is in FAIL fails, a slot named in SLOW outlives any deadline, and when
-// the file DROP names exists at start the plugin declares and serves neither
-// the events nor the service.
+// ID is in FAIL fails and a slot named in SLOW outlives any deadline. When
+// the file DROP names exists at start, the plugin declares and serves neither
+// the events nor the service, and grants its permission to the tenant owner
+// instead of the organization members. When the file PLATFORM names exists
+// at start, it is a platform plugin without slots.
 package main
 
 import (
@@ -20,16 +22,21 @@ import (
 	"github.com/beewii/console/pkg/pluginsdk"
 )
 
-type fixture struct{ dropped bool }
+type fixture struct{ dropped, platform bool }
 
 func (f fixture) Describe(context.Context) (pluginsdk.Descriptor, error) {
 	manifest := pluginsdk.Manifest{
-		Permissions: []pluginsdk.Permission{{Key: "extension-plugin.read", DefaultRoles: []string{pluginsdk.RoleTenantOwner}}},
+		Permissions: []pluginsdk.Permission{{Key: "extension-plugin.read", DefaultRoles: []string{pluginsdk.RoleOrganizationMember}}},
 		Slots:       []pluginsdk.Slot{{Name: pluginsdk.SlotTenantHome, Permission: "extension-plugin.read"}, {Name: pluginsdk.SlotTenantConsoleOverview}},
 	}
-	if !f.dropped {
+	if f.dropped {
+		manifest.Permissions[0].DefaultRoles = []string{pluginsdk.RoleTenantOwner}
+	} else {
 		manifest.EventTypes = []string{"member.updated.v1"}
 		manifest.ExtensionServices = []string{"acme.echo.v1.Echo"}
+	}
+	if f.platform {
+		manifest.Scope, manifest.Slots = pluginsdk.ScopePlatform, nil
 	}
 	return pluginsdk.Descriptor{Name: "extension-plugin", Version: "0.0.0", Manifest: manifest}, nil
 }
@@ -69,12 +76,16 @@ var echoService = &grpc.ServiceDesc{
 	}}},
 }
 
+func exists(variable string) bool {
+	_, err := os.Stat(os.Getenv(variable))
+	return os.Getenv(variable) != "" && err == nil
+}
+
 func main() {
-	_, err := os.Stat(os.Getenv("DROP"))
-	dropped := err == nil
-	if dropped {
-		pluginsdk.Serve(fixture{dropped: true})
+	f := fixture{dropped: exists("DROP"), platform: exists("PLATFORM")}
+	if f.dropped {
+		pluginsdk.Serve(f)
 		return
 	}
-	pluginsdk.ServeWithServices(fixture{}, nil, pluginsdk.ExtensionService{Desc: echoService, Impl: struct{}{}})
+	pluginsdk.ServeWithServices(f, nil, pluginsdk.ExtensionService{Desc: echoService, Impl: struct{}{}})
 }

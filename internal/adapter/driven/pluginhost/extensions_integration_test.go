@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -86,17 +87,17 @@ func TestManagerChecksTheExtensionServiceOfARestartedPlugin(t *testing.T) {
 func TestManagerDeliversAnEventOfADeclaredType(t *testing.T) {
 	manager, record := startExtensionManager(t, map[string]string{"FAIL": "e2"})
 	event := pluginsdk.Event{ID: "e1", Sequence: 7, Type: "member.updated.v1", TenantID: hookTenant, ResourceType: "member", ResourceKey: json.RawMessage(`{"tenant_id":"t"}`), OccurredAt: time.Now()}
-	if err := manager.DeliverEvent(t.Context(), "extension-plugin", event); err != nil {
+	if err := manager.DeliverEvent(t.Context(), "extension-plugin", pluginsdk.ScopeTenant, event); err != nil {
 		t.Fatal(err)
 	}
 	failing := event
 	failing.ID = "e2"
-	if err := manager.DeliverEvent(t.Context(), "extension-plugin", failing); err == nil || !strings.Contains(err.Error(), "event e2 refused") {
+	if err := manager.DeliverEvent(t.Context(), "extension-plugin", pluginsdk.ScopeTenant, failing); err == nil || !strings.Contains(err.Error(), "event e2 refused") {
 		t.Fatalf("failing event = %v", err)
 	}
 	other := event
 	other.ID, other.Type = "e3", "tenant.created.v1"
-	if err := manager.DeliverEvent(t.Context(), "extension-plugin", other); !errors.Is(err, ErrNotFound) {
+	if err := manager.DeliverEvent(t.Context(), "extension-plugin", pluginsdk.ScopeTenant, other); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("undeclared type = %v", err)
 	}
 	want := []string{`e1 7 member.updated.v1 ` + hookTenant + ` {"tenant_id":"t"}`, `e2 7 member.updated.v1 ` + hookTenant + ` {"tenant_id":"t"}`}
@@ -105,22 +106,91 @@ func TestManagerDeliversAnEventOfADeclaredType(t *testing.T) {
 	}
 }
 
+// A delivery checked for one scope never reaches a process of another: a
+// tenant plugin replaced by a platform build of the same name is refused,
+// and the subscription then names the new scope.
+func TestManagerDeliversAnEventToTheScopeItWasCheckedFor(t *testing.T) {
+	platform := filepath.Join(t.TempDir(), "platform")
+	manager, record := startExtensionManager(t, map[string]string{"PLATFORM": platform})
+	event := pluginsdk.Event{ID: "e1", Sequence: 1, Type: "member.updated.v1", TenantID: hookTenant, ResourceKey: json.RawMessage(`{}`)}
+	if err := manager.DeliverEvent(t.Context(), "extension-plugin", pluginsdk.ScopeTenant, event); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(platform, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	killPlugin(t, manager, "extension-plugin")
+	event.ID = "e2"
+	if err := manager.DeliverEvent(t.Context(), "extension-plugin", pluginsdk.ScopeTenant, event); !errors.Is(err, errScopeChanged) {
+		t.Fatalf("delivery checked for the tenant scope = %v", err)
+	}
+	if scope, _ := manager.Subscription("extension-plugin"); scope != pluginsdk.ScopePlatform {
+		t.Fatalf("subscription scope after the restart = %v", scope)
+	}
+	event.ID = "e3"
+	if err := manager.DeliverEvent(t.Context(), "extension-plugin", pluginsdk.ScopePlatform, event); err != nil {
+		t.Fatal(err)
+	}
+	if got := recorded(t, record); len(got) != 2 || !strings.HasPrefix(got[0], "e1 ") || !strings.HasPrefix(got[1], "e3 ") {
+		t.Fatalf("recorded %q", got)
+	}
+}
+
+// grantTo grants the declared permissions whose default roles include role,
+// and records what it was given.
+func grantTo(role string, given *[]pluginsdk.Permission) func([]pluginsdk.Permission) ([]string, error) {
+	return func(declared []pluginsdk.Permission) ([]string, error) {
+		*given = declared
+		var keys []string
+		for _, permission := range declared {
+			if slices.Contains(permission.DefaultRoles, role) {
+				keys = append(keys, permission.Key)
+			}
+		}
+		return keys, nil
+	}
+}
+
 func TestManagerRendersADeclaredSlot(t *testing.T) {
 	manager, _ := startExtensionManager(t, map[string]string{"SLOW": pluginsdk.SlotTenantConsoleOverview})
-	html, err := manager.RenderSlot(t.Context(), "extension-plugin", pluginsdk.SlotRequest{Slot: pluginsdk.SlotTenantHome, TenantID: hookTenant, OrganizationSlug: "main", Permissions: []string{"extension-plugin.read"}})
+	var given []pluginsdk.Permission
+	html, err := manager.RenderSlot(t.Context(), "extension-plugin", pluginsdk.SlotRequest{Slot: pluginsdk.SlotTenantHome, TenantID: hookTenant, OrganizationSlug: "main"}, grantTo(pluginsdk.RoleOrganizationMember, &given))
 	if err != nil || html != "<p>tenant.home "+hookTenant+" main extension-plugin.read</p>" {
 		t.Fatalf("RenderSlot = %q, %v", html, err)
 	}
 	// The slot permission is not granted, then the slot is not declared.
-	for _, request := range []pluginsdk.SlotRequest{{Slot: pluginsdk.SlotTenantHome}, {Slot: "tenant.other", Permissions: []string{"extension-plugin.read"}}} {
-		if _, err := manager.RenderSlot(t.Context(), "extension-plugin", request); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("RenderSlot(%+v) = %v", request, err)
-		}
+	if _, err := manager.RenderSlot(t.Context(), "extension-plugin", pluginsdk.SlotRequest{Slot: pluginsdk.SlotTenantHome}, grantTo(pluginsdk.RoleTenantOwner, &given)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ungranted slot = %v", err)
+	}
+	if _, err := manager.RenderSlot(t.Context(), "extension-plugin", pluginsdk.SlotRequest{Slot: "tenant.other"}, grantTo(pluginsdk.RoleOrganizationMember, &given)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("undeclared slot = %v", err)
+	}
+	if _, err := manager.RenderSlot(t.Context(), "extension-plugin", pluginsdk.SlotRequest{Slot: pluginsdk.SlotTenantHome}, func([]pluginsdk.Permission) ([]string, error) { return nil, errors.New("database down") }); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("unreadable grants = %v", err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	if _, err := manager.RenderSlot(ctx, "extension-plugin", pluginsdk.SlotRequest{Slot: pluginsdk.SlotTenantConsoleOverview}); err == nil || time.Since(started) > 5*time.Second {
+	if _, err := manager.RenderSlot(ctx, "extension-plugin", pluginsdk.SlotRequest{Slot: pluginsdk.SlotTenantConsoleOverview}, grantTo(pluginsdk.RoleTenantOwner, &given)); err == nil || time.Since(started) > 5*time.Second {
 		t.Fatalf("slow slot = %v after %s", err, time.Since(started))
+	}
+}
+
+// The grants of a slot count against the roles the serving process
+// declares: a replacement that narrows them to the tenant owner no longer
+// renders for an organization member.
+func TestManagerGrantsTheSlotOfARestartedPlugin(t *testing.T) {
+	drop := filepath.Join(t.TempDir(), "drop")
+	manager, _ := startExtensionManager(t, map[string]string{"DROP": drop})
+	if err := os.WriteFile(drop, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	killPlugin(t, manager, "extension-plugin")
+	var given []pluginsdk.Permission
+	if _, err := manager.RenderSlot(t.Context(), "extension-plugin", pluginsdk.SlotRequest{Slot: pluginsdk.SlotTenantHome}, grantTo(pluginsdk.RoleOrganizationMember, &given)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("slot of the narrowed replacement = %v", err)
+	}
+	if len(given) != 1 || !slices.Equal(given[0].DefaultRoles, []string{pluginsdk.RoleTenantOwner}) {
+		t.Fatalf("grant was given %+v, want the replacement's permissions", given)
 	}
 }

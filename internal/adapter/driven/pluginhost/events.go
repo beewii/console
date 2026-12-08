@@ -52,17 +52,18 @@ type EventLease interface {
 	Read(ctx context.Context, after int64, types []string, limit int) (EventPage, error)
 	// Advance moves the cursor forward to sequence and clears its attempts.
 	Advance(ctx context.Context, sequence int64) error
-	// Retry records attempts failed attempts of the event after the cursor,
-	// to try again at at.
-	Retry(ctx context.Context, attempts int, at time.Time) error
+	// Retry records attempts failed attempts of the event at sequence, to
+	// try again at at: the cursor moves just before it.
+	Retry(ctx context.Context, sequence int64, attempts int, at time.Time) error
 	// Fail records failure and moves the cursor forward to sequence, both or
 	// neither.
 	Fail(ctx context.Context, failure EventFailure, sequence int64) error
 	Release()
 }
 
-// EventCursor is the last sequence settled for a plugin, and the failed
-// attempts of the event after it with the time of the next one.
+// EventCursor is the last sequence settled for a plugin. With Attempts, the
+// event at Sequence+1 has failed that many times and is tried again at
+// NextAttemptAt; any other event starts afresh.
 type EventCursor struct {
 	Sequence      int64
 	Attempts      int
@@ -102,17 +103,26 @@ func (m *Manager) Subscription(plugin string) (pluginsdk.Scope, []string) {
 	return loaded.plugin.Manifest.Scope, slices.Clone(loaded.plugin.Manifest.EventTypes)
 }
 
+// errScopeChanged reports a live process of another scope than the one its
+// delivery was checked for: the dispatcher reads the subscription again.
+var errScopeChanged = errors.New("the plugin scope changed")
+
 // DeliverEvent hands event to the live process of plugin, which must
-// subscribe to its type, else ErrNotFound. A dead plugin is restarted first.
+// subscribe to its type, else ErrNotFound, and be of scope, the one the
+// caller checked the event for, else errScopeChanged. A dead plugin is
+// restarted first.
 // The event timeout bounds the call and the wait for a restart. A plugin that
 // does not implement HandleEvent succeeds, and its own error keeps its
 // message.
-func (m *Manager) DeliverEvent(ctx context.Context, plugin string, event pluginsdk.Event) error {
+func (m *Manager) DeliverEvent(ctx context.Context, plugin string, scope pluginsdk.Scope, event pluginsdk.Event) error {
 	ctx, cancel := context.WithTimeout(ctx, m.options.EventTimeout)
 	defer cancel()
 	live, err := m.live(ctx, plugin, func(p Plugin) bool { return slices.Contains(p.Manifest.EventTypes, event.Type) })
 	if err != nil {
 		return err
+	}
+	if live.plugin.Manifest.Scope != scope {
+		return fmt.Errorf("plugin %s: %w", plugin, errScopeChanged)
 	}
 	err = callHook(ctx, live.rpc, func(ctx context.Context, client pluginv1.PluginClient) error {
 		_, err := client.HandleEvent(ctx, &pluginv1.HandleEventRequest{
@@ -137,7 +147,7 @@ func (m *Manager) DeliverEvent(ctx context.Context, plugin string, event plugins
 type eventTarget interface {
 	Plugins() []Plugin
 	Subscription(plugin string) (pluginsdk.Scope, []string)
-	DeliverEvent(ctx context.Context, plugin string, event pluginsdk.Event) error
+	DeliverEvent(ctx context.Context, plugin string, scope pluginsdk.Scope, event pluginsdk.Event) error
 }
 
 // DispatcherOptions configure a Dispatcher. Store, Activations, MaxAttempts
@@ -231,9 +241,6 @@ func (d *Dispatcher) deliver(ctx context.Context, plugin string, lease EventLeas
 		if len(types) == 0 {
 			return nil
 		}
-		if wait := cursor.NextAttemptAt.Sub(d.options.now()); cursor.Attempts > 0 && wait > 0 && !d.wait(ctx, wait) {
-			return ctx.Err()
-		}
 		page, err := lease.Read(ctx, cursor.Sequence, types, eventPageSize)
 		if err != nil {
 			return err
@@ -247,6 +254,16 @@ func (d *Dispatcher) deliver(ctx context.Context, plugin string, lease EventLeas
 			d.options.Logger.WarnContext(ctx, "plugin events expired before their delivery", "plugin", plugin, "after", cursor.Sequence, "resumed_at", page.Through)
 			cursor = EventCursor{Sequence: page.Through}
 			continue
+		}
+		if cursor.Attempts > 0 {
+			// The attempts belong to the event at Sequence+1: once the plugin
+			// no longer subscribes to it, the next event starts afresh, and
+			// the next write of the cursor clears them.
+			if len(page.Events) == 0 || page.Events[0].Sequence != cursor.Sequence+1 {
+				cursor = EventCursor{Sequence: cursor.Sequence}
+			} else if wait := cursor.NextAttemptAt.Sub(d.options.now()); wait > 0 && !d.wait(ctx, wait) {
+				return ctx.Err()
+			}
 		}
 		for _, event := range page.Events {
 			if cursor, err = d.attempt(ctx, plugin, lease, cursor, event); err != nil {
@@ -276,7 +293,8 @@ func (d *Dispatcher) deliver(ctx context.Context, plugin string, lease EventLeas
 // stays next.
 func (d *Dispatcher) attempt(ctx context.Context, plugin string, lease EventLease, cursor EventCursor, event pluginsdk.Event) (EventCursor, error) {
 	passed := EventCursor{Sequence: event.Sequence}
-	if scope, _ := d.target.Subscription(plugin); scope == pluginsdk.ScopeTenant {
+	scope, _ := d.target.Subscription(plugin)
+	if scope == pluginsdk.ScopeTenant {
 		// Read before each attempt, so a tenant that turned the plugin off
 		// during a backoff gets nothing more.
 		enabled, err := d.options.Activations.IsEnabled(ctx, event.TenantID, plugin)
@@ -287,9 +305,15 @@ func (d *Dispatcher) attempt(ctx context.Context, plugin string, lease EventLeas
 			return passed, d.settle(ctx, func(ctx context.Context) error { return lease.Advance(ctx, event.Sequence) })
 		}
 	}
-	err := d.target.DeliverEvent(ctx, plugin, event)
+	err := d.target.DeliverEvent(ctx, plugin, scope, event)
 	if ctx.Err() != nil {
 		return cursor, ctx.Err()
+	}
+	// The process that would receive the event is of another scope than
+	// the one checked: nothing is recorded, and the next lease starts from
+	// the subscription of that process.
+	if errors.Is(err, errScopeChanged) {
+		return cursor, err
 	}
 	// ErrNotFound: the live process no longer subscribes to the type.
 	if err == nil || errors.Is(err, ErrNotFound) {
@@ -305,8 +329,10 @@ func (d *Dispatcher) attempt(ctx context.Context, plugin string, lease EventLeas
 		logger.WarnContext(ctx, "plugin event failed for good", "plugin", plugin, "event_id", event.ID, "event_type", event.Type, "sequence", event.Sequence, "attempts", attempts, "error", err)
 		return passed, nil
 	}
-	next := EventCursor{Sequence: cursor.Sequence, Attempts: attempts, NextAttemptAt: d.options.now().Add(retryDelay(attempts))}
-	if err := d.settle(ctx, func(ctx context.Context) error { return lease.Retry(ctx, next.Attempts, next.NextAttemptAt) }); err != nil {
+	next := EventCursor{Sequence: event.Sequence - 1, Attempts: attempts, NextAttemptAt: d.options.now().Add(retryDelay(attempts))}
+	if err := d.settle(ctx, func(ctx context.Context) error {
+		return lease.Retry(ctx, event.Sequence, next.Attempts, next.NextAttemptAt)
+	}); err != nil {
 		return cursor, err
 	}
 	logger.InfoContext(ctx, "plugin event failed, retrying", "plugin", plugin, "event_id", event.ID, "event_type", event.Type, "sequence", event.Sequence, "attempts", attempts, "next_attempt_at", next.NextAttemptAt, "error", err)

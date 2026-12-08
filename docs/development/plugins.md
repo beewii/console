@@ -604,8 +604,10 @@ A tenant plugin adds a block to a host page through a slot it declares and
 On each render, the host asks every plugin the tenant enabled that declares
 the slot, when the visitor's roles are granted the slot's `Permission` (or it
 names none), with the permissions of the plugin the visitor is granted. The
-plugins render concurrently under `CONSOLE_PLUGINS_SLOT_TIMEOUT` (500ms by
-default), in plugin name order; a plugin that fails, times out or answers
+grants count against the roles the serving process declares, as on its
+pages. The plugins render concurrently, and `CONSOLE_PLUGINS_SLOT_TIMEOUT`
+(500ms by default) bounds the whole, from the activation read to the last
+answer; blocks come in plugin name order; a plugin that fails, times out or answers
 nothing leaves its block out, and the page renders anyway, as a full
 document or as the fragment of an `HX-Request`. The host inserts the HTML as
 it is, in a `div` carrying `data-plugin`, under its Content Security Policy:
@@ -638,9 +640,12 @@ plugin. The worker and the plugin commands never do.
 - A tenant plugin receives the events of the tenants that enabled it, read
   again before each attempt: an event of a tenant that disables it in the
   meantime is skipped. A platform plugin receives the events of every
-  tenant.
+  tenant. The scope is checked again on the process that receives the event:
+  a replacement of another scope gets nothing until the dispatcher has read
+  its subscription again.
 - An event the plugin does not subscribe to any more (a restart with
-  another manifest) is skipped. A plugin that does not implement
+  another manifest) is skipped, and its pending attempts go with it: the
+  next event starts with none. A plugin that does not implement
   `HandleEvent` accepts every event.
 - History pruned by the retention before its delivery is recorded as an
   `expired` failure, and the cursor resumes at the oldest change kept.

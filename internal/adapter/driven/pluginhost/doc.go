@@ -104,20 +104,25 @@
 // PLUGIN_LIFECYCLE=uninstall, calls OnUninstall and kills it. A Manager sets
 // PLUGIN_LIFECYCLE empty.
 //
-// RenderSlot asks a live TENANT process that declares the slot, and is
-// granted its permission in the request, for its HTML, under the caller's
-// context; anything else is ErrNotFound. Extension returns the connection of
+// RenderSlot asks a live TENANT process that declares the slot for its HTML,
+// under the caller's context, once the caller's grant function, given the
+// permissions that process declares, grants the slot's permission; anything
+// else is ErrNotFound. Extension returns the connection of
 // a live process that declares the service, confined to the methods of that
 // service: any other method is PermissionDenied. DeliverEvent hands one event
-// to a live process subscribed to its type under Options.EventTimeout, and
-// Unimplemented is success. Each waits for a restart under its own deadline.
+// to a live process subscribed to its type, and of the scope the caller
+// checked the event for, under Options.EventTimeout, and Unimplemented is
+// success. Each waits for a restart under its own deadline.
 //
 // A Dispatcher, which only the server runs, follows the change feed for each
 // plugin that subscribes to events, through an EventStore whose lease
 // excludes other replicas and fences the cursor writes. Delivery is at least
 // once and in order: an event is retried after a delay doubling from 5s to
 // 15m until MaxAttempts, then recorded as a failure, and the next event
-// waits meanwhile. A TENANT plugin receives the events of the tenants that
-// enable it, read again before each attempt. A cancelled context records
+// waits meanwhile. The attempts belong to the event at the cursor's next
+// sequence, so an event the plugin dropped passes them to no other. A TENANT
+// plugin receives the events of the tenants that enable it, read again
+// before each attempt; a process of another scope than the one checked gets
+// nothing, and the subscription is read again. A cancelled context records
 // nothing, so the event is delivered again on the next run.
 package pluginhost

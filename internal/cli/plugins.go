@@ -58,8 +58,8 @@ func (p pluginUI) UITarget(ctx context.Context, name string, scope pluginsdk.Sco
 	return httpadapter.PluginTarget{Port: target.Port, Token: target.Token, DisplayName: target.DisplayName, Routes: target.Routes, Permissions: target.Permissions, RedirectOrigins: target.RedirectOrigins}, nil
 }
 
-func (p pluginUI) RenderSlot(ctx context.Context, name string, request pluginsdk.SlotRequest) (string, error) {
-	html, err := p.manager.RenderSlot(ctx, name, request)
+func (p pluginUI) RenderSlot(ctx context.Context, name string, request pluginsdk.SlotRequest, grant func([]pluginsdk.Permission) ([]string, error)) (string, error) {
+	html, err := p.manager.RenderSlot(ctx, name, request, grant)
 	if errors.Is(err, pluginhost.ErrNotFound) {
 		return "", fmt.Errorf("%w: %w", httpadapter.ErrPluginNotFound, err)
 	}

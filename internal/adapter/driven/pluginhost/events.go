@@ -245,6 +245,12 @@ func (d *Dispatcher) deliver(ctx context.Context, plugin string, lease EventLeas
 		if err != nil {
 			return err
 		}
+		// A restart that changed the types while the page was read would
+		// let it read through events of a type now subscribed to: read it
+		// again with the types of the live process.
+		if _, current := d.target.Subscription(plugin); !slices.Equal(current, types) {
+			continue
+		}
 		if page.Expired {
 			if err := d.settle(ctx, func(ctx context.Context) error {
 				return lease.Fail(ctx, EventFailure{Sequence: cursor.Sequence, Reason: FailureExpired}, page.Through)
@@ -261,8 +267,14 @@ func (d *Dispatcher) deliver(ctx context.Context, plugin string, lease EventLeas
 			// the next write of the cursor clears them.
 			if len(page.Events) == 0 || page.Events[0].Sequence != cursor.Sequence+1 {
 				cursor = EventCursor{Sequence: cursor.Sequence}
-			} else if wait := cursor.NextAttemptAt.Sub(d.options.now()); wait > 0 && !d.wait(ctx, wait) {
-				return ctx.Err()
+			} else if wait := cursor.NextAttemptAt.Sub(d.options.now()); wait > 0 {
+				// The page is read again after the wait, under the lease, so
+				// no delivery follows a wait without it: a replica that lost
+				// its session, or history pruned meanwhile, stops here.
+				if !d.wait(ctx, wait) {
+					return ctx.Err()
+				}
+				continue
 			}
 		}
 		for _, event := range page.Events {

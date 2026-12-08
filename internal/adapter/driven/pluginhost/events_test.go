@@ -27,8 +27,11 @@ type fakeFeed struct {
 	floor    int64
 	cursors  map[string]EventCursor
 	failures map[string][]EventFailure
-	// lost makes every write of a lease fail, as after a lost lock.
+	// lost makes every read and write of a lease fail, as after a lost
+	// session.
 	lost bool
+	// onRead runs before each read, outside the lock.
+	onRead func()
 }
 
 func newFakeFeed(events ...pluginsdk.Event) *fakeFeed {
@@ -63,7 +66,16 @@ func (l *fakeLease) Cursor(context.Context) (EventCursor, error) {
 func (l *fakeLease) Read(_ context.Context, after int64, types []string, limit int) (EventPage, error) {
 	f := l.feed
 	f.mu.Lock()
+	onRead := f.onRead
+	f.mu.Unlock()
+	if onRead != nil {
+		onRead()
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lost {
+		return EventPage{}, errors.New("lease lost")
+	}
 	if after < f.floor {
 		return EventPage{Through: f.floor, Expired: true}, nil
 	}
@@ -213,6 +225,9 @@ type fakeClock struct {
 	mu     sync.Mutex
 	now    time.Time
 	delays []time.Duration
+	// onWait runs on each wait other than the poll interval, outside the
+	// lock.
+	onWait func()
 }
 
 func (c *fakeClock) Now() time.Time {
@@ -222,6 +237,12 @@ func (c *fakeClock) Now() time.Time {
 }
 
 func (c *fakeClock) After(delay time.Duration) <-chan time.Time {
+	c.mu.Lock()
+	onWait := c.onWait
+	c.mu.Unlock()
+	if onWait != nil && delay != time.Second {
+		onWait()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.now = c.now.Add(delay)
@@ -270,7 +291,15 @@ func event(id string, sequence int64, tenantID string) pluginsdk.Event {
 // checks it returns.
 func runDispatcher(t *testing.T, target eventTarget, feed EventStore, activations Activations, maxAttempts int, done func() bool) *fakeClock {
 	t.Helper()
-	clock := &fakeClock{now: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}
+	return runDispatcherOn(t, newFakeClock(), target, feed, activations, maxAttempts, done)
+}
+
+func newFakeClock() *fakeClock {
+	return &fakeClock{now: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}
+}
+
+func runDispatcherOn(t *testing.T, clock *fakeClock, target eventTarget, feed EventStore, activations Activations, maxAttempts int, done func() bool) *fakeClock {
+	t.Helper()
 	dispatcher := newDispatcher(target, DispatcherOptions{Store: feed, Activations: activations, MaxAttempts: maxAttempts, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), PollInterval: time.Second, now: clock.Now, after: clock.After})
 	ctx, cancel := context.WithCancel(t.Context())
 	stopped := make(chan struct{})
@@ -478,12 +507,29 @@ func TestDispatcherRecordsExpiredHistoryAndResumesAtTheFloor(t *testing.T) {
 
 func TestDispatcherStopsDeliveringOnceItsLeaseIsLost(t *testing.T) {
 	feed := newFakeFeed(event("a", 1, tenantA), event("b", 2, tenantA))
-	feed.lost = true
 	target := newFakeTarget(subscriber("p", pluginsdk.ScopePlatform, "member.updated.v1"))
-	// Each loss ends the lease after one delivery, which is retried later.
-	runDispatcher(t, target, feed, &switchableActivations{}, 10, func() bool { return len(target.deliveries("p")) >= 3 })
-	if got := target.deliveries("p"); slices.Contains(got, "b") {
-		t.Fatalf("b was delivered without a lease: %v", got)
+	// The session ends while a is delivered: its cursor write fails, and
+	// every read after it.
+	target.onDeliver = func(string, pluginsdk.Event) {
+		feed.mu.Lock()
+		feed.lost = true
+		feed.mu.Unlock()
+	}
+	lostReads := 0
+	feed.onRead = func() {
+		feed.mu.Lock()
+		defer feed.mu.Unlock()
+		if feed.lost {
+			lostReads++
+		}
+	}
+	runDispatcher(t, target, feed, &switchableActivations{}, 10, func() bool {
+		feed.mu.Lock()
+		defer feed.mu.Unlock()
+		return lostReads >= 2
+	})
+	if got := target.deliveries("p"); !reflect.DeepEqual(got, []string{"a"}) || feed.cursor("p").Sequence != 0 {
+		t.Fatalf("deliveries without a lease = %v, cursor = %+v", got, feed.cursor("p"))
 	}
 }
 
@@ -532,5 +578,68 @@ func TestDispatcherChecksTheScopeOfTheProcessThatReceives(t *testing.T) {
 	runDispatcher(t, target, feed, activations, 10, func() bool { return feed.cursor("p").Sequence == 2 })
 	if got := target.deliveries("p"); !reflect.DeepEqual(got, []string{"a"}) || len(feed.failed("p")) != 0 {
 		t.Fatalf("deliveries = %v, failures = %+v", got, feed.failed("p"))
+	}
+}
+
+// No delivery follows a retry wait without a read under the lease: a
+// replica whose session ended during the backoff delivers nothing more.
+func TestDispatcherReadsUnderTheLeaseAfterARetryWait(t *testing.T) {
+	feed := newFakeFeed(event("a", 1, tenantA))
+	target := newFakeTarget(subscriber("p", pluginsdk.ScopePlatform, "member.updated.v1"))
+	target.errors["a"] = []error{errors.New("not now")}
+	clock := newFakeClock()
+	clock.onWait = func() {
+		feed.mu.Lock()
+		feed.lost = true
+		feed.mu.Unlock()
+	}
+	lostReads := 0
+	feed.onRead = func() {
+		feed.mu.Lock()
+		defer feed.mu.Unlock()
+		if feed.lost {
+			lostReads++
+		}
+	}
+	runDispatcherOn(t, clock, target, feed, &switchableActivations{}, 10, func() bool {
+		feed.mu.Lock()
+		defer feed.mu.Unlock()
+		return lostReads >= 2
+	})
+	if got := target.deliveries("p"); !reflect.DeepEqual(got, []string{"a"}) {
+		t.Fatalf("deliveries = %v", got)
+	}
+}
+
+// History pruned during a retry wait is recorded as expired, not delivered.
+func TestDispatcherRecordsHistoryPrunedDuringARetryWait(t *testing.T) {
+	feed := newFakeFeed(event("a", 1, tenantA), event("b", 2, tenantA))
+	target := newFakeTarget(subscriber("p", pluginsdk.ScopePlatform, "member.updated.v1"))
+	target.errors["a"] = []error{errors.New("not now")}
+	clock := newFakeClock()
+	clock.onWait = func() {
+		feed.mu.Lock()
+		feed.floor = 1
+		feed.mu.Unlock()
+	}
+	runDispatcherOn(t, clock, target, feed, &switchableActivations{}, 10, func() bool { return feed.cursor("p").Sequence == 2 })
+	failures := feed.failed("p")
+	if got := target.deliveries("p"); !reflect.DeepEqual(got, []string{"a", "b"}) || len(failures) != 1 || failures[0].Reason != FailureExpired {
+		t.Fatalf("deliveries = %v, failures = %+v", got, failures)
+	}
+}
+
+// A page read with the types of a process replaced meanwhile is read again
+// with the new ones, so it never reads through an event now subscribed to.
+func TestDispatcherReadsAgainWhenTheTypesChangeDuringARead(t *testing.T) {
+	added := event("x", 1, tenantA)
+	added.Type = "tenant.updated.v1"
+	feed := newFakeFeed(added)
+	target := newFakeTarget(subscriber("p", pluginsdk.ScopePlatform, "member.updated.v1"))
+	var once sync.Once
+	feed.onRead = func() { once.Do(func() { target.subscribe("p", "member.updated.v1", "tenant.updated.v1") }) }
+	runDispatcher(t, target, feed, &switchableActivations{}, 10, func() bool { return feed.cursor("p").Sequence == 1 })
+	if got := target.deliveries("p"); !reflect.DeepEqual(got, []string{"x"}) {
+		t.Fatalf("deliveries = %v", got)
 	}
 }

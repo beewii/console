@@ -116,7 +116,9 @@
 //
 // A Dispatcher, which only the server runs, follows the change feed for each
 // plugin that subscribes to events, through an EventStore whose lease
-// excludes other replicas and fences the cursor writes. Delivery is at least
+// excludes other replicas and fences the cursor writes; no delivery follows a
+// wait without a read under the lease, and a page read while the subscribed
+// types changed is read again. Delivery is at least
 // once and in order: an event is retried after a delay doubling from 5s to
 // 15m until MaxAttempts, then recorded as a failure, and the next event
 // waits meanwhile. The attempts belong to the event at the cursor's next

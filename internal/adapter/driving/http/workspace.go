@@ -12,6 +12,7 @@ import (
 	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
+	"github.com/beewii/console/pkg/pluginsdk"
 )
 
 // auditPageSize is one screen of activity. The service clamps anything larger.
@@ -30,6 +31,8 @@ type overviewState struct {
 	Owners                []tenantdomain.Account
 	ShowPeople            bool
 	ShowActivity          bool
+	// Slots are the blocks plugins render into the overview.
+	Slots []pluginBlock
 }
 
 func (h *handler) adminOverview(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +75,7 @@ func (h *handler) adminOverview(w http.ResponseWriter, r *http.Request) {
 		state.Activity = groupByDay(r.Context(), events, newEventNames(accounts, organizations), time.Now())
 	}
 	state.Signals = h.workspaceSignals(r, launches)
+	state.Slots = h.pluginSlots(r, pluginsdk.SlotTenantConsoleOverview, tenantRoles(r), "")
 	shell.Attention = len(state.Signals)
 	h.renderUser(w, r, http.StatusOK, shell, overviewMain(state))
 }

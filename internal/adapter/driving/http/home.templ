@@ -5,6 +5,7 @@ import (
 
 	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
+	"github.com/beewii/console/pkg/pluginsdk"
 )
 
 templ homeMain(state homeState) {
@@ -40,6 +41,7 @@ templ homeMain(state homeState) {
 			}
 		}
 	</section>
+	@pluginSlotBlocks(pluginsdk.SlotTenantHome, state.Slots)
 	if state.AttentionHref != "" {
 		<section aria-labelledby="attention-title" class="mt-10 max-w-3xl">
 			<div class="mb-3 flex items-baseline justify-between gap-4">

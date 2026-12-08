@@ -26,6 +26,9 @@ The process reads only `CONSOLE_*` environment variables and never reads `.env`.
 | `CONSOLE_PLUGINS_RESTART_COOLDOWN` | `30s`; one second through one hour |
 | `CONSOLE_PLUGINS_MEM_LIMIT` | empty, or a `GOMEMLIMIT` size such as `512MiB` |
 | `CONSOLE_PLUGINS_SECRET_KEY` | empty (plugin secrets refused), or standard base64 of 32 bytes |
+| `CONSOLE_PLUGINS_EVENT_TIMEOUT` | `10s`; one second through two minutes, the deadline of one event delivery |
+| `CONSOLE_PLUGINS_EVENT_MAX_ATTEMPTS` | `10`; 1 through 100 deliveries of one event before its failure is recorded |
+| `CONSOLE_PLUGINS_SLOT_TIMEOUT` | `500ms`; 50 milliseconds through five seconds, the deadline of the plugin slots of one page |
 | `CONSOLE_PLUGIN_<NAME>__<VAR>` | none; passed to plugin `<name>` only, as `<VAR>` (see [Plugins](../development/plugins.md)); a `DATABASE_URL` is a `postgres://` URL with the user `console_plugin_<name>` |
 | `CONSOLE_AUTH_OIDC_PLATFORM_PERMISSIONS_CLAIM` | `permissions` |
 | `CONSOLE_PLATFORM_ADMIN_EMAILS` | empty; comma-separated lowercase bare addresses without spaces or quotes, at most 320 bytes each, no duplicates, at most 50; the same list on every replica (see [Authentication](../reference/authentication.md#platform-roles)). The removed `CONSOLE_DEV_PLATFORM_ADMIN_EMAIL` fails validation when it carries a value |

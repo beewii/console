@@ -88,6 +88,9 @@ func TestPluginsConfigurationDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if cfg.PluginsEventTimeout != 10*time.Second || cfg.PluginsEventMaxAttempts != 10 || cfg.PluginsSlotTimeout != 500*time.Millisecond {
+		t.Fatalf("plugin event and slot defaults = %s %d %s", cfg.PluginsEventTimeout, cfg.PluginsEventMaxAttempts, cfg.PluginsSlotTimeout)
+	}
 	if cfg.PluginsDir != "" || cfg.PluginsStartTimeout != 10*time.Second || cfg.PluginsRestartCooldown != 30*time.Second || cfg.PluginsMemLimit != "" {
 		t.Fatalf("plugins defaults = %q %s %s %q", cfg.PluginsDir, cfg.PluginsStartTimeout, cfg.PluginsRestartCooldown, cfg.PluginsMemLimit)
 	}
@@ -131,6 +134,19 @@ func TestPluginsConfigurationBounds(t *testing.T) {
 		{"PLUGINS_RESTART_COOLDOWN", "1h", true},
 		{"PLUGINS_RESTART_COOLDOWN", "0s", false},
 		{"PLUGINS_RESTART_COOLDOWN", "1h1s", false},
+		{"PLUGINS_EVENT_TIMEOUT", "1s", true},
+		{"PLUGINS_EVENT_TIMEOUT", "2m", true},
+		{"PLUGINS_EVENT_TIMEOUT", "999ms", false},
+		{"PLUGINS_EVENT_TIMEOUT", "2m1s", false},
+		{"PLUGINS_EVENT_MAX_ATTEMPTS", "1", true},
+		{"PLUGINS_EVENT_MAX_ATTEMPTS", "100", true},
+		{"PLUGINS_EVENT_MAX_ATTEMPTS", "0", false},
+		{"PLUGINS_EVENT_MAX_ATTEMPTS", "-1", false},
+		{"PLUGINS_EVENT_MAX_ATTEMPTS", "101", false},
+		{"PLUGINS_SLOT_TIMEOUT", "50ms", true},
+		{"PLUGINS_SLOT_TIMEOUT", "5s", true},
+		{"PLUGINS_SLOT_TIMEOUT", "49ms", false},
+		{"PLUGINS_SLOT_TIMEOUT", "5001ms", false},
 		{"PLUGINS_MEM_LIMIT", "512MiB", true},
 		{"PLUGINS_MEM_LIMIT", "1GiB", true},
 		{"PLUGINS_MEM_LIMIT", "1024", true},

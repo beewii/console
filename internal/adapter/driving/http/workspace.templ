@@ -11,6 +11,7 @@ import (
 	"github.com/axadrn/shadcn-templ/v2/components/textarea"
 	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
+	"github.com/beewii/console/pkg/pluginsdk"
 )
 
 templ readOnlyNotice() {
@@ -28,6 +29,7 @@ templ overviewMain(state overviewState) {
 		@ui.Stat(t(ctx, "nav.organizations"), state.Organizations, t(ctx, "overview.stat.organizations_detail"), "/admin/organizations")
 		@ui.Stat(t(ctx, "overview.stat.apps"), state.AppsReady, t(ctx, "overview.stat.apps_detail", state.AppsTotal), "/admin/applications")
 	</div>
+	@pluginSlotBlocks(pluginsdk.SlotTenantConsoleOverview, state.Slots)
 	<div class="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
 		<section aria-labelledby="queue-title">
 			<h2 id="queue-title" class="mb-3 text-base font-semibold">{ t(ctx, "attention.heading") }</h2>

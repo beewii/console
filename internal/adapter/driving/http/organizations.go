@@ -7,6 +7,7 @@ import (
 	"github.com/beewii/console/internal/adapter/driving/http/ui"
 	appsyncdomain "github.com/beewii/console/internal/core/appsync/domain"
 	tenantdomain "github.com/beewii/console/internal/core/tenancy/domain"
+	"github.com/beewii/console/pkg/pluginsdk"
 )
 
 type homeState struct {
@@ -24,6 +25,8 @@ type homeState struct {
 	// entry to Your access.
 	Organizations int
 	Member        bool
+	// Slots are the blocks plugins render into the home page.
+	Slots []pluginBlock
 }
 
 // home is the full-screen entry of a tenant host: the applications first,
@@ -63,6 +66,15 @@ func (h *handler) home(w http.ResponseWriter, r *http.Request) {
 	default:
 		state.Member = true
 	}
+	// An organization role counts on the page of one organization only: the
+	// home names one when the visitor belongs to a single one.
+	roles, organizationSlug := tenantRoles(r), ""
+	if len(accesses) == 1 {
+		if role, err := tenantdomain.ParseOrganizationRole(string(accesses[0].Role)); err == nil {
+			roles, organizationSlug = append(roles, "organization:"+string(role)), accesses[0].Organization.Slug
+		}
+	}
+	state.Slots = h.pluginSlots(r, pluginsdk.SlotTenantHome, roles, organizationSlug)
 	h.renderHome(w, r, http.StatusOK, shell, homeMain(state))
 }
 

@@ -121,6 +121,7 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 	var pluginPages pluginUI
 	var pluginGrants httpadapter.PluginGrants
 	var pluginActivation httpadapter.PluginActivation
+	var pluginDelivery httpadapter.PluginEvents
 	if cfg.PluginsDir != "" {
 		grants := persistence.NewPluginRoleGrants(publicPool)
 		pluginGrants = grants
@@ -135,9 +136,13 @@ func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, build Bu
 		// Withdrawal notices still running are delivered before the plugins
 		// stop.
 		defer activation.Wait()
-		pluginPages.manager, pluginActivation = plugins, activation
+		// Only the server delivers events: the dispatcher stops before the
+		// plugins and the pool its leases come from.
+		events := pluginEvents{store: persistence.NewPluginEventStore(publicPool)}
+		defer startEventDispatcher(ctx, cfg, logger, plugins, events, activation)()
+		pluginPages.manager, pluginActivation, pluginDelivery = plugins, activation, events
 	}
-	handlerOptions := httpadapter.Options{Locales: locales, DefaultLocale: cfg.DefaultLocale, Ownership: cfg.Ownership(), Logger: logger, Readiness: publicPool, Auth: auth, Tenancy: tenancy, Teams: tenantservice.NewTeams(persistence.NewTeamStore(publicPool)), Platform: platform, PlatformAccess: platformRoles, Plugins: pluginPages.host(), PluginGrants: pluginGrants, PluginActivation: pluginActivation, BaseURL: cfg.BaseURL, PrivacyNoticeURL: cfg.PrivacyNoticeURL, SourceURL: cfg.SourceURL, DeletionRetention: cfg.DeletionRetention, FormActionOrigins: auth.FormActionOrigins(), SessionTTL: cfg.SessionTTL, AuthRequestTTL: cfg.AuthRequestTTL, AuthHandoffTTL: cfg.AuthHandoffTTL, AuthRateLimitPerClient: cfg.AuthRateLimitPerClient, AuthRateLimitGlobal: cfg.AuthRateLimitGlobal, TrustedProxies: trustedProxies, TenantCacheTTL: cfg.TenantCacheTTL, Development: cfg.Environment == config.Development}
+	handlerOptions := httpadapter.Options{Locales: locales, DefaultLocale: cfg.DefaultLocale, Ownership: cfg.Ownership(), Logger: logger, Readiness: publicPool, Auth: auth, Tenancy: tenancy, Teams: tenantservice.NewTeams(persistence.NewTeamStore(publicPool)), Platform: platform, PlatformAccess: platformRoles, Plugins: pluginPages.host(), PluginGrants: pluginGrants, PluginActivation: pluginActivation, PluginEvents: pluginDelivery, PluginSlotTimeout: cfg.PluginsSlotTimeout, BaseURL: cfg.BaseURL, PrivacyNoticeURL: cfg.PrivacyNoticeURL, SourceURL: cfg.SourceURL, DeletionRetention: cfg.DeletionRetention, FormActionOrigins: auth.FormActionOrigins(), SessionTTL: cfg.SessionTTL, AuthRequestTTL: cfg.AuthRequestTTL, AuthHandoffTTL: cfg.AuthHandoffTTL, AuthRateLimitPerClient: cfg.AuthRateLimitPerClient, AuthRateLimitGlobal: cfg.AuthRateLimitGlobal, TrustedProxies: trustedProxies, TenantCacheTTL: cfg.TenantCacheTTL, Development: cfg.Environment == config.Development}
 	handlerOptions.Standalone, handlerOptions.PlatformPlugins = consoleModes(cfg)
 	// A typed nil *Directory would make the interface non-nil.
 	if directory != nil {

@@ -188,6 +188,10 @@ type platformPluginsState struct {
 	Offers  map[string]pluginsdomain.Offer
 	Tenants []platformdomain.Tenant
 	Offer   bool
+	// Events is the delivery of the change feed by plugin name, when
+	// EventsRead.
+	Events     map[string]PluginEventStatus
+	EventsRead bool
 	// Notice reports a saved offer; Error and ErrorPlugin the refusal of the
 	// last one.
 	Notice, Error, ErrorPlugin string
@@ -220,6 +224,18 @@ func (h *handler) platformPluginsPage(r *http.Request) (platformPluginsState, er
 		}
 	}
 	state.Links = h.pluginConsoleLinks(r, platform, "/platform/plugins/", pluginsdk.RouteHostBase, []string{pluginsdk.RolePlatformAdmin})
+	// A status that cannot be read is left out: the page still lists the
+	// plugins and their offers.
+	if h.pluginEvents != nil {
+		if statuses, err := h.pluginEvents.EventStatus(r.Context()); err != nil {
+			h.logger.ErrorContext(r.Context(), "read plugin event delivery", "error", err)
+		} else {
+			state.Events, state.EventsRead = map[string]PluginEventStatus{}, true
+			for _, status := range statuses {
+				state.Events[status.Plugin] = status
+			}
+		}
+	}
 	if h.plugins == nil || h.pluginActivation == nil || h.platform == nil || !h.platformCan(r, platformdomain.PermissionPluginsOffer) {
 		return state, nil
 	}

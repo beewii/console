@@ -10,8 +10,9 @@ import (
 )
 
 // SlotRequest is the page a slot renders into: the tenant and the visitor,
-// the organization on SlotTenantHome, the language to answer in and the
-// permissions of the plugin the visitor is granted.
+// on SlotTenantHome the organization of a visitor who belongs to a single
+// one, the language to answer in and the permissions of the plugin the
+// visitor is granted.
 type SlotRequest struct {
 	Slot             string
 	TenantID         string

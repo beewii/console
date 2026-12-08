@@ -1,6 +1,7 @@
 package httpadapter
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -46,6 +47,11 @@ type Options struct {
 	// PluginActivation offers tenant plugins and turns them on per tenant;
 	// without it every tenant plugin is off.
 	PluginActivation PluginActivation
+	// PluginEvents shows the delivery of the change feed on
+	// /platform/plugins; nil shows none.
+	PluginEvents PluginEvents
+	// PluginSlotTimeout bounds the plugin slots of one page; zero is 500ms.
+	PluginSlotTimeout time.Duration
 	// Applications reads the declared applications for /platform/applications.
 	// Nil means none are declared.
 	Applications applicationDirectory
@@ -97,6 +103,8 @@ type handler struct {
 	plugins                PluginHost
 	pluginGrants           PluginGrants
 	pluginActivation       PluginActivation
+	pluginEvents           PluginEvents
+	pluginSlotTimeout      time.Duration
 	pluginTransport        http.RoundTripper
 	applications           applicationDirectory
 	authOrigin             *url.URL
@@ -158,7 +166,7 @@ func NewHandler(options Options) http.Handler {
 		tenancy = newCachedTenancyResolver(tenancy, options.TenantCacheTTL)
 	}
 	h := &handler{
-		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform, platformAccess: options.PlatformAccess, applications: options.Applications, plugins: options.Plugins, pluginGrants: options.PluginGrants, pluginActivation: options.PluginActivation, pluginTransport: newPluginTransport(),
+		ownership: maps.Clone(options.Ownership), logger: logger, readiness: options.Readiness, auth: options.Auth, tenancy: tenancy, teamConsole: options.Teams, platform: options.Platform, platformAccess: options.PlatformAccess, applications: options.Applications, plugins: options.Plugins, pluginGrants: options.PluginGrants, pluginActivation: options.PluginActivation, pluginEvents: options.PluginEvents, pluginSlotTimeout: cmp.Or(options.PluginSlotTimeout, 500*time.Millisecond), pluginTransport: newPluginTransport(),
 		authOrigin:       authOrigin,
 		privacyNoticeURL: options.PrivacyNoticeURL, sourceURL: options.SourceURL, deletionRetention: options.DeletionRetention, baseHostname: baseHostname,
 		sessionTTL: options.SessionTTL, authRequestTTL: options.AuthRequestTTL, authHandoffTTL: options.AuthHandoffTTL,

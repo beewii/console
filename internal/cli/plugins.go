@@ -58,6 +58,89 @@ func (p pluginUI) UITarget(ctx context.Context, name string, scope pluginsdk.Sco
 	return httpadapter.PluginTarget{Port: target.Port, Token: target.Token, DisplayName: target.DisplayName, Routes: target.Routes, Permissions: target.Permissions, RedirectOrigins: target.RedirectOrigins}, nil
 }
 
+func (p pluginUI) RenderSlot(ctx context.Context, name string, request pluginsdk.SlotRequest) (string, error) {
+	html, err := p.manager.RenderSlot(ctx, name, request)
+	if errors.Is(err, pluginhost.ErrNotFound) {
+		return "", fmt.Errorf("%w: %w", httpadapter.ErrPluginNotFound, err)
+	}
+	return html, err
+}
+
+// pluginEvents hands the event cursors of persistence to the plugin
+// dispatcher and their status to the platform plugins page.
+type pluginEvents struct {
+	store *persistence.PluginEventStore
+}
+
+// shownEventFailures is how many failures of each plugin the platform page
+// shows.
+const shownEventFailures = 5
+
+func (p pluginEvents) Acquire(ctx context.Context, plugin string) (pluginhost.EventLease, error) {
+	lease, err := p.store.Acquire(ctx, plugin)
+	if err != nil {
+		return nil, err
+	}
+	return pluginEventLease{lease}, nil
+}
+
+func (p pluginEvents) EventStatus(ctx context.Context) ([]httpadapter.PluginEventStatus, error) {
+	statuses, err := p.store.Status(ctx, shownEventFailures)
+	if err != nil {
+		return nil, err
+	}
+	shown := make([]httpadapter.PluginEventStatus, len(statuses))
+	for index, status := range statuses {
+		shown[index] = httpadapter.PluginEventStatus{Plugin: status.Plugin, Sequence: status.Sequence, Horizon: status.Horizon, Attempts: status.Attempts, NextAttemptAt: status.NextAttemptAt}
+		for _, failure := range status.Failures {
+			shown[index].Failures = append(shown[index].Failures, httpadapter.PluginEventFailure{Sequence: failure.Sequence, EventType: failure.EventType, Reason: failure.Reason, Attempts: failure.Attempts, FailedAt: failure.FailedAt})
+		}
+	}
+	return shown, nil
+}
+
+type pluginEventLease struct {
+	*persistence.PluginEventLease
+}
+
+func (l pluginEventLease) Cursor(ctx context.Context) (pluginhost.EventCursor, error) {
+	cursor, err := l.PluginEventLease.Cursor(ctx)
+	return pluginhost.EventCursor(cursor), err
+}
+
+func (l pluginEventLease) Read(ctx context.Context, after int64, types []string, limit int) (pluginhost.EventPage, error) {
+	page, err := l.PluginEventLease.Read(ctx, after, types, limit)
+	if err != nil {
+		return pluginhost.EventPage{}, err
+	}
+	read := pluginhost.EventPage{Through: page.Through, Expired: page.Expired}
+	for _, event := range page.Events {
+		read.Events = append(read.Events, pluginsdk.Event(event))
+	}
+	return read, nil
+}
+
+func (l pluginEventLease) Fail(ctx context.Context, failure pluginhost.EventFailure, sequence int64) error {
+	return l.PluginEventLease.Fail(ctx, persistence.PluginEventFailure{Sequence: failure.Sequence, EventID: failure.EventID, EventType: failure.EventType, Attempts: failure.Attempts, Reason: failure.Reason}, sequence)
+}
+
+// startEventDispatcher delivers the change feed to the plugins of manager
+// until ctx is done. The returned stop cancels it and waits for its loops,
+// so the caller stops it before the plugins and the pool.
+func startEventDispatcher(ctx context.Context, cfg config.Config, logger *slog.Logger, manager *pluginhost.Manager, events pluginEvents, activations pluginhost.Activations) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	dispatcher := pluginhost.NewDispatcher(manager, pluginhost.DispatcherOptions{Store: events, Activations: activations, MaxAttempts: cfg.PluginsEventMaxAttempts, Logger: logger})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dispatcher.Run(ctx)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
 // pluginRuntime runs the lifecycle hooks of the plugins its manager loaded,
 // and OnUninstall in a process of its own started with uninstall. The manager
 // is set once built: it needs the activations of the service this runtime
@@ -74,7 +157,7 @@ func (r *pluginRuntime) OnUninstall(ctx context.Context, plugin string) error {
 // pluginOptions are the options every plugin manager of this process starts
 // with, its settings and activations aside.
 func pluginOptions(cfg config.Config, logger *slog.Logger) pluginhost.Options {
-	return pluginhost.Options{Dir: cfg.PluginsDir, Env: cfg.PluginEnv, StartTimeout: cfg.PluginsStartTimeout, RestartCooldown: cfg.PluginsRestartCooldown, MemLimit: cfg.PluginsMemLimit, LogLevel: cfg.LogLevel, Logger: logger, SecretsEnabled: len(cfg.PluginsSecretKeyBytes()) > 0}
+	return pluginhost.Options{Dir: cfg.PluginsDir, Env: cfg.PluginEnv, StartTimeout: cfg.PluginsStartTimeout, RestartCooldown: cfg.PluginsRestartCooldown, MemLimit: cfg.PluginsMemLimit, LogLevel: cfg.LogLevel, Logger: logger, SecretsEnabled: len(cfg.PluginsSecretKeyBytes()) > 0, EventTimeout: cfg.PluginsEventTimeout}
 }
 
 // pluginTenancy runs the tenancy commands of platform plugins through the
